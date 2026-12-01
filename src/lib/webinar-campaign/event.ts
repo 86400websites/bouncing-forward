@@ -1,0 +1,112 @@
+/**
+ * THE WEBINAR — the one code file that changes for each new webinar.
+ *
+ * Everything else (the page layout, the form, the rules, the checks and the
+ * operator tool) reads its facts and words from here. To prepare the next
+ * webinar, run the project skill `/webinar` (.claude/skills/webinar): it asks
+ * a few questions, rewrites this file and its mirror in
+ * docs/content/page-copy/webinar-campaign.md, and checks everything.
+ *
+ * The date, Zoom link, replay link and offer deadline are NOT here: they are
+ * deployment settings in Vercel (BF_WEBINAR_*), so they can change without a
+ * code change. The event ID below is the Mailchimp tag namespace and must be
+ * new for every webinar — never reuse an earlier one (people who signed up
+ * before already carry its tags, so its emails would never start for them).
+ *
+ * `approved` stays false until the owner approves the facts and every word
+ * below; while it is false the campaign cannot switch on (every route
+ * answers "not available"), even when all the settings are present.
+ *
+ * Server-side only: client components receive these words as props.
+ */
+
+export type EventSession = {
+  /** Stable id used in links (`?session=`): lowercase letters and digits. */
+  readonly id: string;
+  /** Local start time as HHMM (SAST); part of the session's seat tag. */
+  readonly time: string;
+};
+
+export type WebinarEvent = {
+  /** False until the owner approves these facts and words. */
+  readonly approved: boolean;
+  /** `webinar-YYYY-MM-DD` (the first session's date): the tag namespace. */
+  readonly id: string;
+  readonly durationMinutes: number;
+  /**
+   * "join": /conversation/join leads straight into the meeting (one shared
+   * Zoom link). "registration": it leads to Zoom's registration page, and
+   * Zoom emails each person their own joining link.
+   */
+  readonly meetingMode: "join" | "registration";
+  /** One entry per session, in start order (most webinars have one). */
+  readonly sessions: readonly EventSession[];
+  /** Every word on the landing page that is specific to this webinar. */
+  readonly page: {
+    readonly eyebrow: string;
+    readonly headline: string;
+    readonly subheadline: string;
+    readonly host: string;
+    readonly hostLine: string;
+    readonly getHeading: string;
+    readonly get: readonly string[];
+    readonly coverHeading: string;
+    readonly cover: readonly string[];
+    readonly formHeading: string;
+    readonly formHelper: string;
+    readonly submit: string;
+    readonly closingHeading: string;
+    readonly closingBody: string;
+  };
+  /** The replay page's offer block (shown only while an offer is set). */
+  readonly offer: {
+    readonly heading: string;
+    readonly body: string;
+    readonly cta: string;
+    /** An existing page on this site. */
+    readonly href: string;
+  };
+};
+
+export const EVENT: WebinarEvent = {
+  approved: false, // PENDING: the owner approves the words below
+  id: "webinar-2026-12-04",
+  durationMinutes: 60,
+  meetingMode: "join",
+  sessions: [{ id: "main", time: "1900" }],
+  page: {
+    // PROPOSED — awaiting the owner's approval (test webinar, 4 Dec 2026)
+    eyebrow: "Free live webinar · Bouncing Forward",
+    headline: "Everyone thinks you’re fine. Are you?",
+    subheadline:
+      "A free 60-minute live conversation for anyone carrying more than they let on — and a simple way to start putting some of it down.",
+    host: "Heather Meyer",
+    hostLine: "Hosted by Heather Meyer",
+    getHeading: "What you’ll get",
+    get: [
+      "One honest hour, live with Heather: no performance, no pressure to share.",
+      "A five-line plan you can start the same evening.",
+      "The replay in your inbox the next morning.",
+      "Your questions answered live.",
+    ],
+    coverHeading: "What we’ll cover",
+    cover: [
+      "Why “I’m fine” becomes the hardest sentence to say.",
+      "The four steps of the Bouncing Forward path: accept, reflect, set goals, take action.",
+      "How to ask for help without feeling like a burden.",
+      "One small step for the week ahead.",
+    ],
+    formHeading: "Save your free seat",
+    formHelper:
+      "It takes 20 seconds. We’ll email your joining link straight away.",
+    submit: "Save my free seat",
+    closingHeading: "Ready when you are.",
+    closingBody: "One hour. Camera off if you like. Bring a pen.",
+  },
+  offer: {
+    heading: "[Offer heading — pending approval]",
+    body: "[Offer description — pending approval]",
+    cta: "See the Book Package →",
+    href: "/premium",
+  },
+};

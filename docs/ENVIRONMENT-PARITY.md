@@ -91,6 +91,18 @@ Record facts from approved configuration evidence; do not assume a service is al
 
 Never delete or reconfigure another site's products, webhooks, audiences or resources on a shared account.
 
+**W1 webinar campaign (added 1 December 2026; design facts, nothing verified yet):**
+
+- **Rate-limit store:** Upstash Redis REST for `POST /api/conversation` only (decision A5), one free database
+  per environment (Production, Preview), never shared between them. PENDING: not created yet (owner).
+- **Mailchimp:** the new sign-up address writes to the same shared live audience (§9). Any deployment that
+  switches the campaign on writes real contacts and tags and can start the live journeys 01 and 02.
+- **Meeting and replay hosts:** the Zoom address is a server-only setting read only by the `/conversation/join`
+  redirect; pages, emails and calendar files carry the BF join link. Replay host PENDING (B9).
+- **Production state:** dormant until launch (`BF_WEBINAR_STARTS_AT` unset). Read-only GETs on 1 December 2026,
+  before any W1 code: `/conversation` and `/api/conversation` answered 404 (slug unused). The dormant check on
+  the merged W1 code is PENDING.
+
 ## 4. Environment matrix — names and classes only
 
 Inventory environment reads in application code, build/framework configuration, hosting overrides and
@@ -157,6 +169,26 @@ no candidate Preview yet; Production half of P10 observed read-only). Testing se
 next checks. P13 remains an owner launch check. Reuse existing valid evidence when available; do not
 infer PASS from this inventory or from the earlier status note.
 
+**W1 webinar campaign settings (added 1 December 2026; intended assignments from the design, not verified
+dashboard values):**
+
+| Name / purpose                                       | Visibility             | Local           | Preview                                                               | Production                             |
+| ---------------------------------------------------- | ---------------------- | --------------- | --------------------------------------------------------------------- | -------------------------------------- |
+| `BF_WEBINAR_STARTS_AT` (on/off switch)               | Server configuration   | Unset (dormant) | Branch `claude/w1-webinar-journey` only: a far-future rehearsal start | Unset until launch                     |
+| `BF_WEBINAR_ZOOM_URL`                                | Server-only, Sensitive | Unset           | Branch-scoped: the owner's test meeting                               | The real meeting, at launch            |
+| `BF_WEBINAR_REPLAY_URL`                              | Server-only            | Unset           | Branch-scoped, optional                                               | After the event                        |
+| `BF_WEBINAR_OFFER_ENDS_AT`, `BF_WEBINAR_OFFER_CODE`  | Server-only            | Unset           | Branch-scoped, optional                                               | At launch, only with an approved offer |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Server-only, Sensitive | Unset           | Branch-scoped: the Preview database                                   | The Production database                |
+
+- All PENDING (owner; P12 in the W1 proof record, §12). A Preview-wide value would switch the campaign on in
+  every Preview, and every Preview writes to the shared live audience, so these values are scoped to the one
+  branch.
+- The existing `MAILCHIMP_*` rows above are reused unchanged. `NEXT_PUBLIC_SITE_URL` (through `SITE_URL`) feeds
+  the calendar links; its Preview value is PENDING (decision sheet C).
+- The operations tool `scripts/webinar-campaign.mjs` reads `MAILCHIMP_*` and `BF_WEBINAR_*` only from the
+  operator's own terminal session (never from files, CI or Vercel) and prints names, never values.
+- Runbook: `docs/WEBINAR-CAMPAIGN.md` §3.
+
 ## 5. Findings — only when observed
 
 Typical failures: Preview points to live data; a required integration is absent; production canonical
@@ -211,6 +243,17 @@ Added 9 September 2026 (code inspection plus the owner's Stripe evidence):
   plus configured/not-configured flags. No value is ever returned. The preflight refuses a Preview that reports
   production, another commit, another project, a non-TEST database on either client, or a live Stripe key. This
   automates the target half of P1, P4 and P12; `VERCEL_TOKEN`/`VERCEL_PROJECT_ID` became an optional cross-check.
+
+Added 1 December 2026 (W1 design; not yet exercised on a Preview):
+
+- **Latent write · `POST /api/conversation`** — once `BF_WEBINAR_STARTS_AT` is set and the event facts are
+  approved in code, every deployment carrying the value writes contacts and tags to the shared live Mailchimp
+  audience and can start journeys 01 and 02. Control: Preview values scoped to branch
+  `claude/w1-webinar-journey`; the real interaction is the owner's §9 rehearsal; automated coverage uses a fake
+  Mailchimp.
+- **Abuse control · `POST /api/conversation`** — fails closed (503) without a reachable Upstash store whenever
+  the campaign is on, Preview included, before any Mailchimp call. The sitewide finding above (newsletter,
+  premium and auth forms without a rate limit) is unchanged by W1.
 
 ## 6. Setup sequence — safe order
 
@@ -372,6 +415,12 @@ Provider references: [Stripe testing](https://docs.stripe.com/testing),
 [Vercel automation bypass](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/protection-bypass-automation).
 Consult the selected provider's current documentation when implementing its configuration.
 
+**W1 notes (added 1 December 2026, all PENDING):** C5 — the Upstash free-plan allowance, and whether the
+Mailchimp plan can schedule campaigns, are owner checks (decision sheet C). C8 — journeys 01 and 02 run on the
+shared live audience and are observed only through the owner's §9 rehearsal. C10 — the W1 rate limit is proven
+on the W1 Preview with invalid payloads only (400s, then 429 with `Retry-After`, nothing written to
+Mailchimp); never load-test Production. C11 — a changed W1 setting takes effect only after a redeploy.
+
 ## 9. A dependency that cannot be isolated
 
 This is a **manual exception for an email/form delivery check**, not permission for a full suite to use
@@ -383,6 +432,12 @@ Record the exact destination, all downstream effects, owner, test marker and cle
 synthetic content, when already authorized. Record and complete cleanup. Mark that feature MANUAL in
 the approved feature list; its result requires human evidence. Never label the dependency isolated,
 never include this check in daily automation, and revisit the decision when the provider/flow changes.
+
+**W1 (added 1 December 2026):** the campaign's real Mailchimp check is this manual exception. The owner signs
+up two fresh owner-controlled addresses on the W1 Preview (or, if the owner prefers, once on Production after
+switching on and before announcing; PENDING, decision sheet C), checks both immediate emails and records the
+cleanup (`docs/WEBINAR-CAMPAIGN.md` §10). The per-address restriction recorded on 11 September must have
+lifted first (PENDING). Never recorded as an isolation PASS.
 
 ## 10. Harness and evidence safety
 
@@ -509,6 +564,20 @@ gate alias. Three full runs (19:04–20:04 UTC on 10 September was the final one
 | P11           | **PASS**                                          | Rechecked by the preflight on all three runs.                                                                                                                                                                                                                        |
 | P12           | Automated half **PASS** · owner half PENDING      | The preflight confirmed the TEST Supabase ref and test-mode Stripe key by class on each run. Owner dashboard confirmation is still MN-007.                                                                                                                           |
 | P8 · P9 · P13 | Unchanged                                         | P8 PARTIAL and P9 PENDING as recorded above; P13 belongs to launch.                                                                                                                                                                                                  |
+
+### Proof record — 1 December 2026 (W1 webinar campaign; no candidate deployment yet)
+
+Candidate: branch `claude/w1-webinar-journey` from `main` `de9d7d0`, not yet pushed; no deployment exists.
+Everything below is PENDING or an observation; nothing is a PASS.
+
+| ID                                       | State                                                                   | Evidence / next action                                                                                                                                                                                     |
+| ---------------------------------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Preflight · P10 · P11 (W1 Preview)       | PENDING                                                                 | Needs the pushed branch and its Preview. The bypass is sent only after the deployment and commit are confirmed from trusted Vercel metadata (method PENDING, decision sheet C)                             |
+| P7 (W1 sign-ups)                         | NOT ISOLATED (owner decision 9 Sep 2026, unchanged) · rehearsal PENDING | Automation uses a fake Mailchimp only; the real interaction is the owner's rehearsal (§9, W1 note)                                                                                                         |
+| P12 (W1 settings)                        | PENDING (owner)                                                         | Preview values scoped to the W1 branch; a separate Upstash database per environment; Production without `BF_WEBINAR_STARTS_AT` until launch                                                                |
+| P14 (proposed) · abuse-control store     | PENDING                                                                 | On the W1 Preview: invalid-payload requests answer 400 up to the per-IP limit, then 429 with `Retry-After`; nothing written to Mailchimp; the owner confirms the Preview store is not the Production store |
+| Dormant Production                       | Observed before W1 (1 Dec 2026) · after merge PENDING                   | Read-only GETs: `/conversation` and `/api/conversation` answered 404 while the slug was unused. Repeat on the merged W1 code                                                                               |
+| P4 · P5 · P6 (offer and buyer exclusion) | PENDING (decision sheet C)                                              | The Stripe sandbox webhook reaches only the gate alias: either point it at the W1 Preview for one run, or run these checks on `claude/t1-gate-suite` after `main` is merged into it                        |
 
 **Full Preview gate:** all applicable Preview proofs pass and are current; unused features have an N/A
 reason. A §9 feature requires the approved MANUAL coverage and completed evidence, not skipped coverage.

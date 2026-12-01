@@ -44,6 +44,18 @@ Copy every route from the approved sitemap. Name the approved shell so public, m
 
 File location and hidden navigation are not access control. Every protected request checks authentication and authorization at a trusted server or data boundary before returning protected data. Admin access requires a separate server-enforced role check.
 
+**W1 webinar campaign routes (approved decision A1, 1 December 2026).** Dormant by default: while `BF_WEBINAR_STARTS_AT` is unset, every route below answers 404 before doing any work. Operator runbook: `docs/WEBINAR-CAMPAIGN.md`.
+
+| Route / pattern              | Purpose                                                                                 | Access                                                      | Approved shell                                                                          | Content source                                                               |
+| ---------------------------- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `/conversation`              | Event landing: separate seat and toolkit forms; the closed state from the session start | Public while switched on; 404 while dormant                 | Existing site shell (root layout header and footer), no newsletter block (decision A10) | `docs/content/page-copy/webinar-campaign.md` (PROPOSED, pending BF approval) |
+| `/conversation/join`         | Uncached temporary (307) redirect to the validated meeting address                      | Public while switched on                                    | None (route handler)                                                                    | Server settings only, never the request                                      |
+| `/conversation/calendar.ics` | Calendar file: stable UID, UTC times, the BF join link, never the meeting address       | Public while switched on                                    | None (route handler)                                                                    | Copy file and settings                                                       |
+| `/conversation/replay`       | Replay pending or ready; offer open or ended                                            | Public while switched on                                    | Existing site shell                                                                     | Copy file and settings                                                       |
+| `POST /api/conversation`     | Seat and toolkit sign-ups                                                               | Public; same-origin JSON only; rate-limited and fail-closed | None (API)                                                                              | Answer messages from the copy file                                           |
+
+Every new page is noindex/nofollow and outside the sitemap and navigation, and every state is worked out per request (never cached). Reserved for W2: `/api/conversation/arrival` and `/report`. Unchanged: `/webinar` (307 to `/`) and `POST /api/webinar` (410). Implementation review and Preview verification: PENDING (sprint W1).
+
 ## 4. Data and files — skip if none
 
 | Store / entity     | Purpose     | Owner     | Read rule | Write rule | Retention / deletion |
@@ -57,6 +69,15 @@ File location and hidden navigation are not access control. Every protected requ
 - [ ] Private files require authorized, short-lived delivery or an equivalent protected mechanism.
 - [ ] Local, Preview, and Production do not share writable production data.
 - [ ] Migrations are classified as additive, reversible, or destructive. Destructive work has an approved backup/PITR and restore plan; down migrations do not recreate lost data.
+
+**W1 webinar campaign (1 December 2026).** W1 adds no database table; registration storage belongs to W2.
+
+| Store / entity                                                                             | Purpose                                                                   | Owner | Read rule                                               | Write rule                                                                                      | Retention / deletion                                                                                              |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- | ----- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Upstash Redis REST, one free database per environment                                      | Fixed-window rate-limit counters for `POST /api/conversation`             | Owner | Server only (`src/lib/webinar-campaign/throttling.ts`)  | Server only. Keys are keyed-hash digests and values are counts; never a raw IP or email address | Each key expires with its window (10 minutes or 1 hour)                                                           |
+| Mailchimp audience (existing; shared by Preview and Production, owner decision 9 Sep 2026) | The only record of event sign-ups until W2: tags, names, optional country | Owner | Mailchimp dashboard; the operations tool reads metadata | Server only, through the W1 adapter; the server chooses every tag                               | Mailchimp's contact lifecycle; test contacts are archived only by the operations tool's scoped cleanup or by hand |
+
+PENDING: the Upstash databases (owner) and the owner's acceptance of Mailchimp as the single record of registrations until W2 (decision sheet C).
 
 ## 5. Authentication and authorization — skip if none
 
@@ -94,6 +115,20 @@ deployment identity (environment, commit, project refs, Stripe mode) for the har
 - Changing a deployed value requires a fresh deployment when the platform or framework inlines it.
 - Provider-specific names belong in the optional profile `SUPABASE-VERCEL-SETUP.md` only when that profile is selected.
 
+**W1 webinar campaign settings (decisions A4 and A5, 1 December 2026).** All server-only; none carries the public prefix. No value is set in any environment yet (PENDING), and the Production start stays unset until launch.
+
+| Name                       | Public / server-only          | Feature                                  | Environments                                                                        | Owner |
+| -------------------------- | ----------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------- | ----- |
+| `BF_WEBINAR_STARTS_AT`     | Server-only (configuration)   | On/off switch and the session start      | Preview (branch `claude/w1-webinar-journey` only) / Production (unset until launch) | Owner |
+| `BF_WEBINAR_ZOOM_URL`      | Server-only, Sensitive        | Meeting address for the join redirect    | As above                                                                            | Owner |
+| `BF_WEBINAR_REPLAY_URL`    | Server-only                   | Replay link                              | As above                                                                            | Owner |
+| `BF_WEBINAR_OFFER_ENDS_AT` | Server-only (configuration)   | Offer deadline                           | As above                                                                            | Owner |
+| `BF_WEBINAR_OFFER_CODE`    | Server-only                   | Offer code shown while the offer is open | As above                                                                            | Owner |
+| `UPSTASH_REDIS_REST_URL`   | Server-only, Sensitive        | Rate limit for `POST /api/conversation`  | Preview (branch-scoped) / Production, a separate database each                      | Owner |
+| `UPSTASH_REDIS_REST_TOKEN` | Server-only secret, Sensitive | Rate limit for `POST /api/conversation`  | As above                                                                            | Owner |
+
+Reused unchanged: `MAILCHIMP_API_KEY`, `MAILCHIMP_AUDIENCE_ID` and the optional `MAILCHIMP_SERVER_PREFIX`. The event ID, sessions, tags and duration are typed code (`src/lib/webinar-campaign/campaign.ts`), not settings. The operations tool (`scripts/webinar-campaign.mjs`) reads these names only from the operator's own terminal session and prints names, never values. Per-environment assignments: `docs/ENVIRONMENT-PARITY.md` §4.
+
 ## 7. Integrations
 
 | Integration | Required for core journey? | Failure behavior                             | Env names      | Data sent  |
@@ -105,6 +140,17 @@ Optional integrations may be disabled in local or Preview when documented. In Pr
 **Conversion durability (required).** A required conversion (e.g. the primary form) has **at least two independent capture paths** — never a single mailbox. If it emails a lead, it also persists the submission to a second sink (the form/email provider's dashboard, a second recipient, a data store, or a webhook) so one delivery failure never loses a lead.
 
 **Deliverability (required for email-based conversions).** The sending domain has **SPF, DKIM, and DMARC** configured, and before launch a submission from an _external_ address is verified to land in the inbox — not spam. (Records are added at launch; see `LAUNCH-CHECKLIST.md`.)
+
+**W1 webinar campaign integrations (1 December 2026).**
+
+| Integration                   | Required for core journey?                          | Failure behavior                                                                                                                                                                               | Env names                                                               | Data sent                                                                                       |
+| ----------------------------- | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Mailchimp (existing audience) | Yes, for W1 sign-ups                                | Honest error, never a false success: 502 retryable upstream failure, 429 provider limit, 400 invalid email, 503 not configured; an address Mailchimp cannot email is answered honestly as such | `MAILCHIMP_API_KEY`, `MAILCHIMP_AUDIENCE_ID`, `MAILCHIMP_SERVER_PREFIX` | Email, `FNAME`, `LNAME`, optional `COUNTRY`; tags chosen by the server                          |
+| Upstash Redis REST            | Yes, whenever the campaign is on (Preview included) | Fails closed with 503 before any Mailchimp call                                                                                                                                                | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`                    | Keyed-hash digests of the IP address (IPv6 reduced to its /64) and of the email address; counts |
+| Zoom                          | Yes, to join                                        | The join link answers 503 while the setting is invalid; the meeting address never appears in pages, email or calendar files                                                                    | `BF_WEBINAR_ZOOM_URL`                                                   | Nothing from the server; the visitor's browser follows the redirect                             |
+| Replay host (PENDING B9)      | No                                                  | The replay page stays "pending" without it                                                                                                                                                     | `BF_WEBINAR_REPLAY_URL`                                                 | Nothing (a link only)                                                                           |
+
+Conversion durability: W1 sign-ups have a single capture path, Mailchimp, until W2 adds storage. This is a recorded known gap, PENDING the owner's acceptance (decision sheet C). Deliverability: the event's sender is PENDING from BF; the existing journeys send from the authenticated `info@bouncing-forward.com` domain.
 
 ## 8. Content operations — complete for content/CMS sites
 

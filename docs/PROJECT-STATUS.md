@@ -1,6 +1,33 @@
 # Bouncing Forward — Project Status
 
-_Last updated: 17 November 2026 (November stories + blog posts 14–17)._
+_Last updated: 1 December 2026 (sprint W1 — webinar journey, in progress)._
+
+## W1 webinar journey — in progress (1 Dec)
+
+- Sprint W1 runs on `claude/w1-webinar-journey`, branched from `main` at
+  `de9d7d0`. Gate 0 baseline: `docs/test-reports/2026-12-01-w1-baseline.md`;
+  existing contracts and the locked route map, time zone and tag scheme:
+  `docs/test-reports/2026-12-01-w1-step1-contracts.md`.
+- Owner approved decision sheet A on 1 Dec (routes, SAST, settings, Upstash
+  rate limit on the new sign-up address only, API statuses, restore and
+  exclusion rules, page rules, the `WB-` feature-list section, `test:unit`,
+  trackers).
+- Owner decisions, 1 Dec (evening): a **test webinar on Friday 4 December
+  2026** (planned 19:00 SAST, 60 minutes, one shared Zoom link), run like a
+  real one; **no toolkit** — one professionally designed one-page landing page
+  with a single registration form, so **seven emails** instead of nine; each
+  webinar's facts and words live in one file
+  (`src/lib/webinar-campaign/event.ts`) driven by a reusable `/webinar` project
+  skill; Commit, Push and opening the PR are authorised for this branch (the
+  owner still merges); Mailchimp plan can schedule; the October journeys
+  "Webinar-19" and "Webinar-21" to be paused by the owner. The event's words are
+  PROPOSED until the owner approves them; until then the campaign cannot switch
+  on (`EVENT.approved: false`).
+- Found at Gate 0, not caused by W1: the Morning Check has failed every day
+  since at least 22 Oct on PG-005 (the sitemap lists 17 blog posts; the test
+  inventory expects 8) — needs its own small fix; Code Check never ran the unit
+  tests (no `test:unit` script — W1 adds it); Privacy says "We do not use an
+  analytics tool" while Vercel Analytics has run sitewide since 18 Oct.
 
 ## November content — 17 Nov (Heather)
 
@@ -46,6 +73,9 @@ open detail visibly marked "confirm".
   spacing restored to pre-band). `/webinar` stays live (old ads/emails
   link to it) and switches automatically after `WEBINAR_ENDS_AT` to a
   "has taken place" state (noindex); `/api/webinar` returns 410 after it.
+  **Superseded 26 Oct (PR #51):** `/webinar` now redirects to the homepage
+  (307), so the ended page is no longer served; `/api/webinar` still answers
+  410 (recorded 1 Dec in `docs/test-reports/2026-12-01-w1-step1-contracts.md`).
 - Team meeting issues (names, links, missing confirmations) reviewed.
   Code fixes: `mailchimp.ts` now actually sends `LNAME` + extra merge
   fields (it silently dropped them); webinar registrants are restored

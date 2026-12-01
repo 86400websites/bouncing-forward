@@ -127,3 +127,78 @@ Automations need a verified From address. Until the business email
 exists, Mailchimp lets you verify any address you own — swap it later
 under Settings once the domain email is live (then also do domain
 authentication: Website → Domains → Authenticate, for deliverability).
+
+---
+
+## New-event procedure — W1 campaign (/conversation)
+
+From the next event on, sign-ups happen at `/conversation` (sprint W1). The
+full operator runbook, with the settings, launch order, rehearsal, rollback and
+the nine-email worksheet, is `docs/WEBINAR-CAMPAIGN.md`; this section is the
+Mailchimp summary. The Webinars section above still describes the ended
+October event. Its rule 7 link, `/webinar`, now redirects to the homepage, so
+do not use it for new invitations.
+
+**Tags.** The event ID (`webinar-YYYY-MM-DD`) and the tag names are set in the
+code; the real names are PENDING BF's event facts.
+
+| Tag                                        | Added by                                                                             | Purpose                                                                                    |
+| ------------------------------------------ | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| `webinar-YYYY-MM-DD-HHMM`, one per session | The site, when someone saves a seat                                                  | Starts email 01 for that session                                                           |
+| `webinar-YYYY-MM-DD-toolkit`               | The site, when someone requests the toolkit                                          | Starts email 02                                                                            |
+| `webinar`                                  | The site, only when the sign-up is what put the person on the list (new or restored) | Broad-send exclusion; never a trigger                                                      |
+| `webinar-YYYY-MM-DD-no-offer`              | The owner, by hand                                                                   | Keeps a buyer who paid with a different address out of 08 and 09; never a trigger          |
+| `premium`                                  | The Stripe webhook only                                                              | The existing buyer tag (Automation C); keeps buyers out of 08 and 09. Never add it by hand |
+
+Never reuse `webinar-oct21-1000`, `webinar-oct21-1900` or any earlier event's
+tag.
+
+**Two flows**: Customer Journeys you build in Mailchimp (the API can neither
+create nor read them).
+
+- **01 Seat confirmation and joining details**: start point _Tag added_ → the
+  session's seat tag, one journey per session.
+- **02 Toolkit delivery and invitation**: _Tag added_ → the toolkit tag.
+- Contacts may enter once. Never start a journey on the generic `webinar` tag.
+  Switch both on before the campaign goes live.
+
+**Seven campaigns**: regular campaigns that
+`node scripts/webinar-campaign.mjs drafts --confirm` creates empty and
+unscheduled. You write and schedule them; times are SAST, and
+`node scripts/webinar-campaign.mjs plan` prints them.
+
+- **03 Invitation** → toolkit only: three calendar days before the start date,
+  10:00.
+- **04 Reminder** → registered: 24 hours before the start.
+- **05 Joining instructions** → registered: one hour before the start.
+- **06 We're live** → registered: at the start.
+- **07 Replay and offer** → registered: the day after, 09:00; held until the
+  replay works.
+- **08 Offer questions** → registered non-buyers: four calendar days after,
+  09:00.
+- **09 Last day** → registered non-buyers: the offer-end date, 09:00, before
+  the offer ends.
+
+With several sessions, 04–06 go out per session, to that session's seat tag.
+08 and 09 are sent only with an approved offer.
+
+**Three segments**: `node scripts/webinar-campaign.mjs setup --confirm` creates
+them.
+
+- `<event ID>: registered`: any of the event's seat tags.
+- `<event ID>: toolkit only`: the toolkit tag and no seat tag.
+- `<event ID>: registered non-buyers`: a seat tag, not `premium` and not the
+  no-offer tag.
+
+**What changes from the October rules, for the new event only:**
+
+- Rule 3: the confirmation email's button and every other joining link use
+  `https://www.bouncing-forward.com/conversation/join` (the site sends people
+  on to Zoom), never the Zoom address itself.
+- Rule 7: invitations link to `https://www.bouncing-forward.com/conversation`.
+- Rules 1, 2, 4 and 5, the audience fields (`FNAME` default "friend", the
+  `COUNTRY` text field) and the test with a brand-new address per journey
+  still apply.
+
+**Broad sends keep their existing exclusion rules** (rule 6 above). W1 does not
+change them.
