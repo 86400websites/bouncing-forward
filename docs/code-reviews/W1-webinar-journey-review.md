@@ -1,10 +1,21 @@
 # Codex review brief — W1-webinar-journey
 
-**Dispatch state: pending implementation.** Builder completes the factual fields below from the PR at review time. This planning brief carries no verdict.
+**Dispatch state: ready for independent review (2 December 2026).** The factual fields below were recorded by the builder from the PR; this brief carries no verdict.
 
 ## Review target
 
-Repository 86400websites/bouncing-forward. Branch claude/w1-webinar-journey. Sprint record docs/sprint-prompts/W1-webinar-journey.md. PR number and URL, merge-base SHA, reviewed head SHA, expected paths, deployed Preview origin, CI runs and manual evidence are pending. At dispatch record the exact values and actual changed-file list from git merge-base origin/main HEAD, git rev-parse HEAD and git diff --name-status BASE..HEAD (substitute the full recorded SHAs). Compare all paths against the sprint allowlist; document explicit owner exceptions. Verify deployment, CI and review refer to that head. A branch alone is insufficient. Return a mismatch before reviewing if they disagree.
+Repository 86400websites/bouncing-forward. Branch claude/w1-webinar-journey. Sprint record docs/sprint-prompts/W1-webinar-journey.md. Recorded at dispatch (2 December 2026):
+
+- **PR:** #56 — https://github.com/86400websites/bouncing-forward/pull/56
+- **Merge-base (origin/main):** `de9d7d031bcb4437844755a043f11a57c89e769d`
+- **Reviewed head:** `5d4048039445e4fb4afc82eca1dc4fff59f61bc2`
+- **Range:** `git diff --name-status de9d7d031bcb4437844755a043f11a57c89e769d..5d4048039445e4fb4afc82eca1dc4fff59f61bc2` — 55 paths (48 added, 7 modified).
+- **Code Check** (GitHub Actions run 46769260863, head 5d40480, Node v20.20.2): typecheck, lint, format ("All matched files use Prettier code style!"), unit tests `# tests 124 # pass 124 # fail 0 # skipped 0`, build, audit and gitleaks — pass.
+- **Preview deployment** for the head: https://bouncing-forward-iuecgg149-86400-s-projects.vercel.app (deployment 8211569792, state success). The campaign is switched off there unless the owner sets its Preview settings.
+- **Local checks** at the head (Windows, Node 24): typecheck, lint, `prettier --check --end-of-line auto .`, `pnpm run test:unit` 124/124, `node scripts/webinar-campaign.mjs self-test` PASS (55 checks), `copy-file --check`, `pnpm build`, `pnpm test:e2e:list` (159 tests in 49 files; 22 webinar-campaign entries for WB-001…WB-016). Local Playwright runs against a production build: see docs/test-reports/2026-12-01-w1-candidate.md.
+- **Owner decisions** that change the planning brief: no toolkit (one seat form, seven emails); the test webinar is Fri 4 Dec 2026 08:00 SAST; "approve all" of the words, emails and WB-001…WB-016 (1 Dec); G2 (webinar-only people never get broad sends) and G3 (privacy fixes + recording notice) decided 2 Dec — all recorded in docs/PROJECT-STATUS.md. Not yet done: Preview e2e with owner fixtures, the real-provider rehearsal (WB-015/WB-016 MANUAL).
+
+Compare all paths against the sprint allowlist; document explicit owner exceptions. Verify deployment, CI and review refer to that head. Return a mismatch before reviewing if they disagree.
 
 ## Read for context
 
@@ -21,7 +32,7 @@ Run pnpm typecheck, pnpm lint, pnpm format:check, git diff --check, node --test 
 ## Hunt list
 
 - Trace legacy /webinar (ended/noindex) and /api/webinar (410), October sessions, existing newsletter journal, Full Assessment/All In and Premium delivery. Confirm eligible BF purchases still grant access and existing retryable webhook failures still ask Stripe to retry.
-- Follow seat and toolkit through actual tag assignment, consent, confirmation and delivery. Check restored/archived/suppressed contacts, repeated submissions, session-specific Zoom registration and stable join/calendar links. Verify no duplicate journey, accidental broad-send enrollment or late sales send to an excluded buyer.
+- Follow the seat sign-up (the toolkit was dropped by the owner on 1 Dec 2026) through actual tag assignment, consent, confirmation and delivery. Check restored/archived/suppressed contacts, repeated submissions, session-specific Zoom registration and stable join/calendar links. Verify no duplicate journey, accidental broad-send enrollment or late sales send to an excluded buyer.
 - Review distributed abuse controls, dormant/closed boundaries, provider failure responses, replay and offer deadline, idempotent setup, content/recipient verification and scoped cleanup. Confirm no site or CI path can send/schedule a live campaign as a side effect.
   Inspect input validation, secret/log/client exposure, error hygiene, access and deploy boundaries, copy/design and scope. Identify only regressions introduced or worsened by the range. Never open live-value env files or echo a discovered value.
 
