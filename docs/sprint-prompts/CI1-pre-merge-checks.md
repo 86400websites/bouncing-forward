@@ -1,0 +1,19 @@
+# CI1 — Pre-merge regression checks
+
+CI1 runs before the webinar merge. The owner makes the merge decision on GitHub Free. Code Check runs the unit suite and the existing static checks on each PR. After it passes, Preview Tests runs nine critical journeys against the PR head. The harness and provider tooling in automatic runs come from main. Only open same-repository PRs by trusted contributors are eligible. The workflow does not fetch or execute their scripts with the provider tokens.
+
+## What the owner verifies
+
+Run `node tests/e2e/tools/close-ci.mjs <PR-number>` on the current PR checkout with authenticated GitHub CLI access. Record the SHA and both Actions URLs. A missing result, failed journey, superseded head, or branch behind main produces NO-GO. The owner still performs the independent review and the rest of /close.
+
+The selected desktop checks cover login/logout (AC-002), denied downloads for a visitor and a free account and allowed downloads for a buyer (AC-011–013), journal signup and Mailchimp read-back (FM-002), the sitemap and published blog series (PG-005–006), and test-mode checkout and purchase with entitlement and PDF delivery (PY-011 and PY-001). The full Launch Gate and daily read-only Morning Check remain available. On content or test changes that revise an existing contract, independently review the new expectations and run the regression suite from that reviewed commit using the manual workflow as well. The webinar PR supplies its new unit tests when it updates from main.
+
+## Enable hosted regression
+
+1. Populate **repository Actions secrets** using the TEST fixture credentials already approved for the Launch Gate. The exact names are under the regression job in `.github/workflows/preview-tests.yml`. The Vercel token needs access to read this project’s deployments and assign its dedicated CI alias. Set the repository variable VERCEL_TEAM_ID for a team-owned project. Use the provider dashboards to enter values.
+2. The fixed callback hostname is `bouncing-forward-ci-preview-86400-s-projects.vercel.app`. Use the project’s TEST Stripe endpoint at `/api/stripe/webhook`, with its existing signing secret and Vercel automation bypass. The Supabase TEST redirect allow-list must cover the CI alias. Confirm which Bouncing Forward sandbox endpoint is currently in use before changing its destination. The old manual gate and CI must not both process the same checkout. Other applications’ sandbox destinations and all Production settings are outside this change.
+3. Run manual full tests against the same CI alias after binding it to the reviewed candidate, or restore the previous sandbox destination for a separately coordinated manual gate. The Actions workflow serializes runs. Coordinate any local Launch Gate using the shared sandbox and Mailchimp test identities. A superseded queued run needs a fresh Code Check rerun.
+4. During bootstrap, the automatic workflow update takes effect when CI1 reaches main. Before merging CI1, use **Preview Tests → Run workflow** on the independently reviewed CI1 ref, with suite `regression` and its full head SHA. The regression job discovers the deployment itself. A stale manual ref or missing setup fails closed.
+5. For acceptance, record a disposable same-repository PR that builds but breaks one selected user journey. Capture the failed journey, NO-GO, new fixed head, both successful checks and the CI verifier’s pass. Close that proof PR without merging. Recheck Morning Check after production deploy. A missing sandbox credential or red check keeps these items pending.
+
+At preparation the hosted repository secret list was empty. The production sitemap advertised a scheduled article returning 404. This branch filters it using the blog’s publication clock. No provider settings are changed by creating or opening this PR; the regression job assigns only the dedicated CI alias once its credentials are configured.

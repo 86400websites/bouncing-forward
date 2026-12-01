@@ -1,16 +1,23 @@
 # Launch Gate — run the Playwright suite against a verified Preview deployment.
-# Manual only. Secrets are referenced by name; the harness preflight verifies
+# Manual suites and automatic PR regression. Secrets are referenced by name; the harness preflight verifies
 # the deployment's project, environment, commit and wiring through the
 # deployment's own read-only /api/health route (VERCEL_TOKEN/VERCEL_PROJECT_ID
 # are an optional extra cross-check) and refuses Production
 # (docs/ENVIRONMENT-PARITY.md §10, §12).
 name: Preview Tests
+run-name: "${{ (github.event_name == 'workflow_run' || inputs.suite == 'regression') && format('Preview regression {0}', github.event.workflow_run.head_sha || inputs.expected_sha) || format('Manual Preview {0}', inputs.suite) }}"
+concurrency:
+  group: bouncing-forward-preview-fixtures
+  cancel-in-progress: false
 on:
+  workflow_run:
+    workflows: ["Code Check"]
+    types: [completed]
   workflow_dispatch:
     inputs:
       preview_url:
-        description: "Preview deployment origin (https://….vercel.app, no path)"
-        required: true
+        description: "Preview origin for smoke, proofs or full (regression discovers it automatically)"
+        required: false
         type: string
       expected_sha:
         description: "Full 40-character commit SHA the Preview must serve"
@@ -25,10 +32,12 @@ on:
           - smoke
           - proofs
           - full
+          - regression
 permissions:
   contents: read
 jobs:
   preview-tests:
+    if: github.event_name == 'workflow_dispatch' && inputs.suite != 'regression'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -89,3 +98,79 @@ jobs:
           path: qa-evidence/preflight.json
           if-no-files-found: ignore
           retention-days: 14
+  regression:
+    name: Verified Preview regression
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name == github.repository) ||
+      (github.event_name == 'workflow_dispatch' && inputs.suite == 'regression' &&
+       inputs.expected_sha == github.sha)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      deployments: read
+      pull-requests: read
+    steps:
+      # Automatic runs use the trusted workflow commit on main. The owner may
+      # dispatch a reviewed CI branch at its own SHA to bootstrap this workflow.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Locate Preview and bind the sandbox callback
+        id: preview
+        run: node tests/e2e/tools/ci-preview.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ github.event.workflow_run.head_sha || inputs.expected_sha }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          VERCEL_TEAM_ID: ${{ vars.VERCEL_TEAM_ID }}
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Test critical journeys on the verified commit
+        run: node tests/e2e/tools/pr-regression.mjs
+        env:
+          PLAYWRIGHT_TARGET: preview
+          PLAYWRIGHT_BASE_URL: ${{ steps.preview.outputs.url }}
+          PLAYWRIGHT_EXPECTED_SHA: ${{ github.event.workflow_run.head_sha || inputs.expected_sha }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+          E2E_FREE_USER_EMAIL: ${{ secrets.E2E_FREE_USER_EMAIL }}
+          E2E_FREE_USER_PASSWORD: ${{ secrets.E2E_FREE_USER_PASSWORD }}
+          E2E_PREMIUM_USER_EMAIL: ${{ secrets.E2E_PREMIUM_USER_EMAIL }}
+          E2E_PREMIUM_USER_PASSWORD: ${{ secrets.E2E_PREMIUM_USER_PASSWORD }}
+          E2E_SUPABASE_URL: ${{ secrets.E2E_SUPABASE_URL }}
+          E2E_SUPABASE_SECRET_KEY: ${{ secrets.E2E_SUPABASE_SECRET_KEY }}
+          E2E_STRIPE_SECRET_KEY: ${{ secrets.E2E_STRIPE_SECRET_KEY }}
+          E2E_OWNER_MAILBOX: ${{ secrets.E2E_OWNER_MAILBOX }}
+          E2E_MAILCHIMP_API_KEY: ${{ secrets.E2E_MAILCHIMP_API_KEY }}
+          E2E_MAILCHIMP_AUDIENCE_ID: ${{ secrets.E2E_MAILCHIMP_AUDIENCE_ID }}
+          E2E_MAILCHIMP_SERVER_PREFIX: ${{ secrets.E2E_MAILCHIMP_SERVER_PREFIX }}
+  report-regression:
+    needs: regression
+    if: >-
+      always() && needs.regression.result != 'skipped' &&
+      (github.event_name == 'workflow_run' || github.ref == 'refs/heads/claude/ci1-pre-merge-checks')
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - name: Attach the result to the PR commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ github.event.workflow_run.head_sha || inputs.expected_sha }}
+          RESULT: ${{ needs.regression.result }}
+        run: |
+          state=failure
+          if [ "$RESULT" = success ]; then state=success; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$CANDIDATE" \
+            -f "state=$state" -f "context=Preview regression" \
+            -f "target_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent

@@ -1,6 +1,9 @@
 import type { MetadataRoute } from "next";
 import { SITE_URL } from "@/lib/site";
-import { POSTS } from "@/lib/blog";
+import { publishedPosts } from "@/lib/blog";
+
+// Use the same publication clock and refresh interval as the blog index.
+export const revalidate = 3600;
 
 const routes = [
   "",
@@ -16,11 +19,11 @@ const routes = [
   "/all-in",
   "/blog",
   "/premium",
-  ...POSTS.map((post) => `/blog/${post.slug}`),
 ];
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  return routes.map((path) => ({
+  const posts = publishedPosts().map((post) => `/blog/${post.slug}`);
+  return [...routes, ...posts].map((path) => ({
     url: `${SITE_URL}${path}`,
     lastModified: new Date(),
   }));

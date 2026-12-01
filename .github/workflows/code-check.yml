@@ -23,8 +23,8 @@ jobs:
         run: pnpm lint
       - name: Formatting is clean
         run: pnpm format:check
-      - name: Unit tests pass (when present)
-        run: pnpm run --if-present test:unit
+      - name: Unit tests pass
+        run: pnpm run test:unit
       - name: Production build succeeds
         run: pnpm build
       - name: No critical known vulnerabilities

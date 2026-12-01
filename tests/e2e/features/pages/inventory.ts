@@ -105,8 +105,12 @@ export const PUBLIC_PAGES: readonly PublicPage[] = [
   },
 ];
 
-/** The eight posts in the order the Blog index and the sitemap list them. */
-export const BLOG_POSTS: readonly { slug: string; title: string }[] = [
+/** Approved editorial inventory in series order. Scheduled posts go live on South African dates. */
+const POST_SCHEDULE: readonly {
+  slug: string;
+  title: string;
+  publishOn?: string;
+}[] = [
   {
     slug: "losses-nobody-sends-flowers-for",
     title: "The Losses Nobody Sends Flowers For",
@@ -130,7 +134,68 @@ export const BLOG_POSTS: readonly { slug: string; title: string }[] = [
     slug: "someone-who-has-been-through-something",
     title: "Becoming Someone Who Has Been Through Something",
   },
+  {
+    slug: "the-story-you-tell",
+    title: "The Story You Tell About What Happened",
+    publishOn: "2026-10-09",
+  },
+  {
+    slug: "acceptance-is-not-agreeing",
+    title: "Acceptance Is Not Agreeing It Was Fair",
+    publishOn: "2026-10-16",
+  },
+  {
+    slug: "when-everyone-else-has-moved-on",
+    title: "When Everyone Else Has Moved On",
+    publishOn: "2026-10-23",
+  },
+  {
+    slug: "small-decisions-rebuild-confidence",
+    title: "The Small Decisions That Rebuild Your Confidence",
+    publishOn: "2026-10-30",
+  },
+  {
+    slug: "what-do-you-want-now",
+    title: "What Do You Want Now That the Old Plan Is Gone?",
+    publishOn: "2026-11-06",
+  },
+  {
+    slug: "one-change-two-losses",
+    title:
+      "One Change, Two Losses: Why a Setback Can Feel Bigger Than the Facts",
+    publishOn: "2026-11-13",
+  },
+  {
+    slug: "the-24-hour-move",
+    title:
+      "The 24-Hour Move: Why Your Next Step Should Be Smaller Than You Think",
+    publishOn: "2026-11-20",
+  },
+  {
+    slug: "responsibility-or-guilt",
+    title: "Responsibility or Guilt? How to Tell the Difference",
+    publishOn: "2026-11-27",
+  },
+  {
+    slug: "im-fine-is-the-opposite-of-an-ask",
+    title: '"I\'m Fine" Is the Opposite of an Ask',
+    publishOn: "2026-12-04",
+  },
 ];
+
+const publicationDate = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Africa/Johannesburg",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+}).format(new Date());
+
+export const BLOG_POSTS = POST_SCHEDULE.filter(
+  (post) => !post.publishOn || post.publishOn <= publicationDate,
+);
+export const UPCOMING_POSTS = POST_SCHEDULE.filter(
+  (post) => post.publishOn && post.publishOn > publicationDate,
+);
 
 /** Old address → new address (next.config.ts permanent redirects). */
 export const REDIRECTS: readonly [string, string][] = [
@@ -156,7 +221,7 @@ export const REDIRECTS: readonly [string, string][] = [
   ],
 ];
 
-/** The 13 indexable pages the sitemap must list (plus the 8 posts). */
+/** The 13 indexable pages the sitemap must list (plus published posts). */
 export const SITEMAP_PAGES = [
   "/",
   "/book",

@@ -72,6 +72,8 @@ Local green is necessary but not sufficient. Do not mark Preview tested without 
 
 Blocking findings are fixed by the builder. After any substantive code, config, schema, lockfile, or runtime-doc change, repeat affected local checks, refresh and retest the Preview, and obtain a new review at the new head. Approval never carries forward to unreviewed work.
 
+For each new or changed user journey, add or update a regression test in the same PR. The owner checks the current PR head with the CI1 verifier in the close skill before merging.
+
 ## 7. Merge
 
 Only the authorized human owner merges, after CI (the Code Check, `docs/TECHNICAL-INTEGRITY.md`), Preview, and current-head review all pass.
