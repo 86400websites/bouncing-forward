@@ -141,6 +141,7 @@ jobs:
         env:
           PLAYWRIGHT_TARGET: preview
           PLAYWRIGHT_BASE_URL: ${{ steps.preview.outputs.url }}
+          CI_STRIPE_CALLBACK_ORIGIN: ${{ steps.preview.outputs.callback_url }}
           PLAYWRIGHT_EXPECTED_SHA: ${{ github.event.workflow_run.head_sha || inputs.expected_sha }}
           VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
           E2E_FREE_USER_EMAIL: ${{ secrets.E2E_FREE_USER_EMAIL }}

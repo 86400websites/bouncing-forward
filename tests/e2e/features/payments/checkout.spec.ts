@@ -14,6 +14,7 @@ import {
   TEST_CARDS,
   leaveStripeCheckout,
   listTestWebhookEndpoints,
+  stripeCallbackOrigin,
   payOnStripeCheckout,
   retrieveSession,
   sessionIdFromUrl,
@@ -356,16 +357,17 @@ test(
     expect(new URL(s.success_url ?? "").origin).toBe(target.origin);
     expect(new URL(s.success_url ?? "").pathname).toBe("/account");
     expect(s.cancel_url).toBe(`${target.origin}/premium?checkout=cancelled`);
+    const callback = stripeCallbackOrigin(target);
     const endpoints = await listTestWebhookEndpoints(target);
     const ours = endpoints.filter(
       (e) =>
-        e.origin === target.origin &&
+        e.origin === callback &&
         e.pathname === "/api/stripe/webhook" &&
         e.status === "enabled",
     );
     expect(
       ours.length,
-      `Expected exactly one enabled test-mode webhook destination at ${target.origin}/api/stripe/webhook (found ${ours.length}) — create it in Stripe (Test mode) → Developers → Webhooks (MN-007).`,
+      `Expected exactly one enabled test-mode webhook destination at ${callback}/api/stripe/webhook (found ${ours.length}) — create it in Stripe (Test mode) → Developers → Webhooks (MN-007).`,
     ).toBe(1);
     const events = ours[0].enabled_events;
     expect(

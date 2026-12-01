@@ -1,4 +1,4 @@
-import { listTestWebhookEndpoints } from "./stripe";
+import { listTestWebhookEndpoints, stripeCallbackOrigin } from "./stripe";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test as setup, expect } from "@playwright/test";
@@ -313,6 +313,7 @@ setup(
 
     if (process.env.CI_PREVIEW_REGRESSION === "1") {
       expect(target.mode).toBe("preview");
+      const callback = stripeCallbackOrigin(target);
       const endpoints = await listTestWebhookEndpoints(target);
       const ours = endpoints.filter(
         (e) =>
@@ -320,14 +321,14 @@ setup(
           e.pathname === "/api/stripe/webhook" &&
           (e.enabled_events.includes("*") ||
             e.enabled_events.includes("checkout.session.completed")) &&
-          (e.origin === target.origin ||
+          (e.origin === callback ||
             PRODUCTION_HOSTS.includes(new URL(e.origin).hostname) ||
             new URL(e.origin).hostname.startsWith("bouncing-forward-")),
       );
       expect(
         ours.map((e) => [e.origin, e.livemode]),
         "Stripe TEST must deliver checkout only to the verified Bouncing Forward CI callback.",
-      ).toEqual([[target.origin, false]]);
+      ).toEqual([[callback, false]]);
     }
     writeRecord(record);
   },

@@ -29,6 +29,18 @@ export const APP_MARKER = "bouncing-forward";
 /** A marker that belongs to "another site" on the shared account. */
 export const OTHER_SITE_MARKER = "launch-gate-other-site";
 
+/** Browser returns use target.origin. CI assigns the verified callback alias separately. */
+export function stripeCallbackOrigin(target: ResolvedTarget): string {
+  if (process.env.CI_PREVIEW_REGRESSION !== "1") return target.origin;
+  const callback = process.env.CI_STRIPE_CALLBACK_ORIGIN;
+  if (!callback || target.mode !== "preview" || callback === target.origin) {
+    throw new Error(
+      "CI requires a separate verified Stripe sandbox callback origin.",
+    );
+  }
+  return callback;
+}
+
 export function stripeTest(target: ResolvedTarget): Stripe {
   const key = target.testStripe.secretKey;
   if (!key) {

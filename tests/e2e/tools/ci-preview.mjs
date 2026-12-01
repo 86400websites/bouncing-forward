@@ -158,7 +158,7 @@ async function main() {
           );
         appendFileSync(
           process.env.GITHUB_OUTPUT,
-          "url=https://" + alias + "\n",
+          `url=${origin.origin}\ncallback_url=https://${alias}\n`,
         );
         return;
       }
