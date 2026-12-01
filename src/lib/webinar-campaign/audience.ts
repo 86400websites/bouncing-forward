@@ -13,6 +13,18 @@ import type { Env } from "./config";
  * what puts the person on the list (new or restored), never to people who
  * were already subscribed.
  *
+ * A sign-up never replaces details a contact already has: an existing
+ * contact gets only the name and country fields it has empty, so a form
+ * filled in with someone else's address cannot rename them.
+ *
+ * Compensating calls — the ones that keep a restored contact from being
+ * left subscribed without the exclusion, or take back an exclusion that a
+ * refused sign-up added — each have their own fixed timeout
+ * (COMPENSATION_TIMEOUT_MS) outside the sign-up's budget, so a slow
+ * Mailchimp can never use up the time they need. At most three of them run,
+ * after the sign-up's own calls: the slowest sign-up takes about
+ * DEFAULT_BUDGET_MS + 3 × COMPENSATION_TIMEOUT_MS (9 s + 12 s = 21 s).
+ *
  * Retrying the whole function is safe: member writes are idempotent upserts
  * and tag writes only add. Logs name a step and an HTTP status or failure
  * kind only — never an address, a name, a request body or a provider body.
@@ -21,6 +33,8 @@ import type { Env } from "./config";
  *
  * Mailchimp Marketing API references (read 1 Dec 2026):
  * - Get member info — GET /lists/{list_id}/members/{subscriber_hash}; the
+ *   `fields` parameter picks the fields returned; `merge_fields` is "a
+ *   dictionary of merge fields where the keys are the merge tags"; the
  *   `tags` field lists at most 50 tags:
  *   https://mailchimp.com/developer/marketing/api/list-members/get-member-info/
  * - Add member — POST /lists/{list_id}/members; `tags` is a list of names:
@@ -104,6 +118,11 @@ export type AudienceRequest = {
 export type NotEmailableReason =
   "cleaned" | "pending" | "compliance" | "forgotten" | "not_subscribed";
 
+/**
+ * What one sign-up did. It never says whether the contact already carried
+ * the event tag: the answer to the visitor must not reveal whether an
+ * address had registered before.
+ */
 export type AudienceOutcome =
   | {
       kind: "emailable";
@@ -116,13 +135,6 @@ export type AudienceOutcome =
        * subscribed this reflects the tags Mailchimp returned (at most 50).
        */
       excluded: boolean;
-      /**
-       * The contact already carried this event tag before this sign-up, so
-       * the confirmation journey will not start again (contacts enter once):
-       * the page must not promise a new email. Read from the tags Mailchimp
-       * returned (at most 50).
-       */
-      alreadyTagged: boolean;
     }
   | { kind: "not_emailable"; reason: NotEmailableReason }
   | { kind: "invalid_email" }
@@ -132,9 +144,12 @@ export type AudienceOutcome =
 export type AudienceDeps = {
   settings: MailchimpSettings;
   fetch: typeof fetch;
-  /** Per call; capped by what is left of the budget. */
+  /** Per sign-up call; capped by what is left of the budget. */
   timeoutMs?: number;
-  /** For the whole sign-up; once spent, the outcome is "upstream". */
+  /**
+   * For the sign-up's own calls; once spent, the outcome is "upstream".
+   * Compensating calls run outside it (COMPENSATION_TIMEOUT_MS each).
+   */
   budgetMs?: number;
   /** Milliseconds clock for the budget (default Date.now). */
   now?: () => number;
@@ -142,6 +157,12 @@ export type AudienceDeps = {
 
 export const DEFAULT_TIMEOUT_MS = 4000;
 export const DEFAULT_BUDGET_MS = 9000;
+/**
+ * The fixed timeout of each compensating call, outside the budget: a fresh
+ * read of the member, the exclusion after an uncertain restore, putting a
+ * restored contact back to unsubscribed, or taking an exclusion back.
+ */
+export const COMPENSATION_TIMEOUT_MS = 4000;
 
 // ── Error classification ─────────────────────────────────────────────────
 
@@ -156,7 +177,12 @@ export type MemberWriteFailure =
 
 /** Observed on BF's audience, 11 Sep 2026 (HTTP 400, "Invalid Resource"). */
 const SIGNUP_RESTRICTION = "has signed up to a lot of lists very recently";
-const BAD_ADDRESS = /looks fake|invalid email|valid email/i;
+/**
+ * Mailchimp's wording for an address it will not take, including the
+ * reported "The username/domain portion of the email address is invalid".
+ */
+const BAD_ADDRESS =
+  /looks fake|invalid email|valid email|portion of the email address is invalid/i;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -201,7 +227,7 @@ export function classifyMemberWriteFailure(
   if (
     title === "Invalid Resource" &&
     !mergeFieldProblem &&
-    BAD_ADDRESS.test(detail)
+    (BAD_ADDRESS.test(detail) || fields.includes("email_address"))
   ) {
     return "invalid_email";
   }
@@ -221,6 +247,13 @@ type Sent =
 
 type Send = (method: Method, path: string, body?: unknown) => Promise<Sent>;
 
+type Senders = {
+  /** The sign-up's own calls: each capped by what is left of the budget. */
+  readonly send: Send;
+  /** Compensating calls: a fixed timeout each, outside the budget. */
+  readonly compensate: Send;
+};
+
 function positiveOr(value: number | undefined, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0
     ? value
@@ -231,7 +264,7 @@ function isTimeoutError(error: unknown): boolean {
   return isRecord(error) && error.name === "TimeoutError";
 }
 
-function createSender(deps: AudienceDeps): Send {
+function createSenders(deps: AudienceDeps): Senders {
   const { settings } = deps;
   const doFetch = deps.fetch;
   const clock = deps.now ?? Date.now;
@@ -241,10 +274,12 @@ function createSender(deps: AudienceDeps): Send {
   const base = `https://${settings.server}.api.mailchimp.com/3.0/lists/${settings.audienceId}`;
   const authorization = `Basic ${Buffer.from(`anystring:${settings.apiKey}`).toString("base64")}`;
 
-  return async (method, path, body) => {
-    const left = budgetMs - (clock() - startedAt);
-    if (!(left > 0)) return { kind: "failed", why: "budget" };
-    const timeout = Math.max(1, Math.floor(Math.min(timeoutMs, left)));
+  const call = async (
+    method: Method,
+    path: string,
+    body: unknown,
+    timeout: number,
+  ): Promise<Sent> => {
     try {
       const response = await doFetch(`${base}${path}`, {
         method,
@@ -267,6 +302,17 @@ function createSender(deps: AudienceDeps): Send {
       };
     }
   };
+
+  return {
+    send: async (method, path, body) => {
+      const left = budgetMs - (clock() - startedAt);
+      if (!(left > 0)) return { kind: "failed", why: "budget" };
+      const timeout = Math.max(1, Math.floor(Math.min(timeoutMs, left)));
+      return call(method, path, body, timeout);
+    },
+    compensate: (method, path, body) =>
+      call(method, path, body, COMPENSATION_TIMEOUT_MS),
+  };
 }
 
 async function readJson(response: Response): Promise<unknown> {
@@ -286,7 +332,23 @@ function note(step: string, what: string | number): void {
   console.warn("[conversation] mailchimp:", step, String(what));
 }
 
+/**
+ * Neither the exclusion nor the undo went through, so a restored contact
+ * may be subscribed without the exclusion tag. An error for the operator to
+ * act on; like every log here, it never names the contact.
+ */
+function reportUnprotected(): void {
+  console.error(
+    "[conversation] mailchimp: a restored contact may be subscribed without the exclusion tag (Mailchimp did not answer the compensating calls); check contacts restored in the last hour",
+  );
+}
+
 // ── The sign-up ──────────────────────────────────────────────────────────
+
+/** The merge fields a sign-up can fill. */
+type MergeTag = "FNAME" | "LNAME" | "COUNTRY";
+
+const MERGE_TAGS: readonly MergeTag[] = ["FNAME", "LNAME", "COUNTRY"];
 
 type Signup = {
   readonly request: AudienceRequest;
@@ -294,7 +356,10 @@ type Signup = {
   readonly email: string;
   /** `/members/{subscriber hash}` */
   readonly member: string;
+  /** The sign-up's own calls, within the budget. */
   readonly send: Send;
+  /** Compensating calls, each with its own timeout outside the budget. */
+  readonly compensate: Send;
   /** Turned off once the audience refuses COUNTRY during this sign-up. */
   sendCountry: boolean;
 };
@@ -302,6 +367,11 @@ type Signup = {
 type ExistingMember = {
   readonly status: string;
   readonly tags: readonly string[];
+  /**
+   * The merge fields the contact has empty: the only ones a sign-up may
+   * fill. None when Mailchimp's answer did not show them.
+   */
+  readonly fillable: ReadonlySet<MergeTag>;
 };
 
 type Lookup =
@@ -313,21 +383,62 @@ type WriteFailure = Exclude<MemberWriteFailure, "country_rejected">;
 
 type MemberWrite =
   | { readonly ok: true; readonly response: Response }
-  | { readonly ok: false; readonly failure: WriteFailure };
+  | {
+      readonly ok: false;
+      readonly failure: WriteFailure;
+      /**
+       * Mailchimp may have applied the write after all: no answer (timeout
+       * or network failure), 429 or 5xx. A call never sent (budget spent)
+       * and every other refusal are certain.
+       */
+      readonly uncertain: boolean;
+    };
 
 type TagWrite =
   | { readonly ok: true }
   | { readonly ok: false; readonly status: number | null };
 
+/**
+ * The merge fields to send. A new contact (`fillable` null) gets every
+ * detail typed; an existing contact only those it has empty, so a sign-up
+ * never replaces a name or country a contact already has.
+ */
 function mergeFields(
   request: AudienceRequest,
   withCountry: boolean,
+  fillable: ReadonlySet<MergeTag> | null,
 ): Record<string, string> {
-  return {
-    ...(request.firstName ? { FNAME: request.firstName } : {}),
-    ...(request.lastName ? { LNAME: request.lastName } : {}),
-    ...(withCountry && request.country ? { COUNTRY: request.country } : {}),
+  const typed: Readonly<Record<MergeTag, string | null>> = {
+    FNAME: request.firstName,
+    LNAME: request.lastName,
+    COUNTRY: withCountry ? request.country : null,
   };
+  const fields: Record<string, string> = {};
+  for (const tag of MERGE_TAGS) {
+    const value = typed[tag];
+    if (value && (fillable === null || fillable.has(tag))) fields[tag] = value;
+  }
+  return fields;
+}
+
+/** No value yet: absent, null or only whitespace. */
+function isBlank(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    (typeof value === "string" && value.trim() === "")
+  );
+}
+
+/**
+ * The merge fields a contact has empty, from the merge_fields Mailchimp
+ * returned. A field the audience does not have is absent there and counts
+ * as empty (there is nothing to replace). No readable merge_fields → none:
+ * a value we cannot see is never overwritten.
+ */
+function fillableFields(value: unknown): ReadonlySet<MergeTag> {
+  if (!isRecord(value)) return new Set();
+  return new Set(MERGE_TAGS.filter((tag) => isBlank(value[tag])));
 }
 
 function failureOutcome(failure: WriteFailure): AudienceOutcome {
@@ -346,10 +457,22 @@ function failureOutcome(failure: WriteFailure): AudienceOutcome {
   }
 }
 
-async function readMember(signup: Signup): Promise<Lookup> {
-  const sent = await signup.send("GET", `${signup.member}?fields=status,tags`);
+/**
+ * Reads the member's status, tags and merge fields. `send` is the
+ * sign-up's own sender, or the compensating one for a fresh read before a
+ * compensating write.
+ */
+async function readMember(
+  signup: Signup,
+  step: string,
+  send: Send,
+): Promise<Lookup> {
+  const sent = await send(
+    "GET",
+    `${signup.member}?fields=status,tags,merge_fields`,
+  );
   if (sent.kind === "failed") {
-    note("read", sent.why);
+    note(step, sent.why);
     return { kind: "failed" };
   }
   const { response } = sent;
@@ -359,12 +482,12 @@ async function readMember(signup: Signup): Promise<Lookup> {
   }
   if (!response.ok) {
     discard(response);
-    note("read", response.status);
+    note(step, response.status);
     return { kind: "failed" };
   }
   const body = await readJson(response);
   if (!isRecord(body) || typeof body.status !== "string") {
-    note("read", "unreadable member");
+    note(step, "unreadable member");
     return { kind: "failed" };
   }
   const tags = Array.isArray(body.tags)
@@ -372,30 +495,39 @@ async function readMember(signup: Signup): Promise<Lookup> {
         isRecord(tag) && typeof tag.name === "string" ? [tag.name] : [],
       )
     : [];
-  return { kind: "found", status: body.status, tags };
+  return {
+    kind: "found",
+    status: body.status,
+    tags,
+    fillable: fillableFields(body.merge_fields),
+  };
 }
 
 /**
- * One member write. When COUNTRY was sent and the 400 names a merge-field
- * problem, the same call is repeated once without COUNTRY (later writes in
- * this sign-up then leave it out too).
+ * One member write. `fillable` limits the merge fields to those an
+ * existing contact has empty (null for a new contact: everything typed).
+ * When COUNTRY was sent and the 400 names a merge-field problem, the same
+ * call is repeated once without COUNTRY (later writes in this sign-up then
+ * leave it out too).
  */
 async function writeMember(
   signup: Signup,
   step: string,
   method: "POST" | "PUT",
   path: string,
+  fillable: ReadonlySet<MergeTag> | null,
   body: (fields: Record<string, string>) => Record<string, unknown>,
 ): Promise<MemberWrite> {
-  const countrySent = signup.sendCountry && Boolean(signup.request.country);
-  const sent = await signup.send(
-    method,
-    path,
-    body(mergeFields(signup.request, countrySent)),
-  );
+  const fields = mergeFields(signup.request, signup.sendCountry, fillable);
+  const countrySent = "COUNTRY" in fields;
+  const sent = await signup.send(method, path, body(fields));
   if (sent.kind === "failed") {
     note(step, sent.why);
-    return { ok: false, failure: "upstream" };
+    return {
+      ok: false,
+      failure: "upstream",
+      uncertain: sent.why !== "budget",
+    };
   }
   const { response } = sent;
   if (response.ok) return { ok: true, response };
@@ -407,18 +539,23 @@ async function writeMember(
   if (failure === "country_rejected") {
     signup.sendCountry = false;
     note(step, "retrying without COUNTRY");
-    return writeMember(signup, step, method, path, body);
+    return writeMember(signup, step, method, path, fillable, body);
   }
   note(step, `${response.status} ${failure}`);
-  return { ok: false, failure };
+  return {
+    ok: false,
+    failure,
+    uncertain: response.status === 429 || response.status >= 500,
+  };
 }
 
 async function addTags(
   signup: Signup,
   step: string,
   names: readonly string[],
+  send: Send = signup.send,
 ): Promise<TagWrite> {
-  const sent = await signup.send("POST", `${signup.member}/tags`, {
+  const sent = await send("POST", `${signup.member}/tags`, {
     tags: names.map((name) => ({ name, status: "active" })),
   });
   if (sent.kind === "failed") {
@@ -448,6 +585,7 @@ async function createMember(
     "create",
     "POST",
     "/members",
+    null,
     (fields) => ({
       email_address: signup.email,
       status: "subscribed",
@@ -463,29 +601,25 @@ async function createMember(
   discard(write.response);
   const tagged = await addTags(signup, "tag", [request.eventTag]);
   if (!tagged.ok) return { kind: "upstream" };
-  return {
-    kind: "emailable",
-    created: true,
-    restored: false,
-    excluded: true,
-    alreadyTagged: false,
-  };
+  return { kind: "emailable", created: true, restored: false, excluded: true };
 }
 
 /**
- * Already subscribed: refresh the details without touching the status, then
- * add the event tag only. This sign-up did not put the person on the list,
- * so the exclusion tag is not added (A9).
+ * Already subscribed: fill in only the details the contact has empty,
+ * without touching the status, then add the event tag only. This sign-up
+ * did not put the person on the list, so the exclusion tag is not added
+ * (A9).
  */
 async function refreshSubscribed(
   signup: Signup,
-  existingTags: readonly string[],
+  member: ExistingMember,
 ): Promise<AudienceOutcome> {
   const write = await writeMember(
     signup,
     "update",
     "PUT",
     signup.member,
+    member.fillable,
     (fields) => ({
       email_address: signup.email,
       status_if_new: "subscribed",
@@ -500,14 +634,13 @@ async function refreshSubscribed(
     kind: "emailable",
     created: false,
     restored: false,
-    excluded: existingTags.includes(signup.request.exclusionTag),
-    alreadyTagged: existingTags.includes(signup.request.eventTag),
+    excluded: member.tags.includes(signup.request.exclusionTag),
   };
 }
 
-/** Best effort: takes back an exclusion tag this sign-up added (step name only is logged). */
+/** Compensation: takes the exclusion tag off again (best effort). */
 async function removeExclusion(signup: Signup): Promise<void> {
-  const sent = await signup.send("POST", `${signup.member}/tags`, {
+  const sent = await signup.compensate("POST", `${signup.member}/tags`, {
     tags: [{ name: signup.request.exclusionTag, status: "inactive" }],
   });
   if (sent.kind === "failed") {
@@ -518,19 +651,72 @@ async function removeExclusion(signup: Signup): Promise<void> {
   if (!sent.response.ok) note("un-mark", sent.response.status);
 }
 
-/** Best effort: puts a contact this sign-up re-subscribed back to unsubscribed. */
-async function undoRestore(signup: Signup): Promise<void> {
-  const sent = await signup.send("PUT", signup.member, {
+/**
+ * Compensation: puts a contact this sign-up re-subscribed back to
+ * unsubscribed. True when Mailchimp accepted it.
+ */
+async function undoRestore(signup: Signup): Promise<boolean> {
+  const sent = await signup.compensate("PUT", signup.member, {
     email_address: signup.email,
     status_if_new: "unsubscribed",
     status: "unsubscribed",
   });
   if (sent.kind === "failed") {
     note("undo-restore", sent.why);
-    return;
+    return false;
   }
   discard(sent.response);
-  if (!sent.response.ok) note("undo-restore", sent.response.status);
+  if (sent.response.ok) return true;
+  note("undo-restore", sent.response.status);
+  return false;
+}
+
+/**
+ * A definite refusal: this sign-up did not put the person on the list, so
+ * the exclusion it added comes off again (A9) — but only if a fresh read
+ * shows the contact still not subscribed. A parallel sign-up for the same
+ * address may have restored the contact meanwhile, and its exclusion must
+ * stay. If the read fails, the exclusion stays too: on a contact that is not
+ * subscribed it changes nothing.
+ */
+async function takeBackExclusion(signup: Signup): Promise<void> {
+  const now = await readMember(signup, "recheck", signup.compensate);
+  if (now.kind === "found" && now.status !== "subscribed") {
+    await removeExclusion(signup);
+  }
+}
+
+/**
+ * The restoring PUT may have taken effect without our knowing (no answer,
+ * 429, 5xx, or a success we cannot read). Before answering "upstream", make
+ * sure the person is not left subscribed without the exclusion: a fresh
+ * read; subscribed without it → add it, and should that fail, put the
+ * contact back to unsubscribed. If that read fails too, the same two steps
+ * run anyway — unless (a) put the exclusion on a contact that was never
+ * archived, where it holds whatever the PUT did.
+ */
+async function settleUncertainRestore(
+  signup: Signup,
+  exclusionMayBeMissing: boolean,
+): Promise<void> {
+  const { exclusionTag } = signup.request;
+  note("restore", "outcome unknown: reading the member again");
+  const now = await readMember(signup, "recheck", signup.compensate);
+  if (now.kind === "found") {
+    if (now.status !== "subscribed" || now.tags.includes(exclusionTag)) {
+      return;
+    }
+  } else if (now.kind === "missing" || !exclusionMayBeMissing) {
+    return;
+  }
+  const excluded = await addTags(
+    signup,
+    "re-mark",
+    [exclusionTag],
+    signup.compensate,
+  );
+  if (excluded.ok) return;
+  if (!(await undoRestore(signup))) reportUnprotected();
 }
 
 /**
@@ -538,7 +724,9 @@ async function undoRestore(signup: Signup): Promise<void> {
  * subscription (A8). The rule throughout: the person is never subscribed
  * without the exclusion tag, so a retry after any partial failure — which
  * finds them subscribed and takes the "already subscribed" path — still
- * leaves them excluded from broad mail.
+ * leaves them excluded from broad mail. Every call that protects the rule
+ * after a failure is a compensating call, with its own timeout outside the
+ * budget.
  */
 async function restore(
   signup: Signup,
@@ -562,25 +750,31 @@ async function restore(
     if (!tolerated) return { kind: "upstream" };
   }
   const addedExclusion = marked.ok && !hadExclusion;
+  // Once subscribed, the contact may lack the exclusion: (a) was refused,
+  // or the contact was archived, where Mailchimp does not document that a
+  // tag written to the archived record survives the unarchive.
+  const exclusionMayBeMissing = !marked.ok || archived;
 
   // A definite refusal means this sign-up did not put the person on the
-  // list, so an exclusion it added is taken back (A9). "upstream" keeps it:
-  // the retry contract needs it.
+  // list, so an exclusion it added is taken back (A9) while the contact is
+  // still not subscribed. "upstream" keeps it: the retry contract needs it.
   const refused = async (
     outcome: AudienceOutcome,
   ): Promise<AudienceOutcome> => {
     if (addedExclusion && outcome.kind !== "upstream") {
-      await removeExclusion(signup);
+      await takeBackExclusion(signup);
     }
     return outcome;
   };
 
-  // (b) Restore. Only Mailchimp's own answer proves it worked.
+  // (b) Restore. Only Mailchimp's own answer proves it worked; without one
+  // to trust, the member is read again before answering.
   const write = await writeMember(
     signup,
     "restore",
     "PUT",
     signup.member,
+    member.fillable,
     (fields) => ({
       email_address: signup.email,
       status_if_new: "subscribed",
@@ -588,10 +782,15 @@ async function restore(
       merge_fields: fields,
     }),
   );
-  if (!write.ok) return refused(failureOutcome(write.failure));
+  if (!write.ok) {
+    if (!write.uncertain) return refused(failureOutcome(write.failure));
+    await settleUncertainRestore(signup, exclusionMayBeMissing);
+    return { kind: "upstream" };
+  }
   const restored = await readJson(write.response);
   if (!isRecord(restored) || typeof restored.status !== "string") {
     note("restore", "unreadable member");
+    await settleUncertainRestore(signup, exclusionMayBeMissing);
     return { kind: "upstream" };
   }
   if (restored.status !== "subscribed") {
@@ -599,27 +798,24 @@ async function restore(
     return refused({ kind: "not_emailable", reason: "not_subscribed" });
   }
 
-  // (c) If (a) was refused, the exclusion now, on its own and before the
-  // trigger. Should that fail, the contact goes back to unsubscribed, so
-  // nobody is left subscribed without it.
-  if (!marked.ok) {
+  // (c) When the exclusion may be missing, it goes on now, on its own and
+  // before the trigger. Should that fail, the contact goes back to
+  // unsubscribed, so nobody is left subscribed without it.
+  if (exclusionMayBeMissing) {
     const excluded = await addTags(signup, "mark", [exclusionTag]);
     if (!excluded.ok) {
-      await undoRestore(signup);
+      if (!(await undoRestore(signup))) reportUnprotected();
       return { kind: "upstream" };
     }
   }
 
-  // (d) The trigger.
-  const tagged = await addTags(signup, "tag", [eventTag]);
+  // (d) The trigger, with the exclusion again in the same call. A parallel
+  // sign-up for the same address that was refused may have taken the
+  // exclusion back between its own fresh read and this restore; adding both
+  // tags together means a contact this path subscribed always ends excluded.
+  const tagged = await addTags(signup, "tag", [exclusionTag, eventTag]);
   if (!tagged.ok) return { kind: "upstream" };
-  return {
-    kind: "emailable",
-    created: false,
-    restored: true,
-    excluded: true,
-    alreadyTagged: member.tags.includes(eventTag),
-  };
+  return { kind: "emailable", created: false, restored: true, excluded: true };
 }
 
 function continueExisting(
@@ -628,7 +824,7 @@ function continueExisting(
 ): Promise<AudienceOutcome> | AudienceOutcome {
   switch (member.status) {
     case "subscribed":
-      return refreshSubscribed(signup, member.tags);
+      return refreshSubscribed(signup, member);
     case "unsubscribed":
     case "archived":
     case "transactional":
@@ -645,12 +841,14 @@ function continueExisting(
 
 /**
  * Adds or updates one person for one event sign-up. Reads the member first:
- * - not found → create subscribed with the exclusion tag, then add the
- *   event tag (a "Member Exists" race reads once more and continues as
- *   existing);
- * - subscribed → refresh details, add the event tag;
+ * - not found → create subscribed with the exclusion tag and every detail
+ *   typed, then add the event tag (a "Member Exists" race reads once more
+ *   and continues as existing);
+ * - subscribed → fill in only the details it has empty, add the event tag;
  * - unsubscribed, archived, transactional → restore (A8): exclusion,
- *   subscribe, event tag;
+ *   subscribe (filling in only empty details), event tag — with
+ *   compensating calls so a failure never leaves the person subscribed
+ *   without the exclusion;
  * - cleaned, pending → not emailable, no writes.
  */
 export async function upsertEventContact(
@@ -659,21 +857,23 @@ export async function upsertEventContact(
 ): Promise<AudienceOutcome> {
   if (!usableSettings(deps.settings)) return { kind: "upstream" };
   const email = request.email.trim();
+  const { send, compensate } = createSenders(deps);
   const signup: Signup = {
     request,
     email,
     member: `/members/${subscriberHash(email)}`,
-    send: createSender(deps),
+    send,
+    compensate,
     sendCountry: true,
   };
 
-  const found = await readMember(signup);
+  const found = await readMember(signup, "read", signup.send);
   if (found.kind === "failed") return { kind: "upstream" };
   if (found.kind === "found") return continueExisting(signup, found);
 
   const created = await createMember(signup);
   if (created !== "exists") return created;
-  const again = await readMember(signup);
+  const again = await readMember(signup, "read", signup.send);
   return again.kind === "found"
     ? continueExisting(signup, again)
     : { kind: "upstream" };

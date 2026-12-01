@@ -35,14 +35,10 @@ export type SignupField =
 
 export type SignupOutcome =
   /**
-   * 200: saved. `emailable`: Mailchimp can email the address.
-   * `alreadyRegistered`: this seat was saved before, so no new email starts.
+   * 200: saved. `emailable`: Mailchimp can email the address. The API never
+   * says whether the seat was saved before (one neutral confirmation).
    */
-  | {
-      readonly kind: "accepted";
-      readonly emailable: boolean;
-      readonly alreadyRegistered: boolean;
-    }
+  | { readonly kind: "accepted"; readonly emailable: boolean }
   /** 400 for one field: the form shows its own message next to that field. */
   | { readonly kind: "field"; readonly field: SignupField }
   /** 409: the chosen session has started (the form picks the wording). */
@@ -91,11 +87,7 @@ export function readSignupResponse(
     return data.ok === true &&
       data.accepted === true &&
       typeof data.emailable === "boolean"
-      ? {
-          kind: "accepted",
-          emailable: data.emailable,
-          alreadyRegistered: data.alreadyRegistered === true,
-        }
+      ? { kind: "accepted", emailable: data.emailable }
       : failed(COPY.errors.upstream);
   }
   if (status === 400) {

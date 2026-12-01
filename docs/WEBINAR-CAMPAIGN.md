@@ -1,73 +1,143 @@
 # Webinar campaign — operator runbook (`/conversation`)
 
-How to set up, check, launch, rehearse, roll back and repeat a Bouncing Forward
-live event ("a live conversation"). Written for the owner who runs it: no coding,
-apart from running one checking tool in a terminal. Built in sprint W1
-(`docs/sprint-prompts/W1-webinar-journey.md`); the private report comes later,
-in W2.
+How to prepare, launch, run, wrap up and repeat a Bouncing Forward live
+webinar on the site's reusable webinar setup. Written for the owner, step by
+step, with no coding: the `/webinar` project skill in Claude Code
+(`.claude/skills/webinar/`) makes the code changes and runs the checking tool
+with you, and this runbook is the reference it follows. Built in sprint W1
+(`docs/sprint-prompts/W1-webinar-journey.md`); the private campaign report
+comes later, in W2.
 
-> **Status, 1 December 2026: built and switched off.** BF's event facts, page
-> wording, the nine emails, the offer, the toolkit, the artwork and the privacy
-> wording are **PENDING** (decision sheet B). The Mailchimp, Stripe and Vercel
-> checks are **PENDING** (decision sheet C). Until BF's approval is recorded in
-> the code, the campaign cannot switch on: even with every setting in place, the
-> pages say "not available" and sign-ups are refused.
+> **Status, 1 December 2026 (late evening): built, approved and switched
+> off.** The code is on branch `claude/w1-webinar-journey` and not yet merged.
+> The owner approved the test webinar's facts and page words on 1 December
+> 2026, so `approved` is `true` in `src/lib/webinar-campaign/event.ts`, and
+> later that evening everything else ("approve all"): the offer words (the
+> Book Package at its normal price, no code), the strings for every webinar
+> and the seven emails. Next: the **test webinar on Friday 4 December 2026 at
+> 08:00 SAST** (11:30 in India; see section 17). Until the merged code is live
+> and `BF_WEBINAR_STARTS_AT` is set in Production, every webinar address
+> answers "not found". The three launch gates are decided and recorded with
+> their date in `docs/PROJECT-STATUS.md` (below).
+
+**How this runbook is laid out.** Sections 1–4 explain how the webinar works.
+Sections 5–15 are the steps for every webinar, in the order you do them.
+Sections 16–20 are reference: the checking tool, the test webinar, privacy,
+known gaps and where things live.
+
+**One webinar, at a glance**
+
+1. Prepare the words with `/webinar` and merge the pull request (section 5).
+2. Zoom: create the meeting with the safety and recording settings
+   (section 11).
+3. Settings: check them on your computer (sections 7 and 8), then add them to
+   Vercel Production, all except the start. The start is South African time
+   with `+02:00`, exactly as in `event.ts`. Once ever: the Upstash database,
+   on Pay as you go; before every webinar, check in the Upstash console that
+   it is active (section 6).
+4. Mailchimp: `setup`, `drafts` and `emails`; pause the old journeys; build
+   journey 01 and turn it on; paste the emails into the drafts without
+   scheduling them (sections 9 and 10).
+5. Launch day: add the start last and redeploy (the page switches on), check
+   the page, rehearse, schedule, `launch-check`, check the launch gates,
+   announce (sections 11 and 12).
+6. After the webinar: the replay and email 05, then the buyer check before
+   emails 06 and 07, which wait for the replay too (section 13).
+7. Wrap-up, then the next webinar (sections 13.3 and 14). If anything goes
+   wrong: section 15.
 
 **Words used here**
 
+- **The page**: `https://www.bouncing-forward.com/conversation`.
 - **Setting**: a named value kept in Vercel (Project → Settings → Environment
   Variables). The code knows the name; only Vercel holds the value.
-- **Production** is the live site, `https://www.bouncing-forward.com`. A
-  **Preview** is a private test copy that Vercel builds for one branch.
-- **Redeploy**: rebuild the site in Vercel so it picks up changed settings. A
-  changed setting does nothing until you redeploy.
-- **Tag**: a label on a Mailchimp contact. **Segment**: a saved Mailchimp filter
-  built from tags.
+- **Production** is the live site. A **Preview** is a private test copy that
+  Vercel builds for one branch.
+- **Redeploy**: Vercel → Deployments → the newest Production deployment → ⋯ →
+  Redeploy (about two minutes). A changed setting does nothing until you
+  redeploy.
+- **Switched off**: no start time in Vercel. Every webinar address answers
+  "not found".
+- **Tag**: a label on a Mailchimp contact. **Segment**: a saved Mailchimp
+  filter built from tags.
 - **Journey**: a Mailchimp automation that sends an email the moment a tag is
-  added (Mailchimp may call these "flows"). **Campaign**: a one-off email that
-  you schedule for a date and time.
+  added. Mailchimp now calls these Flows (Marketing Automation Flows); older
+  screens say Customer Journeys. Only email 01 is a journey.
+- **Campaign** or **draft**: a one-off email you schedule for a date and time.
+  Emails 02–07 are campaigns; the tool creates them as empty drafts.
+- **The tool**: `scripts/webinar-campaign.mjs`, the checking and setup tool
+  (section 16).
 - **SAST**: South African time (Africa/Johannesburg, UTC+2, no daylight
-  saving). Every time in this runbook is SAST.
-
-**Still PENDING, at a glance**
-
-- Event facts: event ID and tags, sessions, start times and duration (B1, B2);
-  meeting mode, either straight into the meeting or through Zoom's
-  registration page (B3).
-- The toolkit file and its access (B4).
-- Page wording, the two consent lines and the country list (B5–B7), in
-  `docs/content/page-copy/webinar-campaign.md`.
-- The offer: product, promotion code, amount and deadline (B8). The replay host
-  (B9). Artwork (B10). Privacy wording (B11).
-- The nine emails' subjects, previews, bodies and sender (decision sheet B).
-- Decision sheet C: the Mailchimp plan and time zone; a check of today's
-  `premium` contacts against BF's Stripe payments; the Vercel plan and the
-  Preview site address; how the rehearsal runs; where the payment checks run;
-  whether Mailchimp may be the only record of registrations until W2.
+  saving). Every time in this runbook is SAST unless it says UTC.
 
 **Who does what**
 
-| Who           | Does                                                                                                                                   |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| BF            | Approves the event facts, page wording, emails, offer, toolkit, artwork and privacy wording                                            |
-| The owner     | Vercel settings, the Upstash account, Mailchimp journeys and campaigns, scheduling, the rehearsal, switching on and off, announcements |
-| The developer | Puts approved facts and wording into the code through a reviewed pull request; never sends, schedules or switches on                   |
+| Who                                | Does                                                                                                                                                                                                                                                                                                                                               |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The owner                          | Approves the words, the offer and the launch gates; Zoom; Stripe; the Vercel settings; the Upstash account; Mailchimp journey 01; pasting and scheduling the emails; the rehearsal; switching on and off; announcing; merging pull requests                                                                                                        |
+| The `/webinar` skill (Claude Code) | Asks the questions, rewrites `event.ts` and its copy file, runs the checks and the tool, opens the pull request after the owner says yes, checks the live pages read-only and guides each step, and stops before the announcement while a launch gate has no dated decision. It never sends, schedules or merges, and never sees a setting's value |
+| The site                           | Shows the right state at the right second, saves seats in Mailchimp with tags it chooses itself, and refuses everything else                                                                                                                                                                                                                       |
 
-## 1. What the campaign is
+## Launch gates — owner decisions
 
-A free live conversation on Zoom, with its own sign-up page at `/conversation`.
-The page has two separate forms:
+Nothing is announced until each gate is decided and the decision is recorded
+with its date in `docs/PROJECT-STATUS.md`. That file is the record: before
+you announce, read it, and treat a gate without a dated decision there as
+open, whatever this runbook says (the `/webinar` skill stops and asks;
+section 11, step 11).
 
-- **Save your seat**: first name, last name, email, an optional country and,
-  when there are several sessions, the session. The person gets the BF joining
-  link, a calendar file and the joining emails.
-- **Request the toolkit**: email and an optional first name. The person gets the
-  toolkit by email and an invitation to save a seat.
+1. **G1 — The words.** The owner approves the page and offer words in
+   `event.ts`, the strings that stay the same for every webinar (`copy.ts`;
+   both are mirrored in `docs/content/page-copy/webinar-campaign.md`) and the
+   seven emails in `docs/content/webinar-emails/` (subjects, preview lines and
+   bodies). Approving the facts and page words sets `approved: true` in
+   `event.ts` through a reviewed pull request; until then the webinar cannot
+   switch on. **For the test webinar, G1 is decided:** the facts and page
+   words were approved on 1 December 2026, and everything else the same
+   evening ("approve all": the offer words, the strings in `copy.ts` and the
+   seven emails).
+2. **G2 — The broad-send exclusion.** _Do broad sends exclude `webinar`
+   permanently or only while an event is open?_ The site adds `webinar` only
+   to people whose sign-up put them on the list (section 3) and never removes
+   it; the form told them their details are for the webinar's emails. **Decided
+   on 1 December 2026** (`docs/PROJECT-STATUS.md`): people who register only
+   for a webinar get webinar emails only. Every broad send (the weekly note,
+   the Monthly Letter, any campaign outside the webinar plan) excludes
+   contacts tagged `webinar` unless they also carry a broad-consent tag:
+   `newsletter`, `full-assessment` or `premium`. How to apply it in
+   Mailchimp: `docs/mailchimp-automations.md`, the W1 section. If that record
+   is ever reopened, exclude every contact tagged `webinar` until it is
+   decided again. W1's code changes no broad-send rule.
+3. **G3 — The privacy disclosure.** Whether and how `/privacy` describes the
+   webinar emails, Zoom, the recording and the replay host, and Upstash;
+   whether subscribers are told; the new "Last updated" date (section 18);
+   and how registrants learn, before they join, that the session is recorded
+   and the replay shared. **Decided on 1 December 2026**
+   (`docs/PROJECT-STATUS.md`): the Privacy page additions (W2 branch); the
+   form line now says "the replay and up to three emails about an offer for
+   attendees"; the confirmation never reveals whether an address had already
+   registered (one neutral line for everyone); and a recording notice on the
+   landing page and in email 01: "The session is recorded for the replay.
+   Questions are typed in the chat and Heather reads them out, so only
+   Heather appears in the replay." Zoom records the speaker only, without
+   chat or transcript files (section 11).
 
-After the event, `/conversation/replay` shows the replay and, if BF approves
-one, a time-limited Book Package offer. Nine emails carry people through
-(section 8): two send automatically on sign-up and seven are campaigns you
-schedule.
+## 1. How it works
+
+A free live webinar on Zoom with a one-page landing page at `/conversation`:
+
+- **The page** (its words come from `event.ts`): a short eyebrow line, the
+  headline, the subheadline, the date and time in SAST, the length ("60
+  minutes · Live on Zoom · Free"), the host, "What you'll get", "What we'll
+  cover", one registration form and a closing call to action.
+- **The form** ("save a seat"): first name, email, an optional last name, an
+  optional country and, when there are several sessions, the session. Only
+  sessions that have not started are offered.
+- **After saving a seat**, the page shows a confirmation with the BF joining
+  link, a calendar file and a Google Calendar link. Mailchimp sends email 01 at
+  once, and the scheduled emails 02–07 follow (section 10).
+- **After the event**, `/conversation/replay` shows the replay and, when there
+  is an offer, the time-limited offer.
 
 ### The states
 
@@ -75,587 +145,1228 @@ The site works out the state on every visit from the settings and the clock.
 Time-based changes (sign-ups closing at the start, the offer ending) happen at
 the exact second, with no redeploy. Changed settings need a redeploy.
 
-| State                        | When                                                                                                                                        | What visitors see                                                                                                                                                                                              |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Off** (dormant)            | `BF_WEBINAR_STARTS_AT` is not set. Production stays off until launch                                                                        | Every new address answers "not found" (404) before doing anything else. The rest of the site is unaffected                                                                                                     |
-| **Not available**            | A setting is present but wrong, or BF's approval is not yet in the code                                                                     | The pages show a neutral "not available right now" message; the join link, calendar file and sign-ups answer 503. The server log names the setting and the rule, never a value                                 |
-| **Open**                     | Before the session starts                                                                                                                   | The seat form (only sessions that have not started) and the toolkit form                                                                                                                                       |
-| **Closed**                   | From the exact start. Each session's seats close at its own start; the landing page and the toolkit form close when the last session starts | A "registration has closed" message with the join button (late arrivals are welcome) and the replay line. Late sign-ups are refused (409)                                                                      |
-| **Replay**: pending, ready   | Pending until `BF_WEBINAR_REPLAY_URL` is set                                                                                                | `/conversation/replay` says the replay is on its way, then shows a button that opens the recording in a new tab                                                                                                |
-| **Offer**: none, open, ended | None without `BF_WEBINAR_OFFER_ENDS_AT`. Open until that exact time; ended from then on                                                     | While the replay is ready and the offer is open, the replay page shows the offer: the code if one is set, the deadline in SAST and a button to the Book Package. From the deadline it says the offer has ended |
+| State                        | When                                                                                                                                                                                                                          | What visitors see                                                                                                                                                                                                                                |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Off**                      | `BF_WEBINAR_STARTS_AT` is not set. Production stays off until launch                                                                                                                                                          | Every webinar address answers "not found" (404) before doing anything else. The rest of the site is unaffected                                                                                                                                   |
+| **Not available**            | A setting is present but wrong (including a start that does not match the session's time and date in `event.ts`, section 7), or `approved` is `false` in `event.ts`                                                           | A neutral "This page isn't available right now" page. The joining link, the calendar file and sign-ups answer 503. The server log names the setting and the rule, never a value                                                                  |
+| **Open**                     | Until the exact start of the last session                                                                                                                                                                                     | The landing page with the form. Each session's seats close at its own start (409); from then the form offers only the sessions still to come                                                                                                     |
+| **Closed, live**             | From the last session's start until its planned end (the start plus the length)                                                                                                                                               | "We're live · Registration has closed." with the join button: late arrivals are welcome. In Zoom-registration mode it reminds people to use the personal link Zoom emailed them                                                                  |
+| **Closed, over**             | From the planned end                                                                                                                                                                                                          | "Registration has closed." and the replay line: "The replay will be here once it's ready", or a "Watch the replay" button once it is                                                                                                             |
+| **Replay**: pending, ready   | Pending until `BF_WEBINAR_REPLAY_URL` is set                                                                                                                                                                                  | `/conversation/replay` says the replay is on its way, then shows a button that opens the recording in a new tab                                                                                                                                  |
+| **Offer**: none, open, ended | None without `BF_WEBINAR_OFFER_ENDS_AT`, and also while any offer word in `event.ts` is still a `[… pending approval]` placeholder, even when the deadline is set. Otherwise open until that exact second; ended from then on | None: no offer block at all, not even "This offer has ended". Open: once the replay is ready, the replay page shows the offer with the code (if one is set), the deadline in SAST and a button to the offer page. Ended: "This offer has ended." |
 
-The join link works before, during and after the session, so people who arrive
-late still get in. Whether Zoom lets people in before the host arrives is a
-Zoom meeting setting.
+### The joining link over time
 
-## 2. Route map
+`/conversation/join` is the one joining link in every email, calendar entry
+and confirmation. It always starts on the BF site; the Zoom address stays in
+the server's settings.
 
-| Address                      | What it does                                                                                                                                                                                                  |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/conversation`              | The landing page with the two forms; from the start, the closed state with the join button                                                                                                                    |
-| `/conversation/join`         | Sends the visitor on to the meeting. It is a temporary redirect that is never cached, and the meeting address comes only from the server's settings. With several sessions: `/conversation/join?session=<id>` |
-| `/conversation/calendar.ics` | The calendar file (`?session=<id>` with several sessions). It carries the BF join link, never the Zoom address                                                                                                |
-| `/conversation/replay`       | The replay (pending or ready) and the offer                                                                                                                                                                   |
-| `/api/conversation`          | The sign-up address both forms send to (POST only)                                                                                                                                                            |
+- Before, during and up to **two hours after the planned end**, it opens the
+  Zoom meeting, so late arrivals and overruns still get in.
+- From two hours after the planned end, it opens the replay page instead. The
+  meeting address (which can carry the passcode) is then no longer handed out
+  during the weeks the page stays up for the replay and the offer.
+- Whether Zoom lets people in before the host arrives is a Zoom meeting
+  setting.
+- Anyone who has the joining link can walk into the meeting: the link hands
+  out the meeting address, passcode included, with no check on who asks. So
+  the Zoom meeting needs the safety settings in section 11.
 
-- Every new page is hidden from search engines and left out of the sitemap and
-  the site navigation. People reach it through the links you share.
-- While the campaign is off, every address above answers "not found".
+## 2. Addresses and answers
+
+| Address                      | What it does                                                                                                                                                                                                                                                                                                   |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/conversation`              | The landing page; from the last session's start, the closed page                                                                                                                                                                                                                                               |
+| `/conversation/join`         | The joining link: an uncached temporary redirect (307) to the meeting, or to the replay page from two hours after the planned end. The destination comes only from the server's settings, never from the request. With several sessions the link must carry `?session=<id>`; an unknown id answers "not found" |
+| `/conversation/calendar.ics` | The calendar file: the start and end in UTC, a fixed event identifier and the BF joining link, never the Zoom address. File name `bouncing-forward-<event ID>-<session>.ics`. With several sessions: `?session=<id>`                                                                                           |
+| `/conversation/replay`       | The replay (pending or ready) and the offer                                                                                                                                                                                                                                                                    |
+| `/api/conversation`          | The sign-up address the form sends to (POST only)                                                                                                                                                                                                                                                              |
+
+- Every webinar page is hidden from search engines and left out of the
+  sitemap and the site navigation. People reach it through the links you
+  share.
+- While the webinar is off, every address above answers "not found".
 - Reserved for W2 and not built: `/api/conversation/arrival` and `/report`.
-- Unchanged by W1: `/webinar` (the October page) redirects to the homepage, and
-  `/api/webinar` answers that the October webinar has taken place (410).
+- Unchanged by W1: `/webinar` (the October page) redirects to the homepage,
+  and `/api/webinar` answers that the October webinar has taken place (410).
 - In emails, posts, ads and calendars use only BF addresses on
-  `https://www.bouncing-forward.com`: never the Zoom address, never a Preview or
-  `vercel.app` address.
+  `https://www.bouncing-forward.com`: never the Zoom address, never a Preview
+  or `vercel.app` address.
 
-**What the sign-up address can answer** (useful when someone reports a problem):
+### What the sign-up address can answer
 
-| Answer | Meaning                                                                                                                    |
-| ------ | -------------------------------------------------------------------------------------------------------------------------- |
-| 200    | Accepted. The answer also says whether Mailchimp can email the address                                                     |
-| 400    | Something in the form is wrong (the field is named), or the request is malformed                                           |
-| 403    | The request did not come from the BF page itself                                                                           |
-| 404    | The campaign is off                                                                                                        |
-| 409    | The session has already started                                                                                            |
-| 415    | The request was not sent the way the page sends it                                                                         |
-| 429    | Too many attempts (wait, then try again), or Mailchimp is briefly limiting that address                                    |
-| 502    | Mailchimp failed. Trying again is safe                                                                                     |
-| 503    | Something is not set up (a setting, the rate limit or Mailchimp), or the rate limit cannot be reached. Nothing was written |
+Useful when someone reports a problem. The form turns each answer into a plain
+message; the code is in the answer's body.
 
-## 3. Settings, by name, per environment
+| Answer | Code                                                                                       | Meaning                                                                                                                                                                                                                                                                                    | What the form shows                                                                                                                                                                                                              |
+| ------ | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 200    | —                                                                                          | Accepted. The answer also says whether Mailchimp can email the address. It never says whether the address had saved this seat before, so nobody can use the form to find out whether someone else registered                                                                               | The confirmation: "Your joining details are on their way to …", the same line for a first and a repeat sign-up (a repeat gets no second email 01), or "We can't send email to … right now". The joining links show in every case |
+| 400    | `invalid_email`, `invalid_name`, `invalid_country`, `invalid_session` or `invalid_request` | A field is wrong (the answer names it), or the request is malformed or larger than 4 KB, or the hidden trap field was filled (never named). Mailchimp refusing the address itself (for example "The username/domain portion of the email address is invalid") also answers `invalid_email` | The message next to the field, or "Please check the form and try again."                                                                                                                                                         |
+| 403    | `forbidden`                                                                                | The request did not come from a page on this same site                                                                                                                                                                                                                                     | Not seen by people using the page                                                                                                                                                                                                |
+| 404    | `not_found`                                                                                | The webinar is off                                                                                                                                                                                                                                                                         | "Registration isn't available right now"                                                                                                                                                                                         |
+| 405    | `method_not_allowed`                                                                       | Anything but POST while the webinar is on (the answer lists `Allow: POST`). The joining link and the calendar file answer 405 to anything but GET or HEAD                                                                                                                                  | Not seen by people using the page                                                                                                                                                                                                |
+| 409    | `closed`                                                                                   | The chosen session has already started                                                                                                                                                                                                                                                     | "Registration has closed — the conversation has started", with a hint to reload the page                                                                                                                                         |
+| 415    | `unsupported_media_type`                                                                   | The request was not sent as JSON, the way the page sends it                                                                                                                                                                                                                                | Not seen by people using the page                                                                                                                                                                                                |
+| 429    | `rate_limited`                                                                             | Too many attempts (section 4). The `Retry-After` header says how many seconds to wait                                                                                                                                                                                                      | "Too many attempts from here"                                                                                                                                                                                                    |
+| 429    | `provider_limited`                                                                         | Mailchimp is refusing that address for a while ("has signed up to a lot of lists very recently")                                                                                                                                                                                           | "Sign-ups are temporarily unavailable for this email address"                                                                                                                                                                    |
+| 500    | `upstream`                                                                                 | An unexpected error on the server, caught by a safety net. The log names only the error's type. Trying again is safe                                                                                                                                                                       | "Sorry, something went wrong on our side"                                                                                                                                                                                        |
+| 502    | `upstream`                                                                                 | Mailchimp failed or did not answer in time. Trying again is safe: a repeat sign-up only adds what is missing                                                                                                                                                                               | "Sorry, something went wrong on our side"                                                                                                                                                                                        |
+| 503    | `not_configured` or `unavailable`                                                          | Something is not set up (a webinar setting, the approval, the rate-limit settings or the Mailchimp settings), or the rate-limit database cannot be reached. Nothing was written to Mailchimp                                                                                               | "Registration isn't available right now"                                                                                                                                                                                         |
 
-Values live only in Vercel and, while you run the checks in section 4, briefly
-in your terminal window. Never put a value in a file, an email, a chat message
-or a pull request.
+The server checks in this order and answers at the first refusal: off →
+settings → same site → JSON → size → one JSON object → rate-limit settings →
+the per-connection limit → the form's fields → session already started →
+Mailchimp settings → the per-email and overall limits → Mailchimp. Its log
+names a step, a setting or an error type only: never an address, a name or a
+value.
+
+## 3. What a sign-up writes to Mailchimp
+
+### The tags
+
+| Tag                                                                                            | Added by                | When                                                                                                    | What it does                                                                                                                                                |
+| ---------------------------------------------------------------------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<event ID>-HHMM`, the **seat tag**, one per session (test webinar: `webinar-2026-12-04-0800`) | The site                | Someone saves a seat for that session                                                                   | Starts journey 01 for that session and puts the person in the segments                                                                                      |
+| `webinar`                                                                                      | The site                | Only when this sign-up is what put the person on the list: a new contact, or one restored after leaving | The standing exclusion from broad sends, unless the contact also carries `newsletter`, `full-assessment` or `premium` (launch gate G2). **Never a trigger** |
+| `<event ID>-no-offer` (test webinar: `webinar-2026-12-04-no-offer`)                            | You, by hand            | A registrant bought the Book Package with a different email address (section 13.2)                      | Keeps them out of 06 and 07. **Never a trigger**                                                                                                            |
+| `premium`                                                                                      | The Stripe webhook only | After a Book Package payment                                                                            | The existing buyer tag: starts the Book Package access-code email (Automation C) and keeps buyers out of 06 and 07. **Never add it by hand**                |
+| `webinar-oct21-1000`, `webinar-oct21-1900`, `webinar-nov05`                                    | Nobody                  | Never again                                                                                             | Earlier events' tags. The code refuses them                                                                                                                 |
+
+The event ID is `webinar-YYYY-MM-DD`, the first session's date, and `HHMM` is
+the session's start time; both come from `event.ts`. The site chooses every tag
+itself. A visitor can never ask for one, and the site never writes
+`newsletter`, `full-assessment` or `premium`.
+
+### What a sign-up writes
+
+| The address in Mailchimp is…                  | The site…                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| New                                           | Adds it as subscribed, with the names (and country) and `webinar`, in one step; then adds the seat tag, which starts email 01. If that second step fails, the visitor is asked to try again, and the retry adds the seat tag                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Already subscribed                            | Fills in only the names (and country) that Mailchimp has empty — it never overwrites existing ones — and adds the seat tag, but not `webinar`. If it already had this seat tag, no second email 01 starts (contacts enter the journey once), and the page shows the same confirmation as for a first sign-up                                                                                                                                                                                                                                                                                                                                                                                               |
+| Unsubscribed, archived or transactional       | Restores it to subscribed, because this is a new and explicit sign-up (decision A8): first `webinar`, then the subscription, then the seat tag together with `webinar` once more, so nobody is ever subscribed without `webinar` — even when two sign-ups for the same address arrive at once. For an archived contact the site adds `webinar` once more after the restore, because Mailchimp does not promise that a tag written to an archived record survives; if that fails, the contact goes back to unsubscribed and the visitor is asked to try again. If Mailchimp refuses the restore, the page gives the honest "can't email" answer and the site takes back the `webinar` tag it had just added |
+| Cleaned (bounced) or pending (unconfirmed)    | Writes nothing. The page says honestly that it cannot email that address, and still shows the joining link and the calendar file                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Blocked for compliance, or deleted on request | Mailchimp refuses. Where the site was restoring the contact, it had added `webinar` first and now removes it again, but only after a fresh read shows the contact is still not subscribed; nothing else is written. The same honest "can't email" answer                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+
+- Signing up twice is safe: tags are only ever added, never duplicated.
+- The country is optional. If the audience has no `COUNTRY` field, the site
+  saves the sign-up without it.
+- Every call to Mailchimp has a time limit (4 seconds each, 9 seconds for the
+  whole sign-up). Up to three safety calls that check or undo a restore get
+  their own 4 seconds each, so the worst case is about 24–27 seconds, inside
+  the 30-second limit. A slow Mailchimp gives 502, never a false success.
+
+### The segments
+
+`setup` creates them (section 9.3):
+
+| Segment                                                          | Rule                                                          | Used by                                          |
+| ---------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------ |
+| `<event ID>: registered`                                         | Has any of the event's seat tags                              | 05; also 02, 03 and 04 when there is one session |
+| `<event ID>: registered (<session>)`, only with several sessions | Has that session's seat tag                                   | That session's 02, 03 and 04                     |
+| `<event ID>: registered non-buyers`                              | Has the seat tag, and not `premium`, and not the no-offer tag | 06 and 07                                        |
+
+- Mailchimp works out a segment again when a campaign sends, so a buyer tagged
+  `premium` before 06 drops out by themselves.
+- Mailchimp emails only subscribed contacts: unsubscribed, cleaned and
+  archived contacts are skipped.
+- With several sessions, 02–04 go out once per session, each to that
+  session's own saved segment, `<event ID>: registered (<session>)`. And
+  "registered non-buyers" becomes one segment per session,
+  `<event ID>: registered non-buyers (<session>)`, built so that every
+  non-buyer is in exactly one of them; 06 and 07 then get one draft per
+  segment. `setup` and `drafts` print exactly what they build.
+
+## 4. The rate limit (two scopes)
+
+The sign-up address writes to Mailchimp, so it is protected by counters that
+every Vercel server shares, kept in an Upstash database (decision A5). There
+are two separate counts:
+
+1. **Per connection**: 10 sign-up requests per 10 minutes from one internet
+   connection (an IP address; for IPv6, the /64 block a household or device
+   uses). It counts every JSON sign-up request from the page, before the
+   form's fields are checked, so it also limits mistakes and junk.
+2. **Per email address, and overall**: 3 sign-ups per email address per hour,
+   and 300 for everyone together per 10 minutes. These count only valid
+   sign-ups for a session that is still open, just before Mailchimp is
+   called, so junk can never use up everyone's allowance.
+
+- Over a limit, the answer is 429 with `Retry-After` (in seconds). Each server
+  also remembers the counts it already knows are full, until they reset, and
+  refuses at once without asking Upstash again.
+- If the counters are not set up, sign-ups are refused with 503
+  `not_configured`; if Upstash cannot be reached or answers oddly, with 503
+  `unavailable`. It fails closed. The pages, the joining link and the calendar
+  file keep working.
+- What it stores: only scrambled labels (keyed hashes) and counts, labelled
+  with the environment and the event ID (`bf:wbn:production:…`,
+  `bf:wbn:preview:…`, or `bf:wbn:local:…` on a developer's computer), which
+  delete themselves when their window ends (10 minutes or one hour). Never an
+  email address or an IP address. Because of the environment label, one
+  database can serve Production and a Preview rehearsal without either
+  touching the other's counts (section 6). A new database token starts every
+  count afresh, and a count that has lost its expiry is repaired
+  automatically.
+- Scope: only `POST /api/conversation`. No other BF form changes.
+
+## 5. Prepare the webinar: `/webinar` and `event.ts`
+
+Each webinar changes **one code file**, `src/lib/webinar-campaign/event.ts`,
+through a reviewed pull request. Everything else (the page layout, the form,
+the rules, the checks and the tool) reads its facts and words from there.
+
+| In `event.ts`     | Meaning                                                                                                                                                                              |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `approved`        | `false` until the owner approves the words (gate G1). While it is `false`, the webinar cannot switch on                                                                              |
+| `id`              | `webinar-YYYY-MM-DD`, the first session's date. The Mailchimp tag names come from it, so it must be new for every webinar                                                            |
+| `durationMinutes` | The length: 15 to 480 minutes, in steps of 5                                                                                                                                         |
+| `meetingMode`     | `"join"`: one shared Zoom joining link (the default, and the simplest). `"registration"`: the joining link opens Zoom's registration page and Zoom emails each person their own link |
+| `sessions`        | One entry per session, in start order, such as `{ id: "main", time: "0800" }`: `time` is the start in South African time, as HHMM. Two sessions might be `am` and `pm`               |
+| `page`            | Every word on the landing page that belongs to this webinar                                                                                                                          |
+| `offer`           | The replay page's offer words and the page its button opens (default `/premium`, the Book Package). Words still marked `[… pending approval]` keep the offer hidden (section 1)      |
+
+Not in `event.ts`: the exact start instant, the Zoom link, the replay link,
+and the offer's deadline and code. Those are Vercel settings (section 7). The
+date (in `id`) and each session's time are in `event.ts` as well, and the site
+refuses a start setting that does not match them (section 7): a mistyped hour,
+offset or day cannot go live.
+
+The strings that stay the same for every webinar (form labels, messages, the
+closed and replay pages) are in `src/lib/webinar-campaign/copy.ts`. Both files
+are mirrored word for word in `docs/content/page-copy/webinar-campaign.md`. The
+tool regenerates that file (`copy-file`, section 16); never edit it by hand.
+The unit tests fail if the two ever differ.
+
+**The steps** (the `/webinar` skill, mode "new", does them with you):
+
+1. Answer a few questions: the date and start time in SAST, the length and the
+   number of sessions; join or registration mode (registration suits a large
+   public audience: section 11); the headline, subheadline
+   and host (or a topic to draft them from); three or four "What you'll get"
+   and "What we'll cover" points; the offer (the Book Package or none), a code
+   word if there is one (optional; the test webinar has none) and its last
+   day.
+2. Read the drafted page words and the seven email subjects and preview
+   lines, then say "approved" or what to change. Nothing is approved until you
+   say so.
+3. The skill writes `event.ts` on a new branch `claude/webinar-YYYY-MM-DD`
+   with `approved: true`, regenerates the copy file
+   (`node scripts/webinar-campaign.mjs copy-file`), runs the project's checks,
+   and asks before it commits, pushes and opens the pull request.
+4. When the pull request's checks are green, you merge it. Production stays
+   switched off until you add the start setting (section 11).
+
+- The offer's last day must fall after email 06's day, which is four days
+  after the webinar. The skill suggests five days after the webinar, at 23:59
+  SAST.
+- The offer words can be approved later than the page words. Until then they
+  stay `[… pending approval]` placeholders: the site shows no offer at all,
+  even with a deadline set, and if the deadline is set the tool reports a
+  problem (`config-check`, `plan`, `drafts`, `check` and `launch-check` say
+  so, and `emails` writes nothing). Approving them is a small pull request of
+  its own; add `BF_WEBINAR_OFFER_ENDS_AT` (and any code) only after it is
+  merged (section 11, "If the offer words are approved after launch"). The
+  test webinar's offer words are approved, so its offer goes in at launch.
+- Never reuse an earlier event ID or tag: people who registered before already
+  carry the tag, so email 01 would never start for them.
+
+## 6. Upstash (once)
+
+The rate limit needs one Upstash Redis database. You do this once; the same
+database serves every later webinar, Production and any Preview rehearsal.
+
+**Which plan.** Use **Pay as you go**, not the free plan. Upstash's free plan
+allows one database and archives it after at least 30 days without traffic
+(Upstash removes the database and keeps a backup), and between two webinars a
+month can easily pass with no sign-ups. An archived database means no sign-ups
+at all. Pay as you go keeps the database: it has no per-database fee for the
+first ten databases and costs about $0.20 per 100,000 commands. One sign-up
+uses about 9 commands, so even 1,000 sign-up attempts cost about 2 cents.
+Storage is charged as well, but the counters are tiny. Sources, checked
+1 December 2026: [Upstash Redis pricing](https://upstash.com/docs/redis/overall/pricing)
+and the [Upstash Redis FAQ](https://upstash.com/docs/redis/help/faq).
+
+1. Create an account at upstash.com and add a payment card in the console's
+   billing settings: Upstash then moves the database to Pay as you go.
+2. Create a Redis database. Pick the region nearest the site's Vercel
+   functions (Vercel → Project → Settings → Functions shows the region).
+3. Open the database's REST API details and copy the REST URL and the standard
+   REST token. Not the read-only token: the counter has to write.
+4. In Vercel, for Production, add `UPSTASH_REDIS_REST_URL` and
+   `UPSTASH_REDIS_REST_TOKEN`, both marked Sensitive. Redeploy.
+5. Only for a Preview rehearsal (section 12): add the **same** two values for
+   Preview, on that one branch only. One database is enough: the site labels
+   every count with its environment (`bf:wbn:production:…` or
+   `bf:wbn:preview:…`; see `src/lib/webinar-campaign/throttling.ts`), so a
+   rehearsal never touches Production's counts.
+6. If you add Upstash through the Vercel Marketplace instead, check which
+   setting names it creates: the site reads only the two names above.
+
+**Before every webinar**, open the Upstash console and check that the database
+is there and active (not archived or deleted). The switch-on rehearsal
+(section 12) then proves the rate limit answers: a sign-up only gets through
+when Upstash answers. If the form says "Registration isn't available right
+now" (503) while the page itself shows normally, Upstash is almost certainly
+missing, archived or wrongly set (the only other cause is a missing Mailchimp
+setting): check the console and the two settings. If the database is gone,
+create a new one (steps 2–4; the counts need no backup), then redeploy.
+
+Still PENDING: the account and the database (owner), and the privacy wording
+for the new service (gate G3).
+
+## 7. Settings, by name, per environment
+
+Values live only in Vercel and, while you run the tool, in your own terminal or
+your own local settings file (section 9.2). Never put a value in an email, a
+chat message, a pull request or a file in the project.
 
 ### The settings
 
-| Setting                                                                 | What it holds                                                                                              | What the site checks                                                                                                               | Mark Sensitive in Vercel         |
-| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
-| `BF_WEBINAR_STARTS_AT`                                                  | The session's start. **This is the on/off switch**                                                         | A date and time with its offset, written `YYYY-MM-DDTHH:MM:00+02:00` for SAST; a real date; on a quarter hour (:00, :15, :30, :45) | No                               |
-| `BF_WEBINAR_ZOOM_URL`                                                   | The meeting address, or Zoom's registration page in registration mode (B3). Only the join redirect uses it | `https://` on `zoom.us` or one of its subdomains; no user name or password inside it; the standard port                            | Yes: it can contain the passcode |
-| `BF_WEBINAR_REPLAY_URL`                                                 | Optional. The recording                                                                                    | `https://` on an allowed replay host: YouTube, Vimeo or Zoom for now (PENDING B9)                                                  | No                               |
-| `BF_WEBINAR_OFFER_ENDS_AT`                                              | Optional. The exact end of the offer                                                                       | A date and time with its offset, after the session ends                                                                            | No                               |
-| `BF_WEBINAR_OFFER_CODE`                                                 | Optional. The code the replay page shows while the offer is open                                           | 3–30 letters or digits; only together with `BF_WEBINAR_OFFER_ENDS_AT`. You check that it matches the Stripe promotion code (H5)    | Optional                         |
-| `UPSTASH_REDIS_REST_URL`                                                | The rate-limit database's address (section 5)                                                              | `https://` on `upstash.io` or one of its subdomains                                                                                | Yes                              |
-| `UPSTASH_REDIS_REST_TOKEN`                                              | The rate-limit database's token (section 5)                                                                | Present, with no spaces                                                                                                            | Yes                              |
-| `MAILCHIMP_API_KEY`, `MAILCHIMP_AUDIENCE_ID`, `MAILCHIMP_SERVER_PREFIX` | The existing Mailchimp settings, unchanged by W1 (`MAILCHIMP_SERVER_PREFIX` is optional)                   | As today                                                                                                                           | Already set                      |
+| Setting                                                                 | What it holds                                                                            | What the site checks                                                                                                                                                                                                                                                                                     | Mark Sensitive                 |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| `BF_WEBINAR_STARTS_AT`                                                  | The (first) session's start. **This is the on/off switch**                               | A date and time with its offset, written `YYYY-MM-DDTHH:MM:00+02:00` for SAST; a real date; on a quarter hour (:00, :15, :30 or :45); in SAST it must show the session's `time` from `event.ts`, on the date in the event ID (see below)                                                                 | No                             |
+| `BF_WEBINAR_ZOOM_URL`                                                   | The meeting address. Only the joining link uses it                                       | `https://` on `zoom.us` or one of its subdomains, the standard port, no user name or password inside it. Join mode: a shared joining link (`/j/…` or `/w/…`). Registration mode: Zoom's registration page (`/meeting/register/…` or `/webinar/register/…`). Never a personal link (one with `tk=` in it) | Yes: it can carry the passcode |
+| `BF_WEBINAR_REPLAY_URL`                                                 | Optional, after the event: the recording                                                 | `https://` on YouTube (`youtube.com`, `youtu.be`), Vimeo or Zoom                                                                                                                                                                                                                                         | No                             |
+| `BF_WEBINAR_OFFER_ENDS_AT`                                              | Optional: the exact end of the offer                                                     | A date and time with its offset, after the last session ends. The offer shows only once the offer words in `event.ts` are approved: while any of them is a `[… pending approval]` placeholder, the offer stays hidden even with this set. So add it only after the offer words are approved              | No                             |
+| `BF_WEBINAR_OFFER_CODE`                                                 | Optional: the code the replay page shows while the offer is open                         | 3–30 letters or digits, and only together with `BF_WEBINAR_OFFER_ENDS_AT`. It must match the Stripe promotion code (section 10, H4)                                                                                                                                                                      | Optional                       |
+| `UPSTASH_REDIS_REST_URL`                                                | The rate-limit database's address (section 6)                                            | `https://` on `upstash.io` or one of its subdomains, with nothing after the host                                                                                                                                                                                                                         | Yes                            |
+| `UPSTASH_REDIS_REST_TOKEN`                                              | The rate-limit database's token                                                          | Present, with no spaces                                                                                                                                                                                                                                                                                  | Yes                            |
+| `MAILCHIMP_API_KEY`, `MAILCHIMP_AUDIENCE_ID`, `MAILCHIMP_SERVER_PREFIX` | The existing Mailchimp settings, unchanged by W1 (`MAILCHIMP_SERVER_PREFIX` is optional) | As today                                                                                                                                                                                                                                                                                                 | Already set                    |
 
-The event ID, sessions, tags, duration, time zone and meeting mode are not
-settings. They live in the code (`src/lib/webinar-campaign/campaign.ts`) and
-change only through a reviewed pull request. If BF chooses more than one
-session (B2), each extra session gets its own start and meeting settings, named
-in the code, and this table gains those rows.
+- A second session uses the same names with the session's id in capitals
+  added: for a session `pm`, `BF_WEBINAR_STARTS_AT_PM` and
+  `BF_WEBINAR_ZOOM_URL_PM`. Each session must start after the one before, at
+  its own `time` from `event.ts`.
+- The event ID, sessions, tags, length, time zone and meeting mode are not
+  settings: they live in `event.ts` (section 5).
+- The calendar file and the Google Calendar link use the site's own address
+  from the existing `NEXT_PUBLIC_SITE_URL` setting
+  (`https://www.bouncing-forward.com` in Production).
 
-The calendar file and the Google Calendar link use the site's own address from
-the existing `NEXT_PUBLIC_SITE_URL` setting (`https://www.bouncing-forward.com`
-in Production). Whether Previews set it is PENDING (decision sheet C).
+**The start must match `event.ts`.** Every start setting must show, in South
+African time, its session's own `time` from `event.ts`, and the first session
+must fall on the date in the event ID (`webinar-YYYY-MM-DD`). If not, the site
+refuses it: the pages say "This page isn't available right now", sign-ups
+answer 503, and `config-check` names the setting, for example:
+
+- `BF_WEBINAR_STARTS_AT: must start at 08:00 SAST, the session time in event.ts`
+- `BF_WEBINAR_STARTS_AT: must start on 2026-12-04 (SAST), the date in the event ID`
+
+The classic mistake is typing India time or India's offset:
+`2026-12-04T08:00:00+05:30` means 04:30 in South Africa, and is refused.
+**Always type the South African time with `+02:00`**: for the test webinar,
+`2026-12-04T08:00:00+02:00`.
 
 ### Where each value goes
 
-| Setting                                              | Local (a developer's computer) | Preview: branch `claude/w1-webinar-journey` only     | Production                              |
-| ---------------------------------------------------- | ------------------------------ | ---------------------------------------------------- | --------------------------------------- |
-| `BF_WEBINAR_STARTS_AT`                               | Not set (off)                  | Rehearsal only: a far-future start on a quarter hour | **Not set until launch**                |
-| `BF_WEBINAR_ZOOM_URL`                                | Not set                        | A test meeting you own                               | The real meeting, at launch             |
-| `BF_WEBINAR_REPLAY_URL`                              | Not set                        | Optional, to rehearse the replay page                | When the replay works, after the event  |
-| `BF_WEBINAR_OFFER_ENDS_AT`, `BF_WEBINAR_OFFER_CODE`  | Not set                        | Optional, to rehearse the offer                      | At launch, if BF approves an offer (B8) |
-| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Not set                        | The **Preview** Upstash database                     | The **Production** Upstash database     |
-| `MAILCHIMP_*`                                        | Not needed                     | Existing values: the shared live audience            | Existing values                         |
+The real webinar runs on **Production only**. A Preview gets values only for a
+rehearsal, and only on one branch.
 
-**Why Preview values belong to one branch only.** Vercel can give a Preview
-setting to every branch or to a single branch. Give the campaign settings to
-`claude/w1-webinar-journey` only: when you add the value, choose Preview, then
-pick that branch. A value for every Preview would switch the campaign on in
-every Preview, and every Preview writes to the same live Mailchimp audience as
-Production (owner decision, 9 September 2026). A sign-up on any Preview would
-then add a real contact and start the real journeys. When the branch has been
-merged and deleted, remove its values.
+| Setting                                              | Local (a developer's computer) | Preview: a rehearsal only, on one branch only                         | Production: the real webinar                                                                                                    |
+| ---------------------------------------------------- | ------------------------------ | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `BF_WEBINAR_STARTS_AT`                               | Not set (off)                  | The real start: the site accepts only the time and date in `event.ts` | Added last on launch day; deleted at wrap-up                                                                                    |
+| `BF_WEBINAR_ZOOM_URL`                                | Not set                        | A test meeting you own                                                | The real meeting, before the start; deleted at wrap-up                                                                          |
+| `BF_WEBINAR_REPLAY_URL`                              | Not set                        | Optional, to try the replay page                                      | After the event, when the recording works; deleted at wrap-up                                                                   |
+| `BF_WEBINAR_OFFER_ENDS_AT`, `BF_WEBINAR_OFFER_CODE`  | Not set                        | Optional, to try the offer (approved offer words only)                | Before the start, once the offer words are approved (the test webinar's are); the code only if there is one; deleted at wrap-up |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Not set                        | The same database as Production                                       | The one database (once)                                                                                                         |
+| `MAILCHIMP_*`                                        | Not needed                     | Existing values: the same live audience                               | Existing values                                                                                                                 |
+
+**Why a Preview value belongs to one branch only.** Vercel can give a Preview
+setting to every branch or to a single branch. Every Preview writes to the same
+live Mailchimp audience as Production (owner decision, 9 September 2026). A
+value for every Preview would switch the webinar on in every Preview, and a
+sign-up there would add a real contact and start the real journey. So when you
+add a Preview value, choose Preview, then pick the one branch. Delete the
+values when the rehearsal is over.
 
 **Switching on and off.** To switch on, add every other value first and
-`BF_WEBINAR_STARTS_AT` last, then redeploy. To switch off, delete
-`BF_WEBINAR_STARTS_AT`, then redeploy: every new address answers "not found"
-again (section 11).
+`BF_WEBINAR_STARTS_AT` last, then redeploy; journey 01 must already be on
+(section 11). To switch off, delete `BF_WEBINAR_STARTS_AT`, then redeploy:
+every webinar address answers "not found" again. At the wrap-up, delete the
+other webinar values too (section 13.3).
 
-## 4. The pre-deploy check
+**Changing the date or time.** The date and each session's time are written
+in `event.ts` too, and the site refuses a start setting that does not match
+them. So a new date or time means preparing the webinar again with `/webinar`
+(a reviewed pull request). That also changes the tag names (the seat tag
+carries the time, the event ID the date), so `setup`, `drafts`, `emails` and
+journey 01 start again, and every email is pasted and scheduled again. Decide
+the date and time before you run `setup` and switch on: people who registered
+before a move carry the old seat tag and would not receive the later emails,
+and a new time on the same date clashes with the segments `setup` already made
+(`setup` then stops and writes nothing).
 
-Check the values on your computer before you add them to Vercel. The check reads
-them from the terminal window only, prints setting names and problems (never a
-value), and contacts nothing.
+## 8. Check the settings before you deploy
 
-You need Node.js 20 or later and the project folder with its dependencies
-installed (`pnpm install`, once). The tool is `scripts/webinar-campaign.mjs`.
+Check the values on your computer before you add them to Vercel.
+`config-check` and `plan` read them from your terminal only, print setting
+names and problems (never a value), and contact nothing.
 
-In Windows PowerShell, in the project folder:
+You need Node.js 20 or later, the project folder and its dependencies
+(`pnpm install`, once). In Windows PowerShell, in the project folder:
 
 ```powershell
-$env:BF_WEBINAR_STARTS_AT = Read-Host "Start"
+$env:BF_WEBINAR_STARTS_AT = Read-Host "Start (South African time, +02:00)"
 $env:BF_WEBINAR_ZOOM_URL = Read-Host "Meeting address"
-# Only if there is an offer:
-$env:BF_WEBINAR_OFFER_ENDS_AT = Read-Host "Offer end"
+# With an offer whose words are approved (the test webinar has one):
+$env:BF_WEBINAR_OFFER_ENDS_AT = Read-Host "Offer end (+02:00)"
+# Only if the offer has a code:
 $env:BF_WEBINAR_OFFER_CODE = Read-Host "Offer code"
 node scripts/webinar-campaign.mjs config-check
 node scripts/webinar-campaign.mjs plan
 ```
 
+For the test webinar, type `2026-12-04T08:00:00+02:00` as the start and
+`2026-12-09T23:59:00+02:00` as the offer end (its offer words are approved).
+There is no code.
+
 `Read-Host` asks for each value, so the values are not saved in the command
-history. Close the window afterwards and they are gone. On macOS or Linux, use
+history. Close the window afterwards and they are gone. (The local settings
+file of section 9.2 works too.) On macOS or Linux, use
 `read -r BF_WEBINAR_STARTS_AT && export BF_WEBINAR_STARTS_AT` for each name
 instead.
 
-- `config-check` prints **ready**, **dormant** (no start set) or **invalid**
-  with each problem by setting name. When the settings are ready it also checks
-  the email plan. It ends with an error when anything is wrong.
-- `plan` prints the nine emails with their send times in SAST and UTC. Use it
-  when you schedule the campaigns.
-- Until BF's approval is in the code, the check reports
-  `campaign definition: event facts are pending approval`. That is expected.
+- `config-check` prints **ready**, **dormant** (no start set) or **invalid**,
+  with each problem by setting name. When the settings are ready it also
+  checks the email plan. It ends with exit code 1 when anything is wrong (0
+  when the webinar is simply off).
+- `plan` prints the planned emails (01–05, and 06 and 07 with an offer) with
+  their send times in SAST and UTC.
+- While `approved` is `false` in `event.ts` (a new webinar whose words are not
+  approved yet), the check reports
+  `campaign definition: event facts are pending approval` and says whether the
+  settings are otherwise valid. That is expected.
+- While the offer words in `event.ts` are still placeholders, leave the offer
+  settings out (section 5). With the offer end set, the site hides the offer
+  anyway and `config-check` fails with
+  `the offer words in event.ts still await approval, so the offer stays hidden; approve them or remove the deadline setting BF_WEBINAR_OFFER_ENDS_AT`.
 
-The problems it can name: a start that is missing, not a valid date and time
-with an offset, or not on a quarter hour; a meeting or replay address that is
-not `https://` on an allowed host; an offer end that is not after the session
-ends; an offer code that is not 3–30 letters or digits, or a code without an
-offer end; and email-plan problems: a send time already past or off a quarter
-hour, 03 after the session starts, 07 before the session ends, 08 or 09 after
-the offer ends, or emails out of order.
+The problems it can name:
 
-Run it again on launch day. If you switch on less than three days before the
-start, the time for email 03 has already passed: the check says so, and you
-decide with BF whether to skip 03.
+- the start missing, not a valid date and time with an offset, or not on a
+  quarter hour; a start that does not show the session's `time` from
+  `event.ts` in SAST, or (first session) not on the date in the event ID, such
+  as India time typed by mistake (section 7); sessions out of order;
+- the meeting address not `https://` on Zoom, a personal link (`tk=`), or a
+  link that does not suit the meeting mode;
+- the replay address not on an allowed host;
+- the offer end not a valid date and time, or not after the last session
+  ends; an offer code that is not 3–30 letters or digits, or a code without an
+  offer end; an offer end set while the offer words in `event.ts` still await
+  approval;
+- the email plan: a send time that has passed or is not on a quarter hour; 05
+  not after the session ends; 06 or 07 not before the offer ends; 06 not after
+  05; 07 not after 06. So the offer must end on a later day than email 06, after
+  09:00.
 
-## 5. Rate limit (Upstash)
+Run it again on launch day. If you switch on less than 24 hours before the
+start, the time for email 02 has already passed and the check says so
+(`02: send time has passed`, exit code 1). Then either skip 02
+(`launch-check --skip 02` later; 02 is then not sent), or schedule it at a
+time you choose and name it: `launch-check --allow-test-times 02`. Section 17
+does the second for the test webinar.
 
-The sign-up address writes to Mailchimp, so it is protected by a counter that
-every Vercel server shares (decision A5). If that counter is missing or cannot
-be reached while the campaign is on, sign-ups are refused with 503; the pages,
-the join link and the calendar file keep working.
+## 9. Mailchimp setup
 
-- **Limits** (set in the code): 10 sign-up attempts per internet connection
-  (IP address) per 10 minutes, both forms together; 3 per email address per
-  form per hour; 300 in total per 10 minutes.
-- **What it stores**: only scrambled labels (keyed hashes) and counts, which
-  delete themselves when their window ends, after 10 minutes or an hour. Never
-  an email address or an IP address.
-- **Scope**: only the sign-up address, `POST /api/conversation`. No other BF
-  form changes.
-
-**Set-up (owner, PENDING)**
-
-1. Create an Upstash account at upstash.com.
-2. Create two Redis databases on the free plan: one for Production and one for
-   Preview. Pick the region nearest the site's Vercel functions (Vercel →
-   Project → Settings → Functions shows the region).
-3. For each database, open its REST API details and copy the REST URL and the
-   standard REST token. Not the read-only token: the counter has to write.
-4. In Vercel add `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`, both
-   marked Sensitive: the Production database's values for Production, and the
-   Preview database's values for Preview on branch `claude/w1-webinar-journey`
-   only. Never point both environments at one database.
-5. Redeploy each environment.
-6. If you add Upstash through the Vercel Marketplace instead, check which
-   setting names it creates: the site reads only the two names above.
-
-Still PENDING: the account and the two databases (owner); whether the free
-plan's allowance covers the expected sign-ups (decision sheet C); privacy
-wording for the new service (B11, section 13). The Preview proof that the limit
-works is recorded in `docs/ENVIRONMENT-PARITY.md` §12 (PENDING).
-
-## 6. Mailchimp setup
-
-### 6.1 Check the audience fields (once)
+### 9.1 Audience fields (once)
 
 These were set up for the October event (`docs/mailchimp-automations.md`,
 "Audience fields"). Check they are still in place:
 
-- `FNAME` has the default merge value `friend`, so a missing name reads
-  "Hi friend," instead of "Hi ,".
+- `FNAME` has the default merge value `friend`.
 - `COUNTRY` exists as a text field. If it is missing, the site saves the
   sign-up without the country.
 
-### 6.2 The operations tool
+The plan: Mailchimp's Free plan can neither schedule campaigns nor run a
+journey such as 01 (Mailchimp's
+[plan comparison](https://mailchimp.com/pricing/compare-plans/) lists Email
+Scheduling and Marketing Automation Flows as not included on Free). BF's
+account is on a paid plan (confirmed by the owner on 1 December 2026). `check`
+reports the plan type, and `launch-check` fails on Free.
 
-`scripts/webinar-campaign.mjs` prepares Mailchimp for an event and checks it.
-It **cannot** send, test-send, schedule, unschedule, pause or resume anything:
-its code refuses those calls. It never prints a value, only names, counts, IDs
-and yes/no answers. Every mode that writes only shows what it would do unless
-you add `--confirm`. It works only on the BF audience named by
-`MAILCHIMP_AUDIENCE_ID`.
+### 9.2 Running the tool
 
-| Mode           | What it does                                                                                                                                                                                                                                                              | Writes to Mailchimp?  |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
-| `config-check` | Checks the event settings (section 4)                                                                                                                                                                                                                                     | No                    |
-| `plan`         | Prints the nine-email plan in SAST and UTC                                                                                                                                                                                                                                | No                    |
-| `setup`        | Creates the event's missing tags and the three segments (section 7). Never creates or changes `webinar` or `premium` (it reports either one if missing) and never touches anything else                                                                                   | Yes, with `--confirm` |
-| `drafts`       | Creates the seven campaign drafts 03–09: empty, unscheduled, each with its segment. A draft that already has the same title is left untouched                                                                                                                             | Yes, with `--confirm` |
-| `check`        | Reads and reports: the account's time zone against SAST, the plan type, the tags, segments and drafts and their recipients. It scans each draft for `[PENDING` placeholders, Zoom links, Preview links, links to other sites and join links that are not the BF join link | No                    |
-| `launch-check` | Everything in `check`, strictly: the campaign is on, the plan has no problems, every draft has content, is scheduled at its planned time (07 may still be held, with a warning) and greets with the first-name merge tag. Any problem fails it                            | No                    |
-| `self-test`    | By default, runs setup, setup again, drafts, drafts again, check and cleanup against a built-in fake Mailchimp, with no network. `--live --confirm --address <address>` signs up one address you own (it must contain `+bf-e2e-`) and records it for cleanup              | Only with `--live`    |
-| `cleanup`      | Archives only the test addresses this tool recorded itself (in `qa-evidence/webinar-campaign/runs.json`, which is never committed), after re-checking each one                                                                                                            | Yes, with `--confirm` |
+The tool works only in the BF audience named by `MAILCHIMP_AUDIENCE_ID`. It
+cannot send, test-send, schedule, unschedule, pause or resume anything: its
+code refuses those calls. It prints names, counts, IDs and yes/no answers,
+never a value. Every mode that writes to Mailchimp first shows what it would
+do; add `--confirm` to do it. The full reference is section 16.
 
-**Running it.** Put `MAILCHIMP_API_KEY` and `MAILCHIMP_AUDIENCE_ID` (and
-`MAILCHIMP_SERVER_PREFIX` if Vercel has it) into the terminal window the same
-way as in section 4. `config-check`, `plan` and `launch-check` also need the
-`BF_WEBINAR_*` values. A suggestion: create a separate Mailchimp API key for the
-tool (Mailchimp account → Extras → API keys) and delete it after the event.
+The Mailchimp modes need `MAILCHIMP_API_KEY` and `MAILCHIMP_AUDIENCE_ID` (and
+`MAILCHIMP_SERVER_PREFIX` if Vercel has it). The modes that follow the email
+plan also need the `BF_WEBINAR_*` values, exactly as Vercel Production will
+hold them, so the tool knows the date and whether there is an offer (in both
+places, the offer settings only once the offer words are approved). Your
+local copy holds the start from the beginning, because the tool needs the
+date; only Vercel gets the start last (section 11). Two ways to give them:
 
-### 6.3 Order of work
+- **A local settings file** (what the `/webinar` skill uses). Create a file
+  named `.env.webinar.local` in the project folder, with one `NAME=value` line
+  per setting above. Run the tool with
+  `node --env-file=.env.webinar.local scripts/webinar-campaign.mjs <mode>`
+  (Node 20.6 or later). Git ignores every `.env…` file except `.env.example`,
+  so it is never committed. Only you open it: Claude never opens, reads or
+  prints it. Delete it when the webinar is over.
+- **Typed values**: `Read-Host`, as in section 8, for each name.
 
-1. Once BF's event facts are approved and merged (the tag names come from the
-   code), run `setup`, read what it would create, then run `setup --confirm`.
-2. Run `drafts`, then `drafts --confirm`. Each draft is titled
-   `<event ID> · <email number> · <short name>` and holds `[PENDING …]`
-   placeholders for the subject, preview and sender.
-3. Build journeys 01 and 02 by hand (6.4). Leave them off until launch day.
-4. Write each email from BF's approved text (section 8): subject, preview,
-   sender, body and links.
-5. Run `check`. Fix what it reports and run it again until it is clean.
-6. On launch day follow section 9. `launch-check` is the last step before you
-   announce.
+A suggestion: create a separate Mailchimp API key for the tool (Mailchimp →
+your profile → Extras → API keys) and delete it after the webinar.
 
-### 6.4 Journeys 01 and 02 (you build them in Mailchimp)
+### 9.3 Order of work
 
-Mailchimp's API cannot build or read journeys, so the tool neither creates nor
-checks them.
+After the pull request with `approved: true` is merged (the tag names come from
+the code):
 
-- Mailchimp → Automations → Customer Journeys (or Flows) → Create.
-- Starting point **Tag added**: the session's seat tag for journey 01 (one
-  journey per session), or the toolkit tag for journey 02.
+1. `check`: read-only. It reports the account's time zone, the plan type and
+   what already exists.
+2. `setup`, read what it would create, then `setup --confirm`. It creates this
+   webinar's seat tag (one per session), its no-offer tag and its segments:
+   the two of section 3, and with several sessions one
+   `<event ID>: registered (<session>)` and one
+   `<event ID>: registered non-buyers (<session>)` per session. It never
+   creates or changes `webinar` or `premium`; if either is missing, it says
+   so.
+3. `drafts`, then `drafts --confirm` (after `setup`). It creates one empty,
+   unscheduled draft per planned campaign: 02–05 always, 06 and 07 only with an
+   offer (02–04 once per session when there are several). Each is titled
+   `<event ID> · <number> · <name>`, for example
+   `webinar-2026-12-04 · 02 · See you tomorrow`, and addressed to its segment.
+   It holds `[PENDING …]` placeholders for the subject, preview line and sender
+   name, and **no reply-to address** until you set one. A draft that already
+   exists with the same title is left untouched, so an email you pasted is
+   safe. Without the offer setting it creates 02–05 only. With the offer
+   setting present while the offer words still await approval, it also
+   creates 02–05 only, then reports the problem (exit code 1). Once the offer
+   words are approved and the offer is set, run `drafts --confirm` again: it
+   adds 06 and 07 and leaves the rest untouched.
+4. `emails`: writes the ready-to-paste emails into
+   `qa-evidence/webinar-emails/<event ID>/` on your computer: one `NN.html` per
+   send (`NN-<session>.html` with several sessions) and `index.md`, which lists
+   each email's kind, audience or segment, send time in SAST and UTC, subject
+   and preview line. That folder is never committed. With the offer setting
+   present while the offer words are still placeholders, it reports a problem
+   for 05, 06 and 07 and writes nothing at all. After the offer words are
+   approved and the offer is set, run it again and paste 05 again (its offer
+   part appears only then), then 06 and 07.
+5. Pause the earlier journeys (9.5), then build journey 01 and turn it on
+   (9.4).
+6. Fill each draft (02–05, and 06–07 with an offer): open the draft by its
+   title → paste the HTML from its `NN.html` (Mailchimp: Code your own → Paste
+   in code) → the subject from `index.md` → in the preview text field, delete
+   `[PENDING preview text]` and leave the field empty (section 10, "For every
+   email") → from name **Bouncing Forward**, reply-to
+   **info@bouncing-forward.com** → save. Do not schedule yet (section 11).
+7. `check` again. Fix what it reports and run it again until it is clean.
+
+### 9.4 Journey 01 (you build it)
+
+Mailchimp's API can neither build nor read journeys, so the tool neither
+creates nor checks this one.
+
+1. Mailchimp → Automations → Flows (older screens: Customer Journeys) → Create
+   → Build from scratch.
+2. Starting point **Tag added** → this webinar's seat tag (listed in
+   `index.md`; for the test webinar `webinar-2026-12-04-0800`).
+3. One email step, sent immediately: paste `01.html`; the subject from
+   `index.md`; leave the preview text field empty (section 10, "For every
+   email"); from name **Bouncing Forward**, from and reply-to address
+   **info@bouncing-forward.com**.
+4. Settings: contacts may enter **once**.
+5. Name it `<event ID> · 01 · You’re in`.
+6. Turn it on before you switch the page on (H1; section 11, step 5): a
+   journey reacts only to tags added while it is on. Someone who registers
+   while it is off never gets email 01, not even by registering again (the
+   page still shows the usual confirmation). Nobody has the new seat tag
+   before the page is live, so turning it on early is harmless.
+
 - **Never** start a journey on the generic `webinar` tag. Past registrants
-  already have it, so they would never enter, and it is an exclusion label, not
-  a trigger.
-- Settings: contacts may enter **once**.
-- One email step, sent immediately, with BF's approved email (section 8).
-- Suggested names, which the tool does not check: `<event ID> · 01 · <session>`
-  and `<event ID> · 02 · toolkit`.
-- Keep them off until launch day, and switch them on **before** the campaign
-  goes live (section 9): a journey reacts only to tags added while it is on.
+  already have it, and it is an exclusion label, not a trigger.
+- With several sessions: one journey per session, each on its own seat tag.
 
-## 7. Tags and segments
+### 9.5 Pause the earlier journeys
 
-### The tag matrix
+- Before launch, pause the journeys of earlier webinars. That includes
+  October's **"Webinar-19"** and **"Webinar-21"**, which were still Active on
+  1 December 2026. Nothing can feed them any more (their tags are retired and
+  the October sign-up answers 410), and pausing is reversible.
+- At each wrap-up, pause that webinar's journey 01 (section 13.3).
+- Never edit an old journey for a new webinar: build a new one on the new seat
+  tag.
 
-| Tag                                        | Added by                | When                                                                                          | What it does                                                                                                                                 |
-| ------------------------------------------ | ----------------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `webinar-YYYY-MM-DD-HHMM`, one per session | The site                | Someone saves a seat for that session                                                         | Starts journey 01 for that session; puts the person in "registered"                                                                          |
-| `webinar-YYYY-MM-DD-toolkit`               | The site                | Someone requests the toolkit                                                                  | Starts journey 02                                                                                                                            |
-| `webinar`                                  | The site                | Only when this sign-up is what put the person on the list (new, or restored after leaving it) | The standing exclusion from broad sends. **Never a trigger**                                                                                 |
-| `webinar-YYYY-MM-DD-no-offer`              | You, by hand            | A registrant bought the Book Package with a different email address                           | Keeps them out of offer emails 08 and 09. **Never a trigger**                                                                                |
-| `premium`                                  | The Stripe webhook only | After a Book Package payment                                                                  | The existing buyer tag: starts the Book Package access-code email (Automation C) and keeps buyers out of 08 and 09. **Never add it by hand** |
-| `webinar-oct21-1000`, `webinar-oct21-1900` | Nobody                  | Never again                                                                                   | The October tags. Never reuse them; the code refuses them                                                                                    |
+## 10. The seven emails
 
-`YYYY-MM-DD-HHMM` stands for the event date and the session's start time,
-following the October pattern. The real names come from the event ID in the
-code (PENDING B1, B2). The site chooses every tag itself; a visitor can never
-ask for one. It never writes `newsletter`, `full-assessment` or `premium`.
+Send times come from `plan` and `index.md` (section 9.3). One email is a
+journey; the other six are campaigns you schedule, and two of those exist only
+with an offer.
 
-### What a sign-up writes
+| ID  | Name                    | Kind                                   | Audience / segment                                                                    | Send rule (SAST)                                         | Template                          | Holds and checks                                                                                                                             |
+| --- | ----------------------- | -------------------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------- | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| 01  | You’re in               | Journey; one per session               | Whoever gets that session's seat tag                                                  | Immediately, when the seat tag is first added            | `01-youre-in.html`                | H1. The joining link and the calendar file                                                                                                   |
+| 02  | See you tomorrow        | Campaign; one per session with several | `<event ID>: registered`; with several sessions, `<event ID>: registered (<session>)` | 24 hours before the session starts                       | `02-see-you-tomorrow.html`        | If its time has passed at launch: `launch-check --skip 02`, or a time you choose with `--allow-test-times 02` (the test webinar: section 17) |
+| 03  | Starting in one hour    | Campaign; one per session with several | As 02                                                                                 | One hour before the session starts                       | `03-starting-in-one-hour.html`    | The joining link                                                                                                                             |
+| 04  | We’re live              | Campaign; one per session with several | As 02                                                                                 | At the session start                                     | `04-were-live.html`               | The joining link works (checked on launch day)                                                                                               |
+| 05  | Replay and offer        | Campaign                               | `<event ID>: registered`                                                              | The (last) session's date plus one calendar day, 09:00   | `05-replay-and-offer.html`        | H2: held until the replay works. The offer part appears only with an offer                                                                   |
+| 06  | Your questions answered | Campaign, only with an offer           | `<event ID>: registered non-buyers`                                                   | The (last) session's date plus four calendar days, 09:00 | `06-your-questions-answered.html` | H2 (after 05, once the replay works), H3, H4                                                                                                 |
+| 07  | Last day                | Campaign, only with an offer           | `<event ID>: registered non-buyers`                                                   | The offer's last day, 09:00, before the offer ends       | `07-last-day.html`                | H2, H3, H4. Must go before the offer ends                                                                                                    |
 
-| The address in Mailchimp is…                  | The site…                                                                                                                                                                                                        |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| New                                           | Adds it as subscribed, with the names (and country), the event tag and `webinar`                                                                                                                                 |
-| Already subscribed                            | Updates the names (and country) and adds the event tag, but not `webinar`                                                                                                                                        |
-| Unsubscribed, archived or transactional       | Restores it to subscribed, because this is a new and explicit sign-up (decision A8), with the event tag and `webinar`. If Mailchimp does not accept the restore, the page gives the honest "cannot email" answer |
-| Cleaned (bounced) or pending (unconfirmed)    | Writes nothing. The page says honestly that it cannot email that address; a seat still shows the join link and calendar file                                                                                     |
-| Blocked for compliance, or deleted on request | Writes nothing, with the same honest message                                                                                                                                                                     |
+### The templates
 
-The event tag is the session's seat tag (seat form) or the toolkit tag (toolkit
-form). Signing up twice is safe: tags are only ever added, never duplicated.
+The seven templates live in `docs/content/webinar-emails/` (the file names
+above, plus a `README.md` that lists the placeholders). Each starts with a
+short comment block giving its subject, preview line and send rule. The owner
+approved their words on 1 December 2026 (gate G1); a changed word needs the
+owner's approval again (the templates' `README.md`, "Editing a template").
 
-### The three segments
+The `emails` mode fills in every placeholder for the current webinar. It
+refuses to write a file if a template is missing, if a placeholder is unknown
+or left unfilled, if a link points anywhere but `www.bouncing-forward.com`
+or Mailchimp's own links, or if the words still hold a `[… pending …]`
+placeholder (for example offer words that await approval while the offer
+setting is present). The placeholders, in double braces:
 
-`setup` creates them:
+- From `event.ts`: `{{HEADLINE}}`, `{{SUBHEADLINE}}` and `{{HOST}}`, and the
+  offer words `{{OFFER_HEADING}}`, `{{OFFER_BODY}}` and `{{OFFER_CTA}}`.
+- From the settings: `{{DATE}}` ("Friday 4 December 2026"), `{{TIME}}`
+  ("08:00"), `{{ZONE}}` ("SAST"), `{{DURATION}}` (in minutes), `{{OFFER_CODE}}`
+  and `{{OFFER_DEADLINE}}` ("Wednesday 9 December 2026 at 23:59 SAST").
+- Links, always on `https://www.bouncing-forward.com`: `{{JOIN_URL}}` and
+  `{{CALENDAR_URL}}` (each with `?session=<id>` when there are several
+  sessions), `{{LANDING_URL}}`, `{{REPLAY_PAGE_URL}}`, `{{OFFER_URL}}` and
+  `{{SITE_URL}}`; and `{{LOGO_URL}}`, BF's logo as already hosted in Mailchimp.
+- Optional parts: `<!-- IF OFFER -->` … `<!-- END IF OFFER -->` stays only
+  when there is an offer, and `<!-- IF CODE -->` … `<!-- END IF CODE -->` only
+  when there is a code.
 
-| Segment                             | Rule                                                        | Used by                         |
-| ----------------------------------- | ----------------------------------------------------------- | ------------------------------- |
-| `<event ID>: registered`            | Has any of the event's seat tags                            | 04, 05 and 06 (one session), 07 |
-| `<event ID>: toolkit only`          | Has the toolkit tag and none of the seat tags               | 03                              |
-| `<event ID>: registered non-buyers` | Has a seat tag, and not `premium`, and not the no-offer tag | 08 and 09                       |
+The rendered files can contain the offer code; the tool never prints it on the
+screen.
 
-Segments are worked out again when a campaign sends. Someone who saves a seat
-after asking for the toolkit drops out of "toolkit only" by themselves, and a
-buyer tagged `premium` before 08 drops out of "registered non-buyers".
-Mailchimp emails only subscribed contacts, so unsubscribed, cleaned and
-archived contacts are skipped in every segment. With several sessions, 04–06
-go to each session's seat tag instead, and the non-buyer rule may need one
-segment per session (PENDING B2; `setup` reports how it built them).
+### For every email
 
-Broad sends (the Monthly Letter and other one-off emails to the list) keep
-their existing exclusion rules for `webinar` (`docs/mailchimp-automations.md`,
-Webinars, rule 6). W1 does not change them.
-
-## 8. The nine-email worksheet
-
-Fill in each row as BF approves the content. Send times come from `plan`
-(section 4). The H-notes are under the table.
-
-| ID  | Email                                 | Kind                                   | Audience / segment                                                       | Trigger or send rule (SAST)                       | Subject · preview · body | Merge fields                                          | Sender       | CTA destinations (BF links only)                                    | Holds and checks                                                                                               |
-| --- | ------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------- | ------------------------ | ----------------------------------------------------- | ------------ | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| 01  | Seat confirmation and joining details | Flow: one journey per session          | Whoever gets that session's seat tag                                     | Immediately, when the seat tag is first added     | PENDING (BF)             | FNAME, fallback "friend"                              | PENDING (BF) | `/conversation/join`, `/conversation/calendar.ics`                  | H1. The join link only, never the Zoom address. Registration mode: say that Zoom emails the personal link (B3) |
-| 02  | Toolkit delivery and invitation       | Flow                                   | Whoever gets the toolkit tag                                             | Immediately, when the toolkit tag is first added  | PENDING (BF)             | FNAME, fallback "friend" (the first name is optional) | PENDING (BF) | The toolkit link (B4), `/conversation`                              | H1. The toolkit opens without logging in                                                                       |
-| 03  | Invitation                            | Campaign                               | `<event ID>: toolkit only`                                               | First session's date minus 3 calendar days, 10:00 | PENDING (BF)             | FNAME, fallback "friend"                              | PENDING (BF) | `/conversation`                                                     | Someone who saved a seat after asking for the toolkit has left the segment                                     |
-| 04  | Reminder                              | Campaign; one per session with several | `<event ID>: registered`; with several sessions, that session's seat tag | 24 hours before the session starts                | PENDING (BF)             | FNAME, fallback "friend"                              | PENDING (BF) | `/conversation/join`, `/conversation/calendar.ics`                  | Scheduled at the time `plan` printed                                                                           |
-| 05  | Joining instructions                  | Campaign; one per session with several | As 04                                                                    | 1 hour before the session starts                  | PENDING (BF)             | FNAME, fallback "friend"                              | PENDING (BF) | `/conversation/join`                                                | Registration mode: remind people to use the link Zoom emailed them (B3)                                        |
-| 06  | We're live                            | Campaign; one per session with several | As 04                                                                    | At the session start                              | PENDING (BF)             | FNAME, fallback "friend"                              | PENDING (BF) | `/conversation/join`                                                | The join link works (checked on launch day)                                                                    |
-| 07  | Replay and offer                      | Campaign                               | `<event ID>: registered`                                                 | Last session's date plus 1 calendar day, 09:00    | PENDING (BF)             | FNAME, fallback "friend"                              | PENDING (BF) | `/conversation/replay`; `/premium` only with an approved offer (B8) | H2, H5                                                                                                         |
-| 08  | Offer questions                       | Campaign, only with an approved offer  | `<event ID>: registered non-buyers`                                      | Last session's date plus 4 calendar days, 09:00   | PENDING (BF)             | FNAME, fallback "friend"                              | PENDING (BF) | `/premium`, `/conversation/replay`                                  | H3, H4, H5                                                                                                     |
-| 09  | Last day                              | Campaign, only with an approved offer  | `<event ID>: registered non-buyers`                                      | The offer-end date, 09:00, before the offer ends  | PENDING (BF)             | FNAME, fallback "friend"                              | PENDING (BF) | `/premium`, `/conversation/replay`                                  | H3, H4, H5. Must go before the offer ends                                                                      |
-
-**For every email**
-
-- **Links**: write them in full on `https://www.bouncing-forward.com`, for
-  example `https://www.bouncing-forward.com/conversation/join`. With several
-  sessions, add `?session=<id>` to that session's join and calendar links. The
-  toolkit link is the approved file's address on the site (PENDING B4). Never
-  the Zoom address, never a Preview or `vercel.app` address: `check` reports
-  them.
-- **Greeting**: insert the first name with Mailchimp's merge tag `*|FNAME|*`
-  (or Personalize → First name). Never type a placeholder such as
-  `<<First Name>>`: it is sent as typed. Contacts without a first name read
-  "friend" (section 6.1).
-- **Sender**: PENDING from BF. The existing journeys send from
-  `info@bouncing-forward.com`, on the authenticated domain. Use one sender and
-  reply-to address for all nine unless BF decides otherwise.
-- **Footer**: keep Mailchimp's standard footer with the unsubscribe link on
-  every email.
+- **Links**: only `https://www.bouncing-forward.com` pages and Mailchimp's own
+  links (unsubscribe, update preferences, view in browser). Never the Zoom
+  address, never the replay host directly (link the replay page instead),
+  never a Preview or `vercel.app` address. `emails` refuses other links, and
+  `check` reports them.
+- **Greeting**: the templates greet with Mailchimp's merge tags,
+  `*|IF:FNAME|*Hello *|FNAME|*,*|ELSE:|*Hello,*|END:IF|*`. Never type a
+  placeholder such as `<<First Name>>`: it is sent as typed, and `check`
+  reports it.
+- **Sender**: from name **Bouncing Forward**, from and reply-to address
+  **info@bouncing-forward.com** (the authenticated domain), for the journey and
+  every campaign. The top of `index.md` repeats them. Drafts have no reply-to
+  until you set it, and Mailchimp cannot schedule a campaign without one.
+- **Subject and preview text**: the subject comes from `index.md`. Leave
+  Mailchimp's preview text field **empty**, for the journey and every
+  campaign: each email already carries its own preview line, hidden at the top
+  of the email (the same words as `index.md`'s preview column). Mailchimp puts
+  its own field's words into a pasted email only through a merge tag these
+  emails do not use, so the field would do nothing at best and show the line
+  twice at worst. In a draft, delete the `[PENDING preview text]` words the
+  tool put there: `check` reports them as a problem, and a filled field as a
+  warning.
+- **Footer**: the templates carry Mailchimp's footer, with the unsubscribe
+  link and the reason line. Keep it.
 - **Times**: SAST. Mailchimp shows times in the account's time zone; `check`
-  compares it with SAST, so convert if they differ.
-- **Meeting mode (B3)**: in registration mode the join link opens Zoom's
-  registration page and Zoom emails each person their own link, so 01 and 05
-  must say so. Never paste anyone's personal Zoom link into an email.
+  compares it with SAST, so convert if they differ (then `check` and
+  `launch-check` also show every time in the account's zone).
+- **Meeting mode**: the test webinar uses join mode. In registration mode, 01
+  and 03 must tell people to register on Zoom and to use the link Zoom emails
+  them; check the rendered emails say so before you paste them. Never paste
+  anyone's personal Zoom link into an email.
+- **Words**: never state a price, a discount amount or any product detail that
+  is not in the approved offer words.
 
-**Holds and checks**
+### Holds and checks
 
-- **H1, journeys first.** Switch on journey 01 (for every session) and journey
-  02 before the campaign goes live in Production.
-- **H2, hold 07** until the replay works: `BF_WEBINAR_REPLAY_URL` is set in
-  Production, the site has been redeployed and `/conversation/replay` plays the
-  recording. If 07 then goes later than 08's planned time, move 08 after it.
-- **H3, sample buyers before 08 and 09.** The day before each one, open
-  "registered non-buyers" and check that a few known buyers are not in it, and
-  that the people in it do not carry `premium`. PENDING: today's `premium`
-  contacts still have to be checked against BF's Stripe payments (decision
-  sheet C).
-- **H4, buyers who paid with another address.** If a registrant paid with a
-  different email address, add this event's no-offer tag to the contact they
-  registered with. Never add `premium` by hand: it sends the Book Package
-  access-code email and marks them as a buyer. Never import buyers who are not
-  on the list.
-- **H5, the offer.** Only with an approved offer (B8). In Stripe, the promotion
-  code is restricted to the Book Package price, expires at
+- **H1, journey first.** Turn on journey 01 (every session) before the page is
+  switched on.
+- **H2, the replay first: 05, then 06 and 07.** Hold 05 until the replay
+  works: `BF_WEBINAR_REPLAY_URL` is set in Production, the site has been
+  redeployed and `/conversation/replay` plays the recording (section 13.1).
+  Then schedule 05. `launch-check` treats 05 scheduled while no replay is set
+  as a problem (`check`: a warning). 06 and 07 depend on the replay too: they
+  tell readers that the full conversation and the offer are on the replay
+  page, and that page shows neither until the replay is set. They are
+  scheduled at launch, but **if the replay is not live by the day before 06,
+  unschedule 06 and 07**, and schedule them again after 05 once it is
+  (section 13.1). `check` and `launch-check` report 06 or 07 scheduled while
+  the replay is not set, or while 05 is neither sent nor scheduled before
+  it: a warning until 24 hours before 06 goes out, a problem from then on.
+- **H3, buyers before 06 and 07**: section 13.2, the day before each one.
+- **H4, the offer.** Only with approved offer words (until then the site
+  hides the offer and the tool reports a problem). With a code: in Stripe, the
+  promotion code is restricted to the Book Package price, expires at
   `BF_WEBINAR_OFFER_ENDS_AT` and is **never 100% off**: the site treats a
   checkout that needed no payment as a full purchase, which grants the Book
-  Package and sends its access-code email. Without an offer, 08 and 09 are not
-  sent and 07 carries the replay only.
+  Package and sends its access-code email. Without a code (the test webinar),
+  Stripe needs nothing: the button opens the Book Package page as it is.
+  Without an offer, 06 and 07 are not created and 05 carries the replay only.
 
-## 9. Launch order
+## 11. Launch order
 
-**Before launch day**
+Do these twelve steps in this order. The `/webinar` skill's go-live mode
+follows the same list, step for step. Steps 1–6 can happen before launch day;
+steps 7–12 run on launch day, one after the other. Two rules shape the order:
+journey 01 is on before the page can take a sign-up (H1), and
+`BF_WEBINAR_STARTS_AT` goes into Vercel last, because it switches the page on.
 
-1. BF's approvals (decision sheet B) are merged and the reviewed W1 change is
-   in `main`. Production is still off.
-2. The rehearsal is done (section 10), or you have chosen the final real check
-   on Production instead (launch-day step 8; PENDING, decision sheet C).
-3. The Upstash Production database and its settings are in place (section 5).
-4. Mailchimp: `setup` and `drafts` have run, journeys 01 and 02 are built and
-   off, every email is written, and `check` is clean.
-5. Stripe, if there is an offer: the promotion code follows H5.
+Before you start: the words are approved and merged (`approved: true`), and
+the reviewed W1 change is in `main`. Production is still off.
 
-**Launch day, in this order**
+1. **Zoom.** Create the meeting with the settings in "Zoom settings for a
+   public joining link" below. In join mode its link looks like
+   `https://us06web.zoom.us/j/…`: a `/j/` link, never one with `tk=` in it.
+2. **Stripe**, only with an offer code: the promotion code follows H4. The
+   test webinar has no code, so there is nothing to do.
+3. **Settings, everything except the start.** Put every value in your local
+   settings file (section 9.2), the start included, and run `config-check` and
+   `plan` (section 8); fix any problem. (For the test webinar, after 08:00 on
+   Thursday `02: send time has passed` is expected: section 17.) Then, in
+   Vercel Production, add `BF_WEBINAR_ZOOM_URL` (Sensitive) and, with an
+   offer whose words are approved, `BF_WEBINAR_OFFER_ENDS_AT` (the test
+   webinar: `2026-12-09T23:59:00+02:00`) and `BF_WEBINAR_OFFER_CODE` only if
+   there is a code. Leave `BF_WEBINAR_REPLAY_URL` out. Once ever: the Upstash
+   database and its two settings (section 6). Before every webinar: the
+   Upstash console shows the database active. **Do not add
+   `BF_WEBINAR_STARTS_AT` yet** (step 7). No redeploy is needed now: while the
+   start is missing, every webinar address answers "not found" whatever else
+   is set.
+4. **Mailchimp.** Run `check`, `setup`, `drafts` and `emails` (section 9.3).
+   With an offer, `drafts` creates 02–07; without one, 02–05.
+5. **Journeys (H1).** Pause the journeys of earlier webinars (section 9.5;
+   the first time, October's "Webinar-19" and "Webinar-21"). Build journey 01
+   (section 9.4) and **turn it on now**, before the page is switched on: a
+   journey reacts only to tags added while it is on, so someone who registers
+   while it is off never gets email 01.
+6. **Fill the drafts, without scheduling them.** Paste each email into its
+   draft, with its subject, an empty preview text field, the sender and the
+   reply-to (section 9.3, step 6). Run `check` until it is clean.
+7. **Switch on.** In Vercel Production, add `BF_WEBINAR_STARTS_AT` last, in
+   South African time with `+02:00` (section 7). Redeploy. Open the page on
+   your phone: the open state, the right date and time in SAST, the form.
+   "This page isn't available right now" means a setting is wrong, often a
+   start that does not match `event.ts`: `config-check` names it. Open the
+   joining link once: Zoom must show **this** webinar's meeting topic and
+   meeting ID. Another meeting, or "invalid meeting ID", means
+   `BF_WEBINAR_ZOOM_URL` is wrong: replace it and redeploy. Download the
+   calendar file and check its time.
+8. **Rehearse.** One real sign-up with a fresh address you own (section 12):
+   email 01 arrives once. It also proves that Upstash answers.
+9. **Schedule.** In Mailchimp, schedule 02, 03, 04 and, with an offer, 06 and
+   07 at the times in `index.md` (the test webinar: section 17, with 02 at the
+   time it recommends). Leave 05 unscheduled (H2). Check the schedule in
+   Mailchimp's campaign list.
+10. **Launch check.** Run `launch-check` (section 16). It must end with PASS.
+    Expected warnings at this point: 05 is held, and 06 and 07 wait for the
+    replay (H2). For a planned email whose time has already passed, add
+    `--skip NN` (that email is then not sent). If you scheduled an email at a
+    time you chose, name it: `--allow-test-times 02` for the test webinar's
+    02, here and in every later `check` and `launch-check` for that webinar
+    (section 17).
+11. **Launch gates.** Open `docs/PROJECT-STATUS.md`: G2 and G3 (see "Launch
+    gates" at the top) each need a decision recorded there with its date
+    (both were recorded on 1 December 2026). If one is missing or reopened,
+    stop: decide it and record it before you announce; meanwhile every broad
+    send excludes every contact tagged `webinar`. Then keep to the G2 rule:
+    broad sends exclude `webinar` unless the contact also carries
+    `newsletter`, `full-assessment` or `premium`.
+12. **Announce.** Share `https://www.bouncing-forward.com/conversation`. Only
+    the owner announces.
 
-1. Run `config-check` and `plan` with the Production values (section 4) and fix
-   any problem.
-2. Switch on journey 01 (every session) and journey 02 in Mailchimp.
-3. In Vercel Production add `BF_WEBINAR_ZOOM_URL` and the offer settings, then
-   `BF_WEBINAR_STARTS_AT` last. Redeploy.
-4. Open `https://www.bouncing-forward.com/conversation` on your phone: the open
-   state, the right date and time in SAST, both forms. Open the join link once
-   and check it reaches the right meeting. Download the calendar file and check
-   the time.
-5. Check every email body and where each link goes: `check` must be clean, and
-   open each draft's links yourself.
-6. Confirm the promotion in Stripe (H5).
-7. Schedule campaigns 03–06, 08 and 09 in Mailchimp at the times `plan`
-   printed, and hold 07 (H2). Confirm the schedule of all seven in Mailchimp's
-   campaign list.
-8. Run `launch-check` and fix anything it reports (07 shows a warning while it
-   is held). If you chose the final real check, sign up once with a fresh
-   address you own and see email 01 or 02 arrive.
-9. Announce. Only the owner announces.
+### Zoom settings for a public joining link
 
-**After the event**
+The BF joining link takes anyone who has it straight into the meeting: it is
+in every email, on the confirmation screen, and on the page while the
+session runs, and it carries the passcode. So set the meeting up to protect
+a session for people who may be going through a hard time.
 
-1. When the replay works, add `BF_WEBINAR_REPLAY_URL` in Production, redeploy,
-   check `/conversation/replay`, then schedule 07 (H2).
-2. Before 08 and before 09: H3 and H4.
-3. Switch journeys 01 and 02 off once the last session has started: no new
-   seat or toolkit tags can arrive after that.
-4. Switch the campaign off (section 3) only when BF no longer wants the pages
-   up, and only after the last email: the emails' links answer "not found" once
-   it is off.
+**The waiting room off** (the simplest for a small audience) only together
+with all of these, in the Zoom web portal (Settings → Meeting) or, during the
+meeting, under Host tools (Security on older versions) → "Allow all
+participants to":
 
-## 10. Rehearsal (owner-run)
+- Screen sharing: **host only** (Settings: Screen sharing → Who can share?).
+- Participants are muted when they join and **cannot unmute themselves**.
+- Participants **cannot rename themselves**.
+- Chat: participants can chat with the **host and co-hosts**, or with
+  **everyone**; **no private messages** between participants.
+- **Reporting participants** to Zoom is on.
+- A **co-host** (for example you) is in the meeting, ready to use Host tools →
+  **Suspend participant activities**. It stops everyone's video, sound and
+  screen sharing and locks the meeting; then remove and report the person,
+  and turn the activities back on.
 
-Mailchimp is shared between Preview and Production (owner decision,
+For a large public audience, keep the waiting room **on** with a co-host
+admitting people, or prepare the webinar in **registration** mode (section
+5): Zoom then gives each person their own joining link.
+
+**The recording.** Registrants are told beforehand, on the landing page and
+in email 01, that the session is recorded for the replay (launch gate G3).
+These settings keep that notice true:
+
+- Record to the cloud, automatically, the **active speaker only** (Settings →
+  Recording & Transcript: "Record active speaker with shared screen"; gallery
+  view off).
+- Save **no chat or transcript files**: "Save chat messages from the meeting
+  / webinar" off, "Create audio transcript" off.
+- Questions are **typed in the chat**, and the host (Heather, for the test
+  webinar) reads them out. Nobody else unmutes, so the recording holds the
+  host's voice and picture only. Zoom shows everyone its own notice that the
+  meeting is being recorded.
+- The replay is shared by a link to the video only, with downloads off
+  (section 13.1).
+
+### If the offer words are approved after launch
+
+Only for a webinar that launched without approved offer words (not the test
+webinar: its offer words are approved, so its offer goes in at step 3). The
+offer words are a small reviewed pull request to `event.ts` (with the copy
+file regenerated). After it is merged and live:
+
+1. Vercel Production: add `BF_WEBINAR_OFFER_ENDS_AT` (and
+   `BF_WEBINAR_OFFER_CODE` only with a code) → Redeploy.
+2. Add the same values to your local settings (section 9.2), then run
+   `config-check` and `plan`: 06 and 07 now appear.
+3. `drafts`, then `drafts --confirm`: it adds 06 and 07 and leaves 02–05 as
+   they are.
+4. `emails`: it now renders the offer part of 05, and 06 and 07. Paste 05
+   again if it has not gone yet, and fill 06 and 07 (section 9.3, step 6).
+5. Schedule 06 and 07 at their times in `index.md` (H2 still applies). The
+   day before each, do the buyer check (section 13.2).
+6. Run `launch-check` again.
+
+## 12. Rehearsal
+
+Mailchimp is shared between every Preview and Production (owner decision,
 9 September 2026), so a real sign-up anywhere adds a real contact to the live
-audience and starts the live journeys. Automated tests therefore use a fake
+audience and starts the live journey. Automated tests therefore use a fake
 Mailchimp; only you make real sign-ups. This check is the only proof that the
-emails arrive: a success screen does not prove delivery.
+email arrives: a success screen does not prove delivery.
 
-**Before you start**
+**The usual rehearsal: on Production, after switching on and before
+announcing** (section 11, step 8; the `/webinar` skill does it this way). You
+need one fresh address you control, never used with BF before. A plus-address
+of your own mailbox works: `<you>+bf-e2e-<event ID>-1@…`.
 
-- BF's approvals are merged, so the campaign can switch on.
-- The Preview settings for branch `claude/w1-webinar-journey` are in place
-  (section 3): a far-future start on a quarter hour, a test meeting you own and
-  the Preview Upstash database.
-- Journeys 01 and 02 are built with BF's approved emails and switched on. They
-  are the real journeys.
-- The per-address Mailchimp restriction seen on 11 September has lifted
-  (PENDING, decision sheet C).
-- Two fresh addresses you control, never used with BF before. Plus-addresses of
-  your own mailbox work: `you+bf-e2e-seat1@…` and `you+bf-e2e-kit1@…`.
-
-**The check**
-
-1. On your phone, open the Preview's `/conversation`: the open state, the time
-   in SAST, both forms. On a computer, use both forms with the keyboard only.
-2. Address A: save a seat. On the confirmation, check the join link, the
-   calendar file and the Google Calendar link. In the inbox, email 01 arrives
-   from the right sender and reply-to, greets you by first name, and every link
-   goes to `www.bouncing-forward.com`. The join link in the email answers "not
-   found" until Production is switched on: that is expected.
-3. Address B: request the toolkit **without** a first name. Email 02 arrives,
-   the greeting reads "friend", the toolkit opens without logging in, and the
-   invitation link goes to `/conversation`.
-4. In Mailchimp: A has the seat tag, B has the toolkit tag, and both have
-   `webinar` (they were new). A is in "registered" and "registered non-buyers";
-   B is in "toolkit only".
-5. With address B, now save a seat too. B receives email 01, leaves "toolkit
-   only" and joins "registered". This proves email 03 skips people who
-   registered after asking for the toolkit.
-6. Add this event's no-offer tag to A by hand. A leaves "registered non-buyers".
-   This proves the H4 reconciliation; the tag starts nothing.
-7. Record the results with the date. Write the addresses masked
+1. On your phone, open the page: the open state, the time in SAST, the form.
+   On a computer, fill in the form using the keyboard only.
+2. Save a seat with your first name. On the confirmation, check the joining
+   link, the calendar file and the Google Calendar link. Getting this far also
+   proves the rate limit works: a sign-up only goes through when Upstash
+   answers. If the form says "Registration isn't available right now" (503)
+   instead, Upstash is almost certainly missing, archived or wrongly set
+   (section 6).
+3. In the inbox, email 01 arrives **once**: from Bouncing Forward, with
+   reply-to info@bouncing-forward.com; the inbox list shows its preview line
+   once; it greets you by first name, shows the right date and time, every
+   link goes to `www.bouncing-forward.com`, and the joining link opens Zoom on
+   **this** webinar's meeting: check the meeting topic and meeting ID Zoom
+   shows against the meeting you created.
+4. Save a seat again with the same address: the page shows the same
+   confirmation as the first time (it never reveals an earlier sign-up), and
+   no second email arrives.
+5. In Mailchimp: the contact has the seat tag and `webinar` (it was new), and
+   it is in "registered" and "registered non-buyers".
+6. With an offer: add this webinar's no-offer tag to the contact by hand. It
+   leaves "registered non-buyers" and starts nothing. Remove the tag again if
+   you want to receive 06 and 07 as a registrant would.
+7. Record the results with the date. Write the address masked
    (`you+bf-e2e-…`), never in full.
-8. Clean up: archive A and B in Mailchimp (in the audience's contact list,
-   select the two contacts and choose Archive) and record that you did. Never
-   remove contacts in bulk by a shared tag.
+8. Keep the contact until the wrap-up if you want to receive every email as a
+   registrant would. Then archive it by hand (Mailchimp → the audience's
+   contacts → select it → Archive) and record that you did. `cleanup` archives
+   only addresses the tool signed up itself (`self-test --live`). Never remove
+   contacts in bulk by a shared tag.
 
-**The alternative** (PENDING your choice, decision sheet C): skip the Preview
-rehearsal and make one final real check on Production after switching on and
-before announcing (section 9, launch-day step 8), with the same cleanup.
+If the page answers "Sign-ups are temporarily unavailable for this email
+address", Mailchimp is refusing that address for a while (seen on BF's
+audience on 11 September 2026): use another fresh address.
 
-## 11. Rollback
+**A Preview rehearsal (optional, before launch day).** Give the settings of
+section 7 to one branch's Preview only, with the same Upstash values as
+Production (section 6; the counts stay apart). The start must be the real one,
+because the site accepts only the time and date in `event.ts`. The same steps
+apply, with two differences: the links in email 01 go to Production, which
+answers "not found" until it is switched on; and the calendar links follow
+that Preview's `NEXT_PUBLIC_SITE_URL`. Delete the Preview values afterwards.
 
-1. **Stop the mail.** In Mailchimp, pause journeys 01 and 02 and unschedule
-   every scheduled campaign of the event (03–09). Taking the website down does
-   not stop emails Mailchimp has already been told to send.
-2. **Switch the site off.** In Vercel Production delete `BF_WEBINAR_STARTS_AT`
-   and redeploy. Every new address answers "not found"; nothing else on the
-   site changes. If the whole site is broken and visitors are affected now,
-   first promote the previous good deployment (`docs/ROLLBACK.md`, step 2).
-   That deployment may still carry the settings it was built with, so check
-   afterwards that the campaign addresses answer "not found".
-3. **If the code is at fault,** revert the W1 pull request on `main` through
-   the normal workflow (`docs/ROLLBACK.md`, step 3). Never edit `main` directly.
-4. **Check Production:** the new addresses answer "not found", `/webinar` still
-   goes to the homepage, and the 7 Step Journal form, the Full Assessment and
-   the Book Package still work.
-5. **What cannot be undone:** emails already sent cannot be recalled, and tags
-   already added stay. To remove test contacts, use `cleanup` (only the tool's
-   own recorded addresses) or archive the contact by hand. Never remove contacts
-   in bulk by a shared tag.
-6. Write the incident note (`docs/ROLLBACK.md`, step 7).
+## 13. After the webinar
 
-## 12. Next event (rollover)
+### 13.1 The replay step (email 05)
 
-1. A new event ID (`webinar-YYYY-MM-DD`) and new tags (a seat tag per session,
-   a toolkit tag, a no-offer tag) go into the code with BF's approved wording,
-   through a reviewed pull request. The finished event's tags join the
-   never-reuse list in the code.
-2. **Never reactivate or reuse an October tag** (`webinar-oct21-1000`,
-   `webinar-oct21-1900`) or any earlier event's tag. Past registrants already
-   carry it, so the journey would never fire for them, and the old cohort would
-   leak into the new segments.
-3. Build new journeys 01 and 02 on the new tags (contacts enter once). Leave the
-   old journeys off and do not edit them for the new event.
-4. Run `setup` and `drafts` again. They create the new event's tags, segments
-   and drafts and leave the old ones alone.
-5. Replace the settings: the new start and meeting address. Delete the old
-   replay address, offer end and offer code.
+1. In Zoom, open the cloud recording (Recordings & Transcripts → this
+   meeting). Share the **video only**: if the recording also lists an
+   audio-only file, a chat file or a transcript, delete that file first (hover
+   over it → the trash icon).
+2. Share → Who can view: **Everyone with the recording link** → More
+   settings: **Viewers can download** off, **Viewers can see transcript** off,
+   **Passcode** off → Save → copy the link. Or upload the video to YouTube as
+   Unlisted and copy that link.
+3. In Vercel Production, add `BF_WEBINAR_REPLAY_URL` with that link →
+   Redeploy.
+4. Open `/conversation/replay`: it shows "Watch the replay", the button plays
+   the recording, and with an offer the offer block shows the deadline (and
+   the code, if one is set). No offer block at all means either no offer
+   setting, or offer words still awaiting approval (section 5).
+5. Schedule draft 05 at its planned time, or at the next quarter hour if that
+   time has passed. It must go before 06.
+6. Run `launch-check` again (with `--allow-test-times` naming any email you
+   scheduled at your own time, as before).
+
+**06 and 07 wait for the replay too (H2).** They tell readers that the full
+conversation and the offer are on the replay page, and the replay page shows
+neither until `BF_WEBINAR_REPLAY_URL` is set. So **if the replay is not live
+by the day before 06** (the test webinar: Monday 7 December), unschedule 06
+and 07 in Mailchimp (Campaigns → the campaign → Unschedule): from 24 hours
+before 06, `launch-check` fails while they stay scheduled. Once the replay
+is live, schedule 05 first, then 06 and 07 after it: at their planned times
+if those are still ahead; otherwise at a time you choose, after 05 and before
+the offer ends (name each such email in `--allow-test-times`), or skip one
+with `--skip NN`. Then run `launch-check` again.
+
+From two hours after the session's planned end, the joining link in the
+earlier emails already leads to the replay page.
+
+### 13.2 Buyer reconciliation (before 06 and 07)
+
+06 and 07 go to "registered non-buyers": registrants without `premium` and
+without this webinar's no-offer tag.
+
+- A registrant who buys the Book Package with the same email address gets
+  `premium` from the Stripe webhook and leaves the segment by themselves.
+- A registrant who paid with a **different** address does not. The day before
+  06, and again before 07:
+  1. In Stripe → Payments, list the Book Package buyers since the webinar
+     started (Bouncing Forward only).
+  2. For a buyer who registered with another address, add
+     `<event ID>-no-offer` to the contact they registered with (test webinar:
+     `webinar-2026-12-04-no-offer`).
+  3. Open "registered non-buyers" and check that a few known buyers are not in
+     it, and that nobody in it carries `premium`.
+  4. Run `launch-check` again (with the same `--allow-test-times` as before).
+- **Never add `premium` by hand**: it sends the Book Package access-code email
+  and marks the person as a buyer. Never import buyers who are not on the
+  list.
+- Once, before the first offer emails: check that the contacts tagged
+  `premium` today match BF's Stripe payments (PENDING, owner).
+
+### 13.3 Wrap-up
+
+When the offer has ended (without an offer: after email 05) and the replay may
+come down:
+
+1. In Vercel Production, delete `BF_WEBINAR_STARTS_AT`,
+   `BF_WEBINAR_ZOOM_URL`, `BF_WEBINAR_REPLAY_URL`, `BF_WEBINAR_OFFER_ENDS_AT`
+   and `BF_WEBINAR_OFFER_CODE` (and any per-session names, such as
+   `BF_WEBINAR_STARTS_AT_PM`) → Redeploy. Check that every webinar address
+   answers "not found". Do this only after the last email: its links answer
+   "not found" once the webinar is off. Delete the Zoom setting too, so the
+   next webinar can never send people to this meeting by mistake.
+2. In Mailchimp, pause this webinar's journey 01 (every session) and check
+   that nothing is still scheduled.
+3. Run `cleanup`, then `cleanup --confirm`: it archives only the test
+   addresses the tool recorded itself. Archive your rehearsal contact by hand
+   (section 12, step 8).
+4. The campaign report (W2, once it exists): take a screenshot of the numbers,
+   then start again for a new webinar.
+5. Record the outcome in one line in `docs/PROJECT-STATUS.md` (a small pull
+   request).
+6. Delete `.env.webinar.local`, and the tool's Mailchimp API key if you made
+   one.
+
+## 14. The next webinar (rollover)
+
+1. Run `/webinar`, mode "new" (section 5). The new date gives a new event ID,
+   so its tags are new too. The code also refuses the earlier tags listed in
+   `RETIRED_TAGS` (`src/lib/webinar-campaign/campaign.ts`).
+2. **Never reuse an earlier event ID or tag** (`webinar-oct21-1000`,
+   `webinar-oct21-1900`, `webinar-nov05`, `webinar-2026-12-04-0800` and so on).
+   Past registrants already carry it, so email 01 would never start for them,
+   and the old cohort would leak into the new segments.
+3. Build a new journey 01 on the new seat tag (section 9.4). Leave the old
+   journeys paused, and never edit them for the new webinar.
+4. Run `setup`, `drafts` and `emails` again. They create the new webinar's
+   tags, segments and drafts and leave the old ones alone.
+5. Add the settings again (the wrap-up deleted them), in the launch order of
+   section 11: the new meeting link and, when they apply, the offer end and
+   code; the start last. The replay address comes after the event.
 6. The generic `webinar` tag stays as it is: an exclusion, never a trigger.
-7. The W2 report will have its own reset. It does not prepare the emails for a
-   new event.
+   Gate G2 (`docs/PROJECT-STATUS.md`, 1 December 2026) decides how broad
+   sends treat it: they exclude it unless the contact also carries
+   `newsletter`, `full-assessment` or `premium`.
+7. The W2 report will have its own reset.
 
-## 13. Privacy review — PENDING (B11)
+## 15. Rollback
 
-**What the campaign collects and where it goes**
+1. **Stop the mail.** In Mailchimp, pause journey 01 (every session) and
+   unschedule every scheduled campaign of the webinar (02–07). Taking the
+   website down does not stop emails Mailchimp has already been told to send.
+2. **Switch the site off.** In Vercel Production, delete `BF_WEBINAR_STARTS_AT`
+   and redeploy. Every webinar address answers "not found"; nothing else on the
+   site changes. If the whole site is broken and visitors are affected now,
+   first promote the previous good deployment (`docs/ROLLBACK.md`, Step 2).
+   That deployment may still carry the settings it was built with, so check
+   afterwards that the webinar addresses answer "not found".
+3. **If the code is at fault,** revert the pull request on `main` through the
+   normal workflow (`docs/ROLLBACK.md`, Step 3). Never edit `main` directly.
+4. **Check Production**: the webinar addresses answer "not found", `/webinar`
+   still goes to the homepage, and the 7 Step Journal form, the Full
+   Assessment and the Book Package still work.
+5. **What cannot be undone**: emails already sent cannot be recalled, and tags
+   already added stay. To remove test contacts, use `cleanup` (only the tool's
+   own recorded addresses) or archive the contact by hand. Never remove
+   contacts in bulk by a shared tag.
+6. Write the incident note (`docs/ROLLBACK.md`, Step 7). The `/handle-error`
+   skill helps.
 
-- The seat form: first and last name, email, optional country and the chosen
-  session (as a tag) go to Mailchimp, for emails 01 and 04–07 and, for
-  non-buyers, the offer emails 08 and 09.
-- The toolkit form: email and optional first name go to Mailchimp, for emails
-  02 and 03.
-- Zoom: the join link hands the visitor's browser to Zoom. In registration
+## 16. The operations tool
+
+`node scripts/webinar-campaign.mjs <mode> [options]`. `--help` lists the modes,
+the options and the exit codes.
+
+**Safety rules, built into the code**
+
+- Settings come only from the terminal's environment (typed, or loaded by
+  Node's `--env-file`); the tool itself never reads a settings file.
+- It prints names, counts, IDs and yes/no answers, never a value; as a last
+  resort it masks any setting value that would reach the screen.
+- It cannot send, test-send, schedule, unschedule, pause or resume anything:
+  one guard refuses those calls and every Mailchimp request that is not on its
+  allow-list.
+- It works only in the audience named by `MAILCHIMP_AUDIENCE_ID`.
+- Every Mailchimp write needs `--confirm`; without it, the mode is a dry run
+  that prints what it would do.
+- It refuses to write to Mailchimp while `approved` is `false` in `event.ts`.
+- `setup` and `drafts` inspect first, create only what is missing, one write
+  at a time, and treat a duplicate name or a differing definition as an error
+  before any write. They never change or delete anything.
+- `cleanup` archives only test addresses the tool recorded itself.
+
+**Modes**
+
+| Mode           | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | Writes                             |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------- |
+| `config-check` | Checks the `BF_WEBINAR_*` settings (including that each start shows its session's time and date from `event.ts`, and that no offer end is set while the offer words await approval) and, when they are ready, the email plan (section 8)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Nothing; contacts nothing          |
+| `plan`         | Prints the email plan (01–05, and 06–07 with an offer) in SAST and UTC                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Nothing; contacts nothing          |
+| `setup`        | Creates this webinar's missing tags (the seat tags and the no-offer tag) and its segments (with several sessions, also the per-session segments of section 3). Never creates or changes `webinar` or `premium`; reports either one if it is missing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Mailchimp, with `--confirm`        |
+| `drafts`       | Creates the missing drafts for the planned campaigns: 02–05, and 06–07 only with an offer whose words are approved (02–04 per session with several sessions). Each is empty and unscheduled, with `[PENDING …]` subject, preview line and sender name, and no reply-to. An offer end set while the offer words await approval is reported as a problem                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Mailchimp, with `--confirm`        |
+| `emails`       | Renders the planned emails from `docs/content/webinar-emails/` into `qa-evidence/webinar-emails/<event ID>/`: one `NN.html` (or `NN-<session>.html`) per send, plus `index.md`. Fails on a missing template, an unknown or unfilled placeholder, a link outside `www.bouncing-forward.com` and Mailchimp's own links, or words still holding a `[… pending …]` placeholder (such as offer words awaiting approval while the offer is set); then it writes nothing. Prints only names, paths and counts                                                                                                                                                                                                                                                                                                                                                             | Files on your computer only        |
+| `copy-file`    | Regenerates `docs/content/page-copy/webinar-campaign.md` from `event.ts` and `copy.ts` and formats it with Prettier. With `--check` it only compares, and fails on a difference                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | The copy file (not with `--check`) |
+| `check`        | Read-only report: the account's time zone against SAST, the plan type, the tags, the segments, the drafts and their recipients, and each draft's body (`[PENDING` placeholders, typed name placeholders, Zoom, Preview and other-site links, joining and calendar links that are not the BF ones), and the scheduled times: a send out of the order 02 → 07, or 02, 03 or 04 outside its window around the session (see `--allow-test-times` below), is a problem. 05 scheduled while no replay is set is a warning; so are 06 or 07 scheduled while no replay is set or before 05, until 24 hours before 06 goes out, and a problem from then on (H2). An offer end set while the offer words await approval is a problem. When the account's time zone is not SAST, every time is shown in the account's zone too. Ends with the number of problems and warnings | Nothing                            |
+| `launch-check` | Strict: everything in `check`, plus the settings are ready, the plan has no problems, and every planned draft has content, greets with `*\|FNAME\|*` and is scheduled at its planned time (05 may be held, with a warning, and may go later than planned once the replay works, as long as it goes before 06; any other time you chose passes only when that email is named in `--allow-test-times`). 05 scheduled while no replay is set is a problem, 06 or 07 as in `check` (H2), a draft the plan does not use must not be scheduled, and an offer end set while the offer words await approval and the Free plan both fail it. Ends with PASS or FAIL                                                                                                                                                                                                         | Nothing                            |
+| `self-test`    | By default (`--fake`), runs setup, drafts, check, launch-check and cleanup against a built-in fake Mailchimp, with no network, and prints PASS or FAIL. `--live --confirm --address <address>` signs up one fresh test address in the real audience the way the page does, with the first session's seat tag (so journey 01 emails it when the journey is on, and it gets the scheduled emails until `cleanup` archives it), checks its tags and segments, and records it for `cleanup`                                                                                                                                                                                                                                                                                                                                                                            | Only with `--live --confirm`       |
+| `cleanup`      | Archives the test addresses recorded in `qa-evidence/webinar-campaign/runs.json` (never committed), after re-reading each one: it must contain `+bf-e2e-`, must not be one of the test suite's fixture accounts, and must carry the run's event tag. It never selects by a shared tag and prints counts only                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | Mailchimp, with `--confirm`        |
+
+**Options**
+
+| Option                          | Use                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--confirm`                     | Carries out the writes of `setup`, `drafts`, `cleanup` and `self-test --live`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `--skip NN`                     | `check` and `launch-check`: accepts that email NN (02–07) will not be sent, because its planned time has passed and its draft is unscheduled. It becomes a warning and the skip is printed. Repeat it, or list several: `--skip 02,03`                                                                                                                                                                                                                                                                                                                                                                         |
+| `--allow-test-times NN`         | `check` and `launch-check`: you scheduled email NN (02–07) at a time you chose (a test run), so that time is a warning, not a problem. Repeat it, or list several: `--allow-test-times 02,05`. Name every email you moved: all the others must keep their planned times, and the flag without a number is refused. These always count: the order 02 < 03 < 04 < 05 < 06 < 07; 02 on the day before its session; 03 in the 3 hours before its session starts; 04 from 5 minutes before to 30 minutes after the start; 05 after the session ends; 06 and 07 before the offer ends; nothing scheduled in the past |
+| `--check`                       | `copy-file`: compare only                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `--fake`, `--live`, `--address` | `self-test` (above). The address must contain `+bf-e2e-`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `-h`, `--help`                  | Lists the modes, the options and the exit codes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+
+**Exit codes**
+
+- `0`: finished, with nothing to fix. `config-check` also ends with 0 when the
+  webinar is simply off (dormant). `check` ends with 0 whenever it ran, even
+  when it lists problems: read its last line.
+- `1`: something needs your attention: a problem was found, a write or a
+  recorded test address was refused, settings are missing or invalid, or
+  Mailchimp failed or could not be reached.
+- `2`: wrong usage: an unknown mode or option, or an option without its value
+  (`--allow-test-times` without the numbers of the emails it applies to).
+
+The tool reads `E2E_FREE_USER_EMAIL` and `E2E_PREMIUM_USER_EMAIL`, when they
+are present, only to refuse those test-suite fixture accounts; it never prints
+them.
+
+## 17. Test webinar — Friday 4 December 2026
+
+The owner's test (decisions of 1 December 2026, evening): run like a real
+webinar, with real emails, on Production, starting at **08:00 SAST**.
+
+**Planned facts**
+
+| Item                       | Value                                                                                                                                                                                                                                                     |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Event ID                   | `webinar-2026-12-04`                                                                                                                                                                                                                                      |
+| Session                    | One, `main`: Friday 4 December 2026, 08:00–09:00 SAST (60 minutes); 06:00–07:00 UTC; 11:30–12:30 in India (IST)                                                                                                                                           |
+| Seat tag                   | `webinar-2026-12-04-0800`                                                                                                                                                                                                                                 |
+| No-offer tag               | `webinar-2026-12-04-no-offer`                                                                                                                                                                                                                             |
+| Meeting mode               | Join: one shared Zoom joining link                                                                                                                                                                                                                        |
+| `BF_WEBINAR_STARTS_AT`     | `2026-12-04T08:00:00+02:00`. Type it exactly so: South African time with `+02:00`, never India time or `+05:30` (section 7)                                                                                                                               |
+| Words                      | All APPROVED by the owner on 1 December 2026: the facts and page words first (headline "Everyone thinks you’re fine. Are you?", host Heather Meyer), then "approve all" that evening: the offer words, the strings for every webinar and the seven emails |
+| Offer                      | The Book Package (`/premium`) at its normal price, no code. The offer section of the replay page stays open until Wednesday 9 December 2026 at 23:59 SAST                                                                                                 |
+| `BF_WEBINAR_OFFER_ENDS_AT` | `2026-12-09T23:59:00+02:00`, added at launch (section 11, step 3) to Vercel Production and to `.env.webinar.local`, so `drafts` and `emails` produce 01–07. No `BF_WEBINAR_OFFER_CODE`, and nothing to set up in Stripe                                   |
+| Registrations              | Open as soon as W1 is live in Production and switched on. Friends register during Thursday 3 December                                                                                                                                                     |
+
+**The planned send times**, computed by the site's own planner (`timing.ts`)
+and checked with `plan` on 1 December 2026:
+
+| Email                      | Planned time (SAST)                                                                                   | UTC                | India (IST)                                             |
+| -------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------ | ------------------------------------------------------- |
+| 01 You’re in               | Immediately, when `webinar-2026-12-04-0800` is first added                                            | —                  | —                                                       |
+| 02 See you tomorrow        | Thursday 3 December 2026, 08:00 (**the test schedules it at 18:00 instead**: below)                   | 06:00              | 11:30 (the test's 18:00: 21:30)                         |
+| 03 Starting in one hour    | Friday 4 December 2026, 07:00                                                                         | 05:00              | 10:30                                                   |
+| 04 We’re live              | Friday 4 December 2026, 08:00                                                                         | 06:00              | 11:30                                                   |
+| 05 Replay and offer        | Saturday 5 December 2026, 09:00, held until the replay works                                          | 07:00              | 12:30                                                   |
+| 06 Your questions answered | Tuesday 8 December 2026, 09:00, scheduled at launch (H2: it waits if the replay is not live)          | 07:00              | 12:30                                                   |
+| 07 Last day                | Wednesday 9 December 2026, 09:00, scheduled at launch (H2 too). The offer ends that day at 23:59 SAST | 07:00 (ends 21:59) | 12:30 (the offer ends at 03:29 on Thursday 10 December) |
+
+Other moments: sign-ups close at 08:00 on Friday 4 December; the closed page
+shows the join button until 09:00; the joining link opens Zoom until 11:00,
+then the replay page.
+
+**Recommendation for the test: email 02 at 18:00 on Thursday.** Friends
+register during Thursday 3 December, so 02 at its planned 08:00 that morning
+would reach almost nobody. Schedule 02 at **Thursday 3 December 2026, 18:00
+SAST (16:00 UTC)** instead; it still says "tomorrow" truthfully. Schedule
+everything else at its planned time, 06 and 07 included, and hold 05 as usual
+(H2). Then run `launch-check --allow-test-times 02`: that flag accepts the
+time you chose for 02 (it shows as a warning) and for no other email. It
+still fails on the order 02 → 07, 02 not on the day before the session, 03
+not in the 3 hours before the start, 04 not within 5 minutes before to 30
+minutes after the start, 05 before the session ends, 06 or 07 after the offer
+ends, and anything scheduled in the past. Without it, `launch-check` fails
+on 02.
+
+- Keep adding `--allow-test-times 02` to every later `check` and
+  `launch-check` for this webinar, also after 02 has gone out: 02 stays a
+  time you chose.
+- `config-check` run after 08:00 on Thursday reports
+  `02: send time has passed` and ends with exit code 1. With this
+  recommendation that is expected; `launch-check --allow-test-times 02` is the
+  check that counts.
+- Mailchimp shows times in the account's time zone, and `check` reports which
+  one it is; when it is not SAST, `check` and `launch-check` show every time
+  in that zone too. If it is India, type the IST column above, not the SAST
+  times: India is 3 hours 30 minutes ahead of SAST, so 18:00 SAST is 21:30
+  IST.
+- 18:00 is on a quarter hour, as Mailchimp requires.
+- The replay: if it is not live by Monday 7 December (24 hours before 06, at
+  09:00 SAST, `launch-check` starts failing on 06 and 07 without it),
+  unschedule 06 and 07 (H2; section 13.1).
+
+**Other test times (optional).** You may move other emails too, within the
+rules above. In SAST, on Mailchimp's quarter hours: 02 on Thursday
+3 December; 03 from 05:00 to 07:45 on Friday 4 December; 04 at 08:00, 08:15
+or 08:30; 05 after 09:00 that Friday; 06 and 07 after 05 and before the
+offer ends. Schedule each at your time and name each one, for example
+`launch-check --allow-test-times 02,05`. Two things do not move with the
+emails: the site's own moments (sign-ups closing, the joining link switching
+to the replay page, the offer ending) follow the settings; and the emails'
+words are written for the standard times (02 says "tomorrow"), so read each
+email before you move it.
+
+## 18. Privacy review — launch gate G3
+
+**What the webinar collects, and where it goes**
+
+- The form: first name, email, an optional last name, an optional country and
+  the chosen session (as a tag) go to Mailchimp, for emails 01–05 and, for
+  non-buyers when there is an offer, 06 and 07. The form says so above the
+  button (words in `copy.ts`, approved on 1 December 2026 and corrected the
+  same evening for G3): the details are used to send the joining link,
+  reminders, the replay and up to three emails about an offer for attendees,
+  and every email lets people unsubscribe.
+- Zoom: the joining link hands the visitor's browser to Zoom. In registration
   mode, Zoom collects its own registration details.
-- The replay host (PENDING B9): a link only; the site sends it nothing.
+- The recording (Zoom cloud recording): the host's voice and picture only
+  (active speaker; attendees stay muted and type their questions in the
+  chat, which the host reads out); no chat or transcript files are saved.
+  Zoom shows everyone its own recording notice. G3 adds the site's own: on
+  the landing page and in email 01, "The session is recorded for the replay.
+  Questions are typed in the chat and Heather reads them out, so only Heather
+  appears in the replay." (email 01 names the host from `event.ts`).
+- The replay host (YouTube, Vimeo or Zoom): a link only; the site sends it
+  nothing. The video is shared by a link anyone can open from the replay
+  page, with downloads off (section 13.1).
 - Upstash: short-lived scrambled counts of IP addresses and email addresses,
   deleted within an hour.
 - Vercel: hosting, as today.
 
-**What `/privacy` says today** (last updated 11 September 2026): Mailchimp sends
-the weekly note and the Monthly Letter ("That is all we use them for"), and the
-services named are Mailchimp, Stripe, Vercel and Amazon. It mentions no event
-emails, Zoom, replay host or Upstash.
+**What `/privacy` says today** (last updated 11 September 2026): the first
+name and email are used to send the 7 Step Journal and the weekly note ("That
+is all we use them for"); Mailchimp sends the weekly note and the Monthly
+Letter; the services named are Mailchimp, Stripe, Vercel and Amazon. It
+mentions no webinar emails, Zoom, replay host or Upstash.
 
-**For BF to decide (B11):** whether and how to add event wording; whether the
-change is important enough to tell subscribers by email, as the privacy page
-promises for important changes; and the new "Last updated" date. W1 changes
-`/privacy` only with wording BF has approved. An existing automated check pins
-the current "Last updated" line and would be updated in the same approved
-change.
+**The owner's decision (G3), 1 December 2026**, recorded in
+`docs/PROJECT-STATUS.md`: the Privacy page additions (on the W2 branch); the
+form line "the replay and up to three emails about an offer for attendees";
+one neutral confirmation for every sign-up, which never reveals an earlier
+registration; and the recording notice on the landing page and in email 01
+(above). The questions the gate covers stay the same for every webinar:
+whether and how `/privacy` describes the webinar, whether the change is
+important enough to tell subscribers by email (as the privacy page promises
+for important changes), the "Last updated" date, and how registrants learn
+that the session is recorded. A change to any of them is a new decision,
+recorded with its date. W1 changes `/privacy` only with wording the owner has
+approved. An existing automated check pins the current "Last updated" line
+and is updated in the same approved change.
 
 Recorded separately, outside W1: the privacy page says "We do not use an
-analytics tool", while Vercel Analytics runs on every page, the new ones
+analytics tool", while Vercel Analytics runs on every page, the webinar pages
 included.
 
-## 14. Known gaps
+## 19. Known gaps
 
 1. **One record of registrations until W2.** Mailchimp is the only record of
-   who signed up; the site keeps no copy. If a contact is deleted in Mailchimp,
-   that sign-up is gone. W2 adds storage. PENDING your acceptance (decision
-   sheet C).
-2. **The `webinar` tag is never removed (A9).** Someone whose event sign-up put
-   them on the list keeps `webinar` even if they later ask for the 7 Step
-   Journal, take the Full Assessment or buy, so a broad send that excludes
-   `webinar` leaves them out of mail they later asked for. No code removes it;
-   changing that needs an owner decision on the broad-send rules, outside W1.
+   who signed up; the site keeps no copy. If a contact is deleted in
+   Mailchimp, that sign-up is gone. W2 adds storage. PENDING the owner's
+   acceptance.
+2. **The `webinar` tag is never removed** (decision A9). Someone whose webinar
+   sign-up put them on the list keeps `webinar` even if they later ask for the
+   7 Step Journal, take the Full Assessment or buy. Those add `newsletter`,
+   `full-assessment` or `premium`, and under gate G2 such a contact receives
+   broad sends again.
 3. **Mailchimp schedules only on quarter hours** (:00, :15, :30, :45). That is
    why the site refuses a start that is not on a quarter hour, and why every
    planned send time is on one.
-4. **The Mailchimp plan must allow scheduling** (and the journeys). PENDING
-   (decision sheet C); `check` warns when the plan type cannot schedule.
-5. **Moving the date does not move the emails.** After a date change, run
-   `plan` again and reschedule every campaign by hand.
-6. **The tool cannot see journeys 01 and 02.** You check their emails by eye
-   and in the rehearsal.
-7. **A success screen does not prove an email arrived.** Only a real inbox
-   (section 10) does.
-8. **Rehearsal emails link to Production**, which answers "not found" until
-   launch.
-9. **Buyers who paid with a different address** stay out of 08 and 09 only if
-   you add the no-offer tag (H4).
-10. **Several sessions** need a journey 01 and campaigns 04–06 per session, and
-    possibly one non-buyer segment per session (PENDING B2 and `setup`'s
-    report).
+4. **The emails carry the date.** The date, time, offer deadline and code are
+   written into each email when `emails` renders it. After a change, render
+   the emails again, paste them again (journey 01 too) and reschedule.
+5. **The tool cannot see journey 01.** You check its email by eye and in the
+   rehearsal.
+6. **A success screen does not prove an email arrived.** Only a real inbox
+   (section 12) does.
+7. **Buyers who paid with a different address** stay out of 06 and 07 only if
+   you add the no-offer tag (section 13.2).
+8. **Several sessions** need a journey 01 per session, 02–04 per session, and
+   one "registered" and one non-buyer segment per session (section 3).
+9. **Mailchimp's per-address restriction** can briefly refuse a particular
+   address (seen on 11 September 2026). The visitor sees a clear message, and
+   no seat is saved for that address until it lifts.
+10. **The date and time are fixed in `event.ts`.** The site refuses a start
+    setting that does not match them (section 7), and the seat tag carries the
+    time. Moving the webinar after people have registered would leave them
+    without the later emails, so decide the date and time before you switch
+    on.
+11. **Nothing checks Zoom for you.** The site checks only that the meeting
+    address is a Zoom joining link that suits the meeting mode. The meeting's
+    safety and recording settings (section 11) are checked by eye, and the
+    switch-on check and the rehearsal confirm that the joining link reaches
+    this webinar's meeting.
 
-## 15. Where things live
+## 20. Where things live
 
-- Event facts, tags and setting names: `src/lib/webinar-campaign/campaign.ts`.
-- Page wording (PROPOSED until BF approves):
-  `docs/content/page-copy/webinar-campaign.md`, mirrored in
-  `src/lib/webinar-campaign/copy.ts`.
-- The operations tool: `scripts/webinar-campaign.mjs`.
-- The Mailchimp playbook: `docs/mailchimp-automations.md` ("New-event procedure
-  — W1 campaign").
+- The webinar's facts and words: `src/lib/webinar-campaign/event.ts`. The rules
+  for every webinar (tag names, setting names, retired tags, allowed hosts,
+  countries): `src/lib/webinar-campaign/campaign.ts`. Strings for every
+  webinar: `src/lib/webinar-campaign/copy.ts`.
+- The copy file (both mirrored; its first paragraph says what is approved):
+  `docs/content/page-copy/webinar-campaign.md`.
+- The email templates: `docs/content/webinar-emails/`. Rendered emails:
+  `qa-evidence/webinar-emails/<event ID>/` (never committed).
+- The operations tool: `scripts/webinar-campaign.mjs`. Its test-address
+  records: `qa-evidence/webinar-campaign/runs.json` (never committed).
+- The `/webinar` skill: `.claude/skills/webinar/SKILL.md`.
+- The Mailchimp playbook: `docs/mailchimp-automations.md` ("New-event
+  procedure — W1 campaign").
 - Environments and proofs: `docs/ENVIRONMENT-PARITY.md`. Architecture:
   `docs/TECH-ARCHITECTURE.md`.
-- Rollback: `docs/ROLLBACK.md`. Handling settings safely: `docs/ENV-VARS-SAFETY.md`.
+- Rollback: `docs/ROLLBACK.md`. Handling settings safely:
+  `docs/ENV-VARS-SAFETY.md`.

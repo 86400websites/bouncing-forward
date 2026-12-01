@@ -24,6 +24,12 @@ export type CampaignSession = {
   readonly meetingUrlSetting: string;
   /** Mailchimp tag that starts this session's confirmation email (01). */
   readonly seatTag: string;
+  /**
+   * Local start time as HHMM in the campaign's zone (event.ts). The start
+   * setting must fall at exactly this time, so a wrong hour or offset typed
+   * into Vercel is refused instead of going live.
+   */
+  readonly localTime: string;
 };
 
 export type CampaignDefinition = {
@@ -54,9 +60,23 @@ export type CampaignDefinition = {
   readonly replayHosts: readonly string[];
   /** Existing offer destination (site path). */
   readonly offerHref: string;
+  /**
+   * False while any offer word in event.ts is still a "[… pending approval]"
+   * placeholder: the offer then stays hidden everywhere, even when its
+   * deadline setting is present, so a placeholder can never reach a visitor.
+   */
+  readonly offerWordsReady: boolean;
   /** Options for the optional country field on the form. */
   readonly countries: readonly string[];
 };
+
+/**
+ * True for a word that still awaits approval: a "[…]" placeholder, or any
+ * text saying "pending approval".
+ */
+export function isPendingWords(text: string): boolean {
+  return /^\s*\[/.test(text) || /pending approval/i.test(text);
+}
 
 /** Deployment settings, by name only — values live in Vercel. */
 export const SETTINGS = {
@@ -100,6 +120,7 @@ export function campaignFor(event: WebinarEvent): CampaignDefinition {
         startsAtSetting: `${SETTINGS.startsAt}${suffix}`,
         meetingUrlSetting: `${SETTINGS.meetingUrl}${suffix}`,
         seatTag: `${event.id}-${session.time}`,
+        localTime: session.time,
       };
     }),
     exclusionTag: "webinar",
@@ -109,6 +130,11 @@ export function campaignFor(event: WebinarEvent): CampaignDefinition {
     meetingHosts: ["zoom.us"],
     replayHosts: ["youtube.com", "youtu.be", "vimeo.com", "zoom.us"],
     offerHref: event.offer.href,
+    offerWordsReady: ![
+      event.offer.heading,
+      event.offer.body,
+      event.offer.cta,
+    ].some(isPendingWords),
     countries: [
       "South Africa",
       "Botswana",

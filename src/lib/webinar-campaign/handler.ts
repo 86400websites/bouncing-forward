@@ -54,7 +54,17 @@ import {
  *     provider_limited or 502 upstream.
  *
  * No answer carries a provider message, the meeting address or the
- * submitted address. Logs name a step, a setting or an error type only.
+ * submitted address, and none says whether the address had already saved a
+ * seat: the 200 is the same for a first and a repeat sign-up, so the form
+ * cannot be used to check whether someone else registered. Logs name a
+ * step, a setting or an error type only.
+ *
+ * Slowest answer: the two rate-limit checks (1.5 s each, plus 1.5 s each
+ * for a rare expiry repair), Mailchimp's sign-up calls within their 9 s
+ * budget, then at most three compensating Mailchimp calls of 4 s each,
+ * which run outside that budget (audience.ts) — 24 s, or 27 s with both
+ * repairs, inside the route's maxDuration of 30 s, so even the slowest
+ * sign-up answers 502 JSON, never a platform timeout.
  *
  * Server-side only: never import this module from a client component.
  */
@@ -112,19 +122,15 @@ function refuse(
 
 /**
  * 200: the seat is saved. `emailable` says whether Mailchimp can email the
- * address; `alreadyRegistered` says the person had already saved this seat,
- * so no new confirmation email starts (the page must not promise one).
+ * address (the page then shows its honest "we can't email this address"
+ * line). Nothing says whether the seat was saved before: the page shows one
+ * neutral confirmation for every emailable sign-up.
  */
-function accepted(
-  submission: Submission,
-  emailable: boolean,
-  alreadyRegistered: boolean,
-): Response {
+function accepted(submission: Submission, emailable: boolean): Response {
   return json(200, {
     ok: true,
     accepted: true,
     emailable,
-    alreadyRegistered,
     intent: submission.intent,
     session: submission.sessionId,
     message: COPY.api.accepted,
@@ -336,9 +342,9 @@ async function signUp(
   });
   switch (outcome.kind) {
     case "emailable":
-      return accepted(submission, true, outcome.alreadyTagged);
+      return accepted(submission, true);
     case "not_emailable":
-      return accepted(submission, false, false);
+      return accepted(submission, false);
     case "invalid_email":
       return refuse(400, "invalid_email", { field: "email" });
     case "provider_limited":

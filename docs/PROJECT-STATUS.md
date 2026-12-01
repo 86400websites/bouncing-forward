@@ -23,6 +23,54 @@ _Last updated: 1 December 2026 (sprint W1 — webinar journey, in progress)._
   "Webinar-19" and "Webinar-21" to be paused by the owner. The event's words are
   PROPOSED until the owner approves them; until then the campaign cannot switch
   on (`EVENT.approved: false`).
+- Owner, 1 Dec (later): **page words approved**; the test webinar starts at
+  **08:00 SAST** on Friday 4 December (not 19:00). Deadline: W1 and W2
+  (including the attribution report) signed off by the end of Wednesday
+  2 December, so friends can register on Thursday 3 December.
+- Owner, 1 Dec (W2 decisions): the lead may apply `003_webinar_report` to the
+  **TEST** Supabase project to prove it (Production stays the owner's step);
+  Commit, Push and a PR are authorised for `claude/w2-webinar-report`, stacked
+  on W1's PR #56 because of the deadline (W2's prompt asks for W1 on `main`
+  first — recorded deviation); a one-sentence Privacy disclosure is drafted for
+  approval before any change; the test webinar's offer is the **Book Package,
+  no code, ending Wednesday 9 December 2026** (offer words drafted for
+  approval).
+- Owner, 1 Dec (late evening) — **"approve all"** after reviewing the approval
+  page (every email rendered as subscribers will see it): the offer words
+  (heading "Take the whole journey with you"; the Book Package facts from
+  `/premium`, no code), the replay line "You’ll find this offer here until …",
+  the seven email templates (now marked APPROVED), the Privacy page additions
+  (W2 branch), the report page words (W2), feature lines WB-001…WB-016 (added
+  to `docs/FEATURE-LIST.md` §H) and WB-017…WB-024 (W2), and the shared
+  strings. Recommended for the test: schedule email 02 on Thursday 3 Dec at
+  18:00 SAST so friends who register that day receive it.
+- Owner, 1 Dec (late evening), after the independent review round —
+  **gate G2 decided:** people who register only for a webinar get webinar
+  emails only. Every broad send (weekly note, Monthly Letter, any campaign
+  outside the webinar plan) excludes contacts tagged `webinar` unless they also
+  carry a broad-consent tag (`newsletter`, `full-assessment` or `premium`).
+  **Gate G3 decided:** the Privacy page additions (approved earlier the same
+  evening, W2 branch); two privacy fixes to approved wording — the form line now
+  says "the replay and up to three emails about an offer for attendees", and
+  the confirmation no longer reveals whether an address had already registered
+  (one neutral line for everyone); and a **recording notice** on the landing
+  page and in email 01: "The session is recorded for the replay. Questions are
+  typed in the chat and Heather reads them out, so only Heather appears in the
+  replay." Zoom records the speaker only, without chat or transcript files.
+- Exact strings approved on 2 Dec (G3 fixes, from the owner's approval dialog): `seat.purpose` = "We’ll use your details to send your joining link, reminders, the replay and up to three emails about an offer for attendees. Every email lets you unsubscribe."; `seat.confirmedSent` = "Your joining details are on their way to {email}. If you’d already saved this seat, you won’t get a second email — your joining link and calendar file are below."; the recording notice as approved, rendered with the host's full name from event.ts ("…and Heather Meyer reads them out, so only Heather Meyer appears in the replay."). WB-004 reworded to match (FEATURE-LIST change log, 2 Dec).
+- Owner, 2 Dec (early morning) — Mailchimp prepared for the test webinar:
+  the operator tool's `setup --confirm` created the seat tag
+  `webinar-2026-12-04-0800`, the no-offer tag and the two segments; `drafts
+--confirm` created campaigns 02–07 (unscheduled); the owner imported the
+  seven templates and built the tag-triggered automation "BF Webinar 4 Dec -
+  Test Webinar". Owner decision: build a private **Webinar Manager** page
+  (sprint W3, stacked on W2) so each new webinar — date, time, Zoom link,
+  replay link, offer and promo code, and **new words every time** (preview;
+  publishing is the owner's approval) — plus the report reset and the
+  Mailchimp campaigns (named, filled and scheduled) are handled without code
+  changes or new sprints. Aim: merge-ready by the end of 2 December and run
+  Friday's test webinar through it; if it is not ready, Friday runs on W1 + W2
+  (event.ts + Vercel settings + the operator tool), which stay the backup.
 - Found at Gate 0, not caused by W1: the Morning Check has failed every day
   since at least 22 Oct on PG-005 (the sitemap lists 17 blog posts; the test
   inventory expects 8) — needs its own small fix; Code Check never ran the unit

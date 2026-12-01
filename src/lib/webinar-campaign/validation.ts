@@ -53,7 +53,12 @@ export type ParseResult =
   | { ok: true; submission: Submission }
   | { ok: false; error: SubmissionError; field: string | null };
 
-/** Every key the form may send; any other key is refused. */
+/**
+ * Every key the form may send; any other key is refused. `source` is the
+ * W2 report's attribution key: W1 accepts it (a string, like every key) and
+ * ignores it, so a page built with W2 keeps working if the site is ever
+ * rolled back to W1 alone.
+ */
 const ALLOWED_KEYS: readonly string[] = [
   "intent",
   "email",
@@ -62,9 +67,20 @@ const ALLOWED_KEYS: readonly string[] = [
   "country",
   "session",
   HONEYPOT_FIELD,
+  "source",
 ];
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * Text that reads as a link or an address: a scheme ("://"), "www.", an
+ * "@", or a domain-like token (letters, digits or hyphens, a dot, then two
+ * or more letters, as in "example.com"). Email 01 greets people by the name
+ * typed here and goes at once to whatever address was typed, so a name
+ * must never carry a link a mail client would make clickable. Ordinary
+ * names pass: "Mary-Ann", "O’Brien", "J. R.", "Zoë", "St. John".
+ */
+const LINK_LIKE = /:\/\/|www\.|@|[a-z0-9-]+\.[a-z]{2,}/i;
 
 /** An unknown key is named in a refusal only when it is a plain identifier. */
 const NAMEABLE_KEY = /^[A-Za-z0-9_-]{1,64}$/;
@@ -106,13 +122,19 @@ export function isValidEmail(value: string): boolean {
 }
 
 /**
- * The name rule: after trimming, at most 80 characters and no control
- * characters. Empty passes only when the name is optional.
+ * The name rule: after trimming, at most 80 characters, no control
+ * characters, and nothing that reads as a link or an address (LINK_LIKE).
+ * Empty passes only when the name is optional. The length is checked
+ * before the pattern, which bounds the pattern's cost.
  */
 export function isValidName(value: string, required: boolean): boolean {
   const name = value.trim();
   if (name === "") return !required;
-  return name.length <= NAME_MAX_LENGTH && !hasUnsafeCharacter(name);
+  return (
+    name.length <= NAME_MAX_LENGTH &&
+    !hasUnsafeCharacter(name) &&
+    !LINK_LIKE.test(name)
+  );
 }
 
 /** Trimmed and lower-cased: the form used for hashing and rate-limit keys. */

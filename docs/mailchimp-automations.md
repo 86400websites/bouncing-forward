@@ -92,8 +92,13 @@ Set up once per webinar, before the registration page goes live.
    name get the audience default (see below).
 5. **Journey settings:** contacts may enter once; journey **Active**
    (pausing to edit is fine — always resume and re-check status).
-6. **Broad sends** (Monthly Letter, invites): exclude the `webinar` tag
-   while an event is open, so registrants aren't invited again.
+6. **Broad sends** (weekly note, Monthly Letter, invites, any campaign
+   outside a webinar plan): never send to the whole audience. Send to the
+   saved segment **"Broad mail (not webinar-only)"** — match **any** of:
+   Tags _is not tagged_ `webinar`; Tags _is tagged_ `newsletter`; Tags _is
+   tagged_ `full-assessment`; Tags _is tagged_ `premium`. Owner decision,
+   2 December 2026 (gate G2): people who joined only through a webinar get
+   webinar emails only. Create the segment once (Audience → Segments).
 7. **Links in invites** should point to `/webinar` (so people get the
    tag, confirmation and reminders) rather than straight to Zoom —
    Zoom-direct registrants never reach Mailchimp.
@@ -117,8 +122,8 @@ confirmation arrives with the name and the correct session's Zoom button.
 ## The monthly letters, ongoing
 
 Each new letter is a **regular campaign** (not an automation): send it
-monthly to the audience — or only to the `full-assessment` tag if the
-letter is members-only. Also send each new letter PDF to Sozana so it
+monthly to the **"Broad mail (not webinar-only)"** segment (rule 6) — or
+only to the `full-assessment` tag if the letter is members-only. Also send each new letter PDF to Sozana so it
 is added to the on-site library (one small edit per month).
 
 ## Sender email
@@ -132,73 +137,138 @@ authentication: Website → Domains → Authenticate, for deliverability).
 
 ## New-event procedure — W1 campaign (/conversation)
 
-From the next event on, sign-ups happen at `/conversation` (sprint W1). The
-full operator runbook, with the settings, launch order, rehearsal, rollback and
-the nine-email worksheet, is `docs/WEBINAR-CAMPAIGN.md`; this section is the
-Mailchimp summary. The Webinars section above still describes the ended
-October event. Its rule 7 link, `/webinar`, now redirects to the homepage, so
-do not use it for new invitations.
+From the test webinar of 4 December 2026 on, sign-ups happen at
+`/conversation` (sprint W1): one page, one registration form, seven emails.
+The full operator runbook (settings, launch order, rehearsal, the replay step,
+buyers, wrap-up, rollback and the seven-email worksheet) is
+`docs/WEBINAR-CAMPAIGN.md`; this section is the Mailchimp summary. The
+Webinars section above still describes the ended October event. Its rule 7
+link, `/webinar`, now redirects to the homepage, so do not use it for new
+invitations.
 
-**Tags.** The event ID (`webinar-YYYY-MM-DD`) and the tag names are set in the
-code; the real names are PENDING BF's event facts.
+**Before launch, pause the October journeys.** "Webinar-19" and "Webinar-21"
+were still Active on 1 December 2026. Nothing can feed them any more (their
+tags are retired and `/api/webinar` answers 410), and pausing is reversible.
+At each later wrap-up, pause that webinar's journey 01 too.
 
-| Tag                                        | Added by                                                                             | Purpose                                                                                    |
-| ------------------------------------------ | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
-| `webinar-YYYY-MM-DD-HHMM`, one per session | The site, when someone saves a seat                                                  | Starts email 01 for that session                                                           |
-| `webinar-YYYY-MM-DD-toolkit`               | The site, when someone requests the toolkit                                          | Starts email 02                                                                            |
-| `webinar`                                  | The site, only when the sign-up is what put the person on the list (new or restored) | Broad-send exclusion; never a trigger                                                      |
-| `webinar-YYYY-MM-DD-no-offer`              | The owner, by hand                                                                   | Keeps a buyer who paid with a different address out of 08 and 09; never a trigger          |
-| `premium`                                  | The Stripe webhook only                                                              | The existing buyer tag (Automation C); keeps buyers out of 08 and 09. Never add it by hand |
+**The plan.** Mailchimp's Free plan can neither schedule campaigns nor run
+journey 01 (its plan comparison lists Email Scheduling and Marketing
+Automation Flows as not included on Free). BF's account is on a paid plan
+(confirmed by the owner on 1 December 2026); the tool's `check` reports the
+plan type.
 
-Never reuse `webinar-oct21-1000`, `webinar-oct21-1900` or any earlier event's
-tag.
+**Tags.** The event ID (`webinar-YYYY-MM-DD`, the first session's date) and the
+tag names come from `src/lib/webinar-campaign/event.ts`. For the test webinar
+(Friday 4 December 2026, 08:00 SAST): event ID `webinar-2026-12-04`, seat tag
+`webinar-2026-12-04-0800`, no-offer tag `webinar-2026-12-04-no-offer`.
 
-**Two flows**: Customer Journeys you build in Mailchimp (the API can neither
-create nor read them).
+| Tag                                           | Added by                                                                             | Purpose                                                                                    |
+| --------------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| `<event ID>-HHMM` (seat tag), one per session | The site, when someone saves a seat                                                  | Starts email 01 for that session                                                           |
+| `webinar`                                     | The site, only when the sign-up is what put the person on the list (new or restored) | Broad-send exclusion (see the open decision below); never a trigger                        |
+| `<event ID>-no-offer`                         | The owner, by hand                                                                   | Keeps a registrant who paid with a different address out of 06 and 07; never a trigger     |
+| `premium`                                     | The Stripe webhook only                                                              | The existing buyer tag (Automation C); keeps buyers out of 06 and 07. Never add it by hand |
 
-- **01 Seat confirmation and joining details**: start point _Tag added_ → the
-  session's seat tag, one journey per session.
-- **02 Toolkit delivery and invitation**: _Tag added_ → the toolkit tag.
+Never reuse `webinar-oct21-1000`, `webinar-oct21-1900`, `webinar-nov05` or any
+earlier event's tag.
+
+**One journey, 01 "You’re in"**: a Customer Journey (Mailchimp now calls these
+Flows) that you build in Mailchimp (the API can neither create nor read it).
+
+- Start point _Tag added_ → the session's seat tag; one journey per session.
+- One email, sent immediately: the rendered `01.html` (see "The emails" below),
+  with the subject from `index.md` and the preview text field left empty.
+- From name **Bouncing Forward**; from and reply-to address
+  **info@bouncing-forward.com**.
 - Contacts may enter once. Never start a journey on the generic `webinar` tag.
-  Switch both on before the campaign goes live.
+- Switch it on before the page is switched on: a journey reacts only to tags
+  added while it is on, so someone who registers while it is off never gets
+  email 01, not even by registering again.
 
-**Seven campaigns**: regular campaigns that
+**Six campaigns**: regular campaigns that
 `node scripts/webinar-campaign.mjs drafts --confirm` creates empty and
-unscheduled. You write and schedule them; times are SAST, and
-`node scripts/webinar-campaign.mjs plan` prints them.
+unscheduled (06 and 07 only when there is an offer, which needs approved offer
+words: placeholders keep the offer hidden, and the tool reports an offer
+deadline set before then as a problem). You fill and schedule them; times are
+SAST, and `node scripts/webinar-campaign.mjs plan` prints them.
 
-- **03 Invitation** → toolkit only: three calendar days before the start date,
-  10:00.
-- **04 Reminder** → registered: 24 hours before the start.
-- **05 Joining instructions** → registered: one hour before the start.
-- **06 We're live** → registered: at the start.
-- **07 Replay and offer** → registered: the day after, 09:00; held until the
+- **02 See you tomorrow** → registered: 24 hours before the start.
+- **03 Starting in one hour** → registered: one hour before the start.
+- **04 We’re live** → registered: at the start.
+- **05 Replay and offer** → registered: the day after, 09:00; held until the
   replay works.
-- **08 Offer questions** → registered non-buyers: four calendar days after,
-  09:00.
-- **09 Last day** → registered non-buyers: the offer-end date, 09:00, before
-  the offer ends.
+- **06 Your questions answered** → registered non-buyers: four calendar days
+  after, 09:00. Only with an offer.
+- **07 Last day** → registered non-buyers: the offer's last day, 09:00,
+  before the offer ends. Only with an offer.
 
-With several sessions, 04–06 go out per session, to that session's seat tag.
-08 and 09 are sent only with an approved offer.
+With several sessions, 02–04 go out per session, each to that session's own
+saved segment, `<event ID>: registered (<session>)`. Each draft holds
+`[PENDING …]` placeholders for the subject, preview line and sender name, and
+has no reply-to address until you set one.
 
-**Three segments**: `node scripts/webinar-campaign.mjs setup --confirm` creates
+For the test webinar the planned times are 02 Thursday 3 December 08:00,
+03 Friday 4 December 07:00, 04 Friday 08:00, 05 Saturday 5 December 09:00
+(held until the replay works), 06 Tuesday 8 December 09:00 and 07 Wednesday
+9 December 09:00 (SAST). Its offer words are approved, so 06 and 07 exist and
+are scheduled at launch with 02–04. Friends register during Thursday, so the
+recommendation is to schedule 02 at Thursday 18:00 SAST instead and check with
+`node scripts/webinar-campaign.mjs launch-check --allow-test-times 02`
+(`docs/WEBINAR-CAMPAIGN.md` section 17).
+
+**06 and 07 wait for the replay too.** They tell readers that the full
+conversation and the offer are on the replay page, which shows neither until
+the replay is set. If the replay is not live by the day before 06, unschedule
+06 and 07, and schedule them again after 05 once it is
+(`docs/WEBINAR-CAMPAIGN.md` section 13.1).
+
+**Segments**: `node scripts/webinar-campaign.mjs setup --confirm` creates
 them.
 
 - `<event ID>: registered`: any of the event's seat tags.
-- `<event ID>: toolkit only`: the toolkit tag and no seat tag.
-- `<event ID>: registered non-buyers`: a seat tag, not `premium` and not the
-  no-offer tag.
+- `<event ID>: registered (<session>)`: only with several sessions, one per
+  session: that session's seat tag (02–04 of that session).
+- `<event ID>: registered non-buyers`: the seat tag, not `premium` and not the
+  no-offer tag. With several sessions there is one such segment per session,
+  so every non-buyer is in exactly one.
+
+**The emails.** The seven templates are in `docs/content/webinar-emails/`.
+`node scripts/webinar-campaign.mjs emails` fills them in for the current
+webinar and writes them to `qa-evidence/webinar-emails/<event ID>/` (never
+committed): one HTML file per send, and `index.md` with each email's segment,
+send time, subject and preview line. Paste each file into its journey or
+draft, with the subject from `index.md`, from name "Bouncing Forward" and
+reply-to info@bouncing-forward.com. Leave Mailchimp's preview text field
+empty (in a draft, delete the `[PENDING preview text]` words): each email
+carries its own preview line, hidden at the top of the email. Every link
+points to `www.bouncing-forward.com`, apart from Mailchimp's own
+(unsubscribe, preferences, view in browser).
 
 **What changes from the October rules, for the new event only:**
 
 - Rule 3: the confirmation email's button and every other joining link use
   `https://www.bouncing-forward.com/conversation/join` (the site sends people
-  on to Zoom), never the Zoom address itself.
+  on to Zoom, and to the replay page from two hours after the end), never the
+  Zoom address itself.
 - Rule 7: invitations link to `https://www.bouncing-forward.com/conversation`.
 - Rules 1, 2, 4 and 5, the audience fields (`FNAME` default "friend", the
   `COUNTRY` text field) and the test with a brand-new address per journey
   still apply.
 
-**Broad sends keep their existing exclusion rules** (rule 6 above). W1 does not
-change them.
+**Broad sends: an owner decision, and a launch gate (G2).** _Do broad sends
+exclude `webinar` permanently or only while an event is open?_ Rule 6 above
+says "while an event is open". The site adds `webinar` only to people whose
+sign-up put them on the list, and never removes it. **Decided on 1 December
+2026** (recorded in `docs/PROJECT-STATUS.md`): people who register only for a
+webinar get webinar emails only. Every broad send (the weekly note, the
+Monthly Letter, any campaign outside the webinar plan) excludes contacts
+tagged `webinar` unless they also carry a broad-consent tag: `newsletter`,
+`full-assessment` or `premium`.
+
+- How, in Mailchimp: send a broad campaign to a saved segment whose contacts
+  match **any** of these conditions: Tags → contact is not tagged `webinar`;
+  Tags → contact is tagged `newsletter`; Tags → contact is tagged
+  `full-assessment`; Tags → contact is tagged `premium`.
+- If that record is ever reopened, exclude every contact tagged `webinar`
+  until it is decided again.
+- W1's code changes no broad-send rule.

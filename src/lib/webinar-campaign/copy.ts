@@ -5,8 +5,10 @@
  * headline, host, what people get, the offer — live in event.ts and the
  * copy file's "This webinar" section.
  *
- * STATUS: PROPOSED until the owner approves them with the event
- * (EVENT.approved). Change wording in the copy file first, then here.
+ * STATUS: APPROVED by the owner on 1 December 2026 ("approve all"), with
+ * the privacy wording fixes (seat.purpose, seat.confirmedSent) and the
+ * recording notice (seat.recording) approved on 2 December 2026. Change
+ * wording in the copy file first (with the owner's approval), then here.
  *
  * Placeholders in braces ({name}, {email}, {date}, …) are filled with fill().
  * Browser-safe: the client form imports this module.
@@ -36,13 +38,14 @@ export const COPY = {
     hintEmail: "Enter an email address like name@example.com.",
     hintSession: "Choose a session.",
     purpose:
-      "We’ll use your details to send your joining link, reminders, the replay and a short note about an offer for attendees. Every email lets you unsubscribe.",
+      "We’ll use your details to send your joining link, reminders, the replay and up to three emails about an offer for attendees. Every email lets you unsubscribe.",
+    recording:
+      "The session is recorded for the replay. Questions are typed in the chat and {host} reads them out, so only {host} appears in the replay.",
     sending: "One moment…",
     confirmedEyebrow: "Your seat is saved.",
     confirmedHeading: "Thank you, {name}. See you on {date}.",
-    confirmedSent: "We’ve sent your joining details to {email}.",
-    confirmedAlready:
-      "You’re already registered with {email}, so we won’t email your details again: your joining link and calendar file are below.",
+    confirmedSent:
+      "Your joining details are on their way to {email}. If you’d already saved this seat, you won’t get a second email — your joining link and calendar file are below.",
     confirmedNotEmailable:
       "We can’t send email to {email} right now, so keep this page: your joining link and calendar file are below.",
     joinLabel: "Your joining link →",
@@ -99,7 +102,7 @@ export const COPY = {
     offerEyebrow: "For attendees",
     offerCodeLabel: "Your code:",
     offerCodeHint: "Enter it on the payment page.",
-    offerDeadline: "Open until {date} at {time} {zone}.",
+    offerDeadline: "You’ll find this offer here until {date} at {time} {zone}.",
     offerEndedHeading: "This offer has ended.",
     offerEndedBody: "Thank you for joining us.",
   },

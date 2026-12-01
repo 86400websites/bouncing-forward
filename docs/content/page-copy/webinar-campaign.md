@@ -1,10 +1,11 @@
 # Webinar campaign copy — `/conversation` (W1)
 
-**STATUS: PROPOSED — awaiting the owner’s approval.** Nothing here is approved
-yet. While `EVENT.approved` in `src/lib/webinar-campaign/event.ts` is
-`false` the campaign cannot switch on, so none of these words can reach a
-visitor. When the owner approves, set `approved: true` and change this status
-line, with the date.
+**STATUS: APPROVED — 1 December 2026, for event `webinar-2026-12-04`.** The
+owner approved this webinar's landing-page words and facts first
+(`EVENT.approved` in `src/lib/webinar-campaign/event.ts` is `true`), then, the
+same evening, everything else in this file ("approve all"): the offer words
+(the Book Package at its normal price, no code), the replay page's "You’ll
+find this offer here until …" line, and the shared strings for every webinar.
 
 **How this file works.** It has two parts:
 
@@ -18,10 +19,11 @@ line, with the date.
 
 A string changes here first, then in the code; the unit tests fail if the two
 ever differ. Words in braces are filled in by the site: `{date}` (“Friday 4
-December 2026”), `{time}` (“19:00”), `{zone}` (“SAST”), `{minutes}`, `{name}`
-and `{email}` (what the visitor typed), `{headline}`, and `{joinUrl}` (the BF
-joining link, never the Zoom address). The seven emails are written in Mailchimp
-from `docs/content/webinar-emails/`, not from this file.
+December 2026”), `{time}` (“08:00”), `{zone}` (“SAST”), `{minutes}`, `{name}`
+and `{email}` (what the visitor typed), `{headline}`, `{host}` (the host’s name
+from event.ts) and `{joinUrl}` (the BF joining link, never the Zoom address).
+The seven emails are written in Mailchimp from `docs/content/webinar-emails/`,
+not from this file.
 
 ## This webinar
 
@@ -91,11 +93,11 @@ Event ID `webinar-2026-12-04` · 1 session(s) · 60 minutes · meeting mode `joi
 
 ### offer.heading
 
-> [Offer heading — pending approval]
+> Take the whole journey with you
 
 ### offer.body
 
-> [Offer description — pending approval]
+> The Book Package gives you the complete book, the companion workbook, and everything in All In, all attached to your account for life. One price, $9.99.
 
 ### offer.cta
 
@@ -183,7 +185,11 @@ Event ID `webinar-2026-12-04` · 1 session(s) · 60 minutes · meeting mode `joi
 
 #### seat.purpose
 
-> We’ll use your details to send your joining link, reminders, the replay and a short note about an offer for attendees. Every email lets you unsubscribe.
+> We’ll use your details to send your joining link, reminders, the replay and up to three emails about an offer for attendees. Every email lets you unsubscribe.
+
+#### seat.recording
+
+> The session is recorded for the replay. Questions are typed in the chat and {host} reads them out, so only {host} appears in the replay.
 
 #### seat.sending
 
@@ -199,11 +205,7 @@ Event ID `webinar-2026-12-04` · 1 session(s) · 60 minutes · meeting mode `joi
 
 #### seat.confirmedSent
 
-> We’ve sent your joining details to {email}.
-
-#### seat.confirmedAlready
-
-> You’re already registered with {email}, so we won’t email your details again: your joining link and calendar file are below.
+> Your joining details are on their way to {email}. If you’d already saved this seat, you won’t get a second email — your joining link and calendar file are below.
 
 #### seat.confirmedNotEmailable
 
@@ -359,7 +361,7 @@ Event ID `webinar-2026-12-04` · 1 session(s) · 60 minutes · meeting mode `joi
 
 #### replay.offerDeadline
 
-> Open until {date} at {time} {zone}.
+> You’ll find this offer here until {date} at {time} {zone}.
 
 #### replay.offerEndedHeading
 

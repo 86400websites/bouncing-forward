@@ -4,8 +4,18 @@
  *
  *   node scripts/webinar-campaign.mjs <mode> [options]      (--help lists them)
  *
- * Modes: config-check, plan, setup, drafts, check, launch-check, self-test and
- * cleanup. The operator runbook is docs/WEBINAR-CAMPAIGN.md (sections 4 and 6).
+ * Modes: config-check, plan, emails, copy-file, setup, drafts, check,
+ * launch-check, self-test and cleanup. The operator runbook is
+ * docs/WEBINAR-CAMPAIGN.md. The webinar itself is described in
+ * src/lib/webinar-campaign/event.ts (EVENT); the campaign definition the tool
+ * works from is campaignFor(EVENT) from campaign.ts, and the seven-email plan
+ * and the emails' names come from timing.ts (emailPlan, EMAIL_NAMES).
+ *
+ * - emails renders the planned emails from docs/content/webinar-emails/ into
+ *   qa-evidence/webinar-emails/<event id>/ (gitignored), with index.md.
+ * - copy-file regenerates docs/content/page-copy/webinar-campaign.md from
+ *   event.ts and copy.ts; copy-file --check only compares.
+ * Both read and write local files only; neither contacts anything.
  *
  * Safety rules, enforced in code rather than by convention:
  * - Settings come only from this process's environment (MAILCHIMP_API_KEY,
@@ -22,6 +32,7 @@
  *   at a time, and treat a duplicate name or a differing definition as an
  *   error before any write. Nothing is ever changed or deleted, except that
  *   cleanup archives test addresses this tool recorded itself.
+ * - No Mailchimp write happens while EVENT.approved is false.
  *
  * Plain Node ESM for Node 20 or later. No dependencies beyond Node built-ins
  * and the repo's own `typescript`, which loads the campaign modules from
@@ -48,6 +59,10 @@
  *   https://mailchimp.com/developer/marketing/api/list-segments/add-segment/
  *   Tags are the API's static segments:
  *   https://mailchimp.com/developer/marketing/guides/organize-contacts-with-tags/
+ * - A segment holds at most 10 conditions under one and/or (any/all)
+ *   operator ("each segment can include up to 10 conditions, and a single
+ *   and/or logic operator"): setup refuses a larger one before any write:
+ *   https://mailchimp.com/help/create-and-send-to-a-segment/
  * - Tag condition ("Static Segment Member"): condition_type "StaticSegment",
  *   field "static_segment", op "static_is" | "static_not", value = the tag's
  *   numeric id (add-segment page above, and
@@ -71,32 +86,39 @@
  *   /lists/{list_id}/segments/{segment_id}/members: count (max 1000),
  *   offset; members[].id is the subscriber hash:
  *   https://mailchimp.com/developer/marketing/api/list-segment-members/list-members-in-segment/
+ * - Plans (pricing_plan_type above). The Free plan (forever_free) has no
+ *   "Email Scheduling" and no "Marketing Automation Flows" (the Customer
+ *   Journey Builder, renamed in June 2025), so it can neither schedule
+ *   campaigns nor run journey 01; Essentials and above have both:
+ *   https://mailchimp.com/pricing/marketing/compare-plans/
+ *   "The Pay As You Go plan comes with the same set of features as our
+ *   Essentials plan" (scheduled emails, automation flows with up to 4 steps):
+ *   https://mailchimp.com/help/about-mailchimp-pricing-plans/
  *
  * UNVERIFIED against official documentation (confirm on the first real run):
- * - A tag's id as recipients.segment_opts.saved_segment_id, used only by the
- *   per-session 04-06 drafts when there are several sessions. The docs call
- *   it "the id for an existing saved segment".
  * - That GET /campaigns returns a scheduled campaign's planned time in
  *   send_time (launch-check compares it with the plan).
  * - That Mailchimp returns a saved segment's conditions as they were sent.
  *   If it rewrites them, setup's next run reports "a different rule" and
  *   writes nothing: it fails closed.
  * - That DELETE on an already archived member answers 405, as the e2e
- *   harness records (tests/e2e/harness/mailchimp.ts).
- * - That the Free plan cannot schedule campaigns: from Mailchimp's pricing
- *   pages (https://mailchimp.com/pricing/), not the API reference.
+ *   harness records (tests/e2e/harness/mailchimp.ts). cleanup believes a
+ *   405 only when a fresh read of the member then says "archived".
  */
 
 import { createHash, randomUUID } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
+import { isAbsolute, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { compileFunction } from "node:vm";
@@ -109,6 +131,8 @@ const SRC_URL = new URL("src/", ROOT_URL);
 export const MODES = Object.freeze([
   "config-check",
   "plan",
+  "emails",
+  "copy-file",
   "setup",
   "drafts",
   "check",
@@ -121,6 +145,85 @@ export const MODES = Object.freeze([
 export const EMAIL_LINK_ORIGIN = "https://www.bouncing-forward.com";
 const EMAIL_LINK_HOST = new URL(EMAIL_LINK_ORIGIN).hostname;
 const BF_MAIL_DOMAIN = "bouncing-forward.com";
+/** The sender of journey 01 and every campaign (docs/WEBINAR-CAMPAIGN.md). */
+const SENDER_NAME = "Bouncing Forward";
+const SENDER_ADDRESS = `info@${BF_MAIL_DOMAIN}`;
+
+/** The landing page (the other paths come from the campaign modules). */
+const LANDING_PATH = "/conversation";
+
+/**
+ * BF's logo as already hosted in Mailchimp and used by BF's live launch
+ * email: an image source in the emails, never a link.
+ */
+export const EMAIL_LOGO_URL =
+  "https://mcusercontent.com/44c6260e44554e7b992e09185/images/4c84196e-9e0d-480b-4061-8659c2397b6a.png";
+/** Hosts an email may load images from (Mailchimp's content CDN, BF). */
+const EMAIL_IMAGE_HOSTS = Object.freeze(["mcusercontent.com", EMAIL_LINK_HOST]);
+/** The Google Fonts stylesheet in the email head (as in BF's launch email). */
+const EMAIL_FONT_HOSTS = Object.freeze([
+  "fonts.googleapis.com",
+  "fonts.gstatic.com",
+]);
+
+/** The template behind each email (docs/content/webinar-emails/). */
+export const TEMPLATE_FILES = Object.freeze({
+  "01": "01-youre-in.html",
+  "02": "02-see-you-tomorrow.html",
+  "03": "03-starting-in-one-hour.html",
+  "04": "04-were-live.html",
+  "05": "05-replay-and-offer.html",
+  "06": "06-your-questions-answered.html",
+  "07": "07-last-day.html",
+});
+
+/** Every placeholder a template may use (docs/content/webinar-emails/README.md). */
+export const EMAIL_PLACEHOLDERS = Object.freeze([
+  "HEADLINE",
+  "SUBHEADLINE",
+  "HOST",
+  "DATE",
+  "TIME",
+  "ZONE",
+  "DURATION",
+  "JOIN_URL",
+  "CALENDAR_URL",
+  "LANDING_URL",
+  "REPLAY_PAGE_URL",
+  "OFFER_HEADING",
+  "OFFER_BODY",
+  "OFFER_CTA",
+  "OFFER_URL",
+  "OFFER_CODE",
+  "OFFER_DEADLINE",
+  "LOGO_URL",
+  "SITE_URL",
+]);
+const OFFER_PLACEHOLDERS = Object.freeze(
+  EMAIL_PLACEHOLDERS.filter((name) => name.startsWith("OFFER_")),
+);
+/** Optional blocks: <!-- IF NAME --> ... <!-- END IF NAME -->. */
+const EMAIL_BLOCKS = Object.freeze(["OFFER", "CODE"]);
+const TEMPLATE_HEADER_KEYS = Object.freeze([
+  "EMAIL",
+  "SUBJECT",
+  "PREVIEW",
+  "SEND",
+]);
+
+/** The scheduled campaign emails; 01 is a journey (Customer Journey). */
+const CAMPAIGN_EMAIL_IDS = Object.freeze(["02", "03", "04", "05", "06", "07"]);
+/** Sent only while an offer is set (BF_WEBINAR_OFFER_ENDS_AT). */
+const OFFER_EMAIL_IDS = new Set(["06", "07"]);
+/** One per session when there are several sessions. */
+const SESSION_EMAIL_IDS = new Set(["02", "03", "04"]);
+
+/** Local files the tool reads and writes (overridable for tests). */
+export const DEFAULT_PATHS = Object.freeze({
+  templates: new URL("docs/content/webinar-emails/", ROOT_URL),
+  emails: new URL("qa-evidence/webinar-emails/", ROOT_URL),
+  copyFile: new URL("docs/content/page-copy/webinar-campaign.md", ROOT_URL),
+});
 
 /** The mark every test address carries (tests/e2e/harness/identities.ts). */
 export const TEST_ADDRESS_MARK = "+bf-e2e-";
@@ -144,19 +247,11 @@ export const DEFAULT_RUNS_FILE = new URL(
   ROOT_URL,
 );
 
-export const SHORT_NAMES = Object.freeze({
-  "03": "Invitation",
-  "04": "Reminder",
-  "05": "Joining instructions",
-  "06": "We're live",
-  "07": "Replay and offer",
-  "08": "Offer questions",
-  "09": "Last day",
-});
-
 const PREVIEW_HOSTS = Object.freeze(["vercel.app"]);
 /** Zoom also links from zoom.com; the definition lists zoom.us. */
 const EXTRA_MEETING_HOSTS = Object.freeze(["zoom.com"]);
+/** Mailchimp's limit for one saved segment (see the references above). */
+export const MAX_SEGMENT_CONDITIONS = 10;
 const PAGE_SIZE = 1000;
 const MAX_PAGES = 50;
 const MEMBER_PAGES = 20;
@@ -166,6 +261,9 @@ const TAG_NAME = /^[a-z0-9][a-z0-9-]{0,99}$/;
 const EVENT_ID = /^[a-z0-9][a-z0-9-]{0,59}$/;
 const LIVE_STATUSES = new Set(["schedule", "sending", "sent"]);
 const FINAL_RUN_STATES = new Set(["archived", "gone"]);
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
 
 const MESSAGES = Object.freeze({
   pendingBody: "the body still holds a [PENDING ...] placeholder",
@@ -176,6 +274,8 @@ const MESSAGES = Object.freeze({
     "the body carries a Preview (vercel.app) address: use www.bouncing-forward.com",
   greeting: "it greets the reader without the *|FNAME|* merge tag",
   empty: "the body is empty",
+  mailto:
+    "a mailto: link: emails link only to www.bouncing-forward.com pages and Mailchimp's merge-tag links",
 });
 
 // ── Small helpers ─────────────────────────────────────────────────────────
@@ -281,14 +381,15 @@ function describeError(error) {
 // ── Campaign modules: TypeScript, loaded the way the unit tests load them ─
 
 const nodeRequire = createRequire(import.meta.url);
+/** Resolves the repo's own dev dependencies (typescript, prettier). */
+const repoRequire = createRequire(new URL("package.json", ROOT_URL));
 let typescriptCompiler = null;
+let prettierFormatter = null;
 
 function typescript() {
   if (!typescriptCompiler) {
     try {
-      typescriptCompiler = createRequire(new URL("package.json", ROOT_URL))(
-        "typescript",
-      );
+      typescriptCompiler = repoRequire("typescript");
     } catch {
       throw new UsageError(
         "the repo's typescript package is not installed: run `pnpm install` once in the project folder",
@@ -296,6 +397,19 @@ function typescript() {
     }
   }
   return typescriptCompiler;
+}
+
+function prettier() {
+  if (!prettierFormatter) {
+    try {
+      prettierFormatter = repoRequire("prettier");
+    } catch {
+      throw new UsageError(
+        "the repo's prettier package is not installed: run `pnpm install` once in the project folder",
+      );
+    }
+  }
+  return prettierFormatter;
 }
 
 function resolveSource(specifier, fromUrl) {
@@ -376,8 +490,9 @@ export function createModuleLoader({ console: sink = SILENT_CONSOLE } = {}) {
 }
 
 /**
- * campaign.ts, config.ts and timing.ts load at once; audience.ts and
- * calendar.ts load only for the modes that use them.
+ * event.ts (EVENT), campaign.ts (campaignFor, CAMPAIGN = campaignFor(EVENT)),
+ * config.ts and timing.ts load at once; copy.ts, audience.ts, calendar.ts
+ * and public-routes.ts load only for the modes that use them.
  */
 export function loadCampaignModules(options = {}) {
   const load = createModuleLoader(options);
@@ -386,11 +501,14 @@ export function loadCampaignModules(options = {}) {
     return () => (exports ??= load(path));
   };
   return {
+    event: load("lib/webinar-campaign/event.ts"),
     campaign: load("lib/webinar-campaign/campaign.ts"),
     config: load("lib/webinar-campaign/config.ts"),
     timing: load("lib/webinar-campaign/timing.ts"),
+    copy: lazy("lib/webinar-campaign/copy.ts"),
     audience: lazy("lib/webinar-campaign/audience.ts"),
     calendar: lazy("lib/webinar-campaign/calendar.ts"),
+    routes: lazy("lib/webinar-campaign/public-routes.ts"),
   };
 }
 
@@ -464,33 +582,124 @@ export const USAGE = `Bouncing Forward webinar campaign tool (sprint W1). Runboo
 
 Usage: node scripts/webinar-campaign.mjs <mode> [options]
 
-Modes
-  config-check  check the BF_WEBINAR_* settings in this terminal; contacts nothing
-  plan          print the nine-email plan in SAST and UTC; contacts nothing
-  setup         create the event's missing tags and segments in Mailchimp
-  drafts        create the seven empty, unscheduled campaign drafts (03-09)
+Modes that contact nothing
+  config-check  check the BF_WEBINAR_* settings in this terminal
+  plan          print the seven-email plan with SAST and UTC times
+  emails        render the planned emails from docs/content/webinar-emails/ into
+                qa-evidence/webinar-emails/<event id>/, with index.md (audiences,
+                send times, subjects and previews)
+  copy-file     regenerate docs/content/page-copy/webinar-campaign.md from
+                event.ts and copy.ts (--check: compare only)
+  self-test     run setup, drafts, check, launch-check and cleanup against a
+                built-in fake Mailchimp (the default, --fake)
+
+Modes that use Mailchimp (MAILCHIMP_API_KEY and MAILCHIMP_AUDIENCE_ID)
+  setup         create the event's missing tags and segments
+  drafts        create the missing empty, unscheduled campaign drafts: 02-05, and
+                06-07 when BF_WEBINAR_OFFER_ENDS_AT is set and the offer words in
+                event.ts are approved
   check         read-only report: account, tags, segments, drafts and their bodies
-  launch-check  strict check before announcing: exits 1 on any problem
-  self-test     run setup, drafts, check and cleanup against a built-in fake Mailchimp;
-                --live --confirm --address <you+bf-e2e-...@...> signs up one test address for real
+  launch-check  strict check before announcing: any problem fails it
+  self-test --live --confirm --address <you+bf-e2e-...@...>
+                sign up one test address for real, with the first session's seat tag
   cleanup       archive the test addresses this tool recorded itself
 
 Options
-  --confirm     carry out the writes; without it, setup, drafts, cleanup and
-                self-test --live only print what they would do
-  --fake        self-test against the built-in fake (the default)
-  --live        self-test against the real audience (needs --confirm and --address)
-  --address     your own test address for self-test --live (must contain +bf-e2e-)
-  -h, --help    show this text
+  --confirm           carry out the writes; without it setup, drafts, cleanup and
+                      self-test --live only print what they would do
+  --check             copy-file: compare only, write nothing
+  --skip NN           check, launch-check: accept that email NN (02-07) will not be
+                      sent because its planned time has passed and its draft is
+                      unscheduled (repeat it, or write 02,03, for several)
+  --allow-test-times NN
+                      check, launch-check: you scheduled email NN (02-07) at a time
+                      you chose (a test run), so that time is a warning, not a
+                      problem (repeat it, or write 02,05, for several). Name every
+                      email you moved: all the others must keep their planned
+                      times. These always count: the order 02 < 03 < 04 < 05 < 06
+                      < 07; 02 on the day before its session; 03 in the 3 hours
+                      before its session starts; 04 from 5 minutes before to 30
+                      minutes after the start; 05 after the session ends; 06 and
+                      07 before the offer deadline; nothing scheduled in the past
+  --fake              self-test against the built-in fake (the default)
+  --live              self-test against the real audience (needs --confirm and --address)
+  --address           your own test address for self-test --live (must contain +bf-e2e-)
+  -h, --help          show this text
 
 Settings come only from this terminal's environment: MAILCHIMP_API_KEY,
 MAILCHIMP_AUDIENCE_ID, optional MAILCHIMP_SERVER_PREFIX and BF_WEBINAR_*.
 The tool prints names, counts, ids and yes/no answers, never a value. It cannot
-send, test-send, schedule, unschedule, pause or resume anything.
-Exit codes: 0 done, 1 problems found or refused, 2 wrong usage.`;
+send, test-send, schedule, unschedule, pause or resume anything, and it writes
+nothing to Mailchimp while EVENT.approved is false.
+
+check and launch-check also report 06 or 07 scheduled while the replay is not
+set (BF_WEBINAR_REPLAY_URL) or before 05 has gone: the replay page shows no
+offer until the replay is set. That is a warning until 24 hours before 06 goes
+out and a problem from then on. When the Mailchimp account's time zone is not
+the event's (SAST), they show every time in the account's zone too.
+
+Exit codes
+  0  finished with nothing to fix. config-check also exits 0 when the campaign
+     is off (dormant). check exits 0 whenever it ran, even when it lists
+     problems: read its last line.
+  1  something needs your attention: a problem was found (config-check, setup,
+     drafts, launch-check, emails, copy-file, self-test; for drafts, also an
+     offer deadline while the offer words in event.ts await approval, after
+     creating 02-05), a write or a recorded test address was refused, settings
+     are missing or invalid (plan, emails, setup, drafts, check), or Mailchimp
+     failed or could not be reached.
+  2  wrong usage: an unknown mode or option, or an option without its value
+     (--allow-test-times needs the emails it applies to, e.g. --allow-test-times 02).`;
+
+/** Emails --skip and --allow-test-times may name: the scheduled campaigns. */
+const SKIPPABLE = new Set(CAMPAIGN_EMAIL_IDS);
+
+const SKIP_USAGE =
+  "--skip takes an email number from 02 to 07, e.g. --skip 02 (repeat it for several)";
+const TEST_TIMES_USAGE =
+  "--allow-test-times takes the numbers (02 to 07) of the emails you scheduled at a time you chose, e.g. --allow-test-times 02, or 02,05 for several; every other email must keep its planned time";
+const BARE_TEST_TIMES =
+  "--allow-test-times needs the emails whose send times you chose, e.g. --allow-test-times 02 (or 02,05 for several): it no longer accepts every email's time at once, so every email you do not name must keep its planned time";
+
+/** "02,05" and repeated options as a sorted list; throws `usage` otherwise. */
+function parseEmailIds(values, usage) {
+  const ids = new Set();
+  for (const value of values) {
+    for (const part of value.split(",")) {
+      const id = part.trim();
+      if (!SKIPPABLE.has(id)) throw new UsageError(usage);
+      ids.add(id);
+    }
+  }
+  return [...ids].sort();
+}
+
+/**
+ * True when --allow-test-times stands without its list of emails: nothing
+ * after it, another option, or a mode (an older command line such as
+ * `launch-check --allow-test-times`). Refused, so nobody loosens every
+ * email's time by accident.
+ */
+function bareTestTimes(argv) {
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = String(argv[index]);
+    if (arg === "--") return false;
+    if (arg !== "--allow-test-times") continue;
+    const next = argv[index + 1];
+    if (
+      next === undefined ||
+      String(next).startsWith("-") ||
+      MODES.includes(String(next))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /** Throws UsageError; messages never repeat what was typed. */
 export function parseCliArgs(argv) {
+  if (bareTestTimes(argv)) throw new UsageError(BARE_TEST_TIMES);
   let parsed;
   try {
     parsed = parseArgs({
@@ -500,6 +709,9 @@ export function parseCliArgs(argv) {
         fake: { type: "boolean" },
         live: { type: "boolean" },
         address: { type: "string" },
+        check: { type: "boolean" },
+        skip: { type: "string", multiple: true },
+        "allow-test-times": { type: "string", multiple: true },
         help: { type: "boolean", short: "h" },
       },
       allowPositionals: true,
@@ -516,6 +728,9 @@ export function parseCliArgs(argv) {
       confirm: false,
       live: false,
       address: null,
+      check: false,
+      skip: [],
+      allowTestTimes: [],
     };
   }
   if (positionals.length !== 1) {
@@ -533,6 +748,9 @@ export function parseCliArgs(argv) {
   const live = values.live === true;
   const fake = values.fake === true;
   const address = values.address ?? null;
+  const check = values.check === true;
+  const testTimeValues = values["allow-test-times"] ?? [];
+  const skipValues = values.skip ?? [];
   if ((live || fake) && mode !== "self-test") {
     throw new UsageError("--fake and --live belong to self-test");
   }
@@ -542,12 +760,53 @@ export function parseCliArgs(argv) {
   if (address !== null && !(mode === "self-test" && live)) {
     throw new UsageError("--address belongs to self-test --live");
   }
+  if (check && mode !== "copy-file") {
+    throw new UsageError("--check belongs to copy-file");
+  }
+  if (
+    (skipValues.length > 0 || testTimeValues.length > 0) &&
+    mode !== "check" &&
+    mode !== "launch-check"
+  ) {
+    throw new UsageError(
+      "--skip and --allow-test-times belong to check and launch-check",
+    );
+  }
+  const skip = parseEmailIds(skipValues, SKIP_USAGE);
+  const allowTestTimes = parseEmailIds(testTimeValues, TEST_TIMES_USAGE);
   if (confirm && !WRITE_MODES.has(mode) && !(mode === "self-test" && live)) {
     throw new UsageError(
       `${mode === "self-test" ? "self-test --fake" : mode} never writes to Mailchimp, so it takes no --confirm`,
     );
   }
-  return { help: false, mode, confirm, live, address };
+  return {
+    help: false,
+    mode,
+    confirm,
+    live,
+    address,
+    check,
+    skip,
+    allowTestTimes,
+  };
+}
+
+/**
+ * The arguments of one mode with every option off (self-test, tests).
+ * `allowTestTimes` is a list of email numbers, e.g. ["02"].
+ */
+export function modeArgs(mode, flags = {}) {
+  return {
+    help: false,
+    mode,
+    confirm: false,
+    live: false,
+    address: null,
+    check: false,
+    skip: [],
+    allowTestTimes: [],
+    ...flags,
+  };
 }
 
 // ── The Mailchimp guard: one allow-list for every request ─────────────────
@@ -710,7 +969,7 @@ function checkSegmentBody(body, { shown }) {
       (options.match === "any" || options.match === "all") &&
       Array.isArray(options.conditions) &&
       options.conditions.length > 0 &&
-      options.conditions.length <= 20 &&
+      options.conditions.length <= MAX_SEGMENT_CONDITIONS &&
       options.conditions.every(
         (condition) =>
           isRecord(condition) &&
@@ -721,7 +980,11 @@ function checkSegmentBody(body, { shown }) {
           Number.isSafeInteger(condition.value) &&
           condition.value > 0,
       );
-    if (!valid) refuse(`${shown}: a saved segment may only test tags`);
+    if (!valid) {
+      refuse(
+        `${shown}: a saved segment may only test tags, with 1 to ${MAX_SEGMENT_CONDITIONS} conditions`,
+      );
+    }
   }
 }
 
@@ -1191,12 +1454,26 @@ async function inspectAudience(client, audienceId) {
 
 // ── What the event needs in Mailchimp (pure) ──────────────────────────────
 
-export function draftTitle(campaignId, emailId, sessionId = null) {
-  return `${campaignId} · ${emailId}${sessionId ? ` (${sessionId})` : ""} · ${SHORT_NAMES[emailId]}`;
+function emailName(names, emailId) {
+  const name = isRecord(names) ? names[emailId] : undefined;
+  if (typeof name !== "string" || !name.trim()) {
+    throw new TypeError(
+      `no name for email ${emailId}: pass EMAIL_NAMES from timing.ts`,
+    );
+  }
+  return name;
+}
+
+/**
+ * A draft's Mailchimp title, e.g. "webinar-2026-12-04 · 02 · See you
+ * tomorrow"; `names` is EMAIL_NAMES from timing.ts.
+ */
+export function draftTitle(campaignId, emailId, sessionId, names) {
+  return `${campaignId} · ${emailId}${sessionId ? ` (${sessionId})` : ""} · ${emailName(names, emailId)}`;
 }
 
 function draftLabel(draft) {
-  return `${draft.emailId}${draft.sessionId ? ` (${draft.sessionId})` : ""} ${SHORT_NAMES[draft.emailId]}`;
+  return `${draft.emailId}${draft.sessionId ? ` (${draft.sessionId})` : ""} ${draft.name}`;
 }
 
 function ruleText(segment) {
@@ -1209,18 +1486,30 @@ function ruleText(segment) {
 }
 
 /**
- * Tags, segments and drafts for one event definition.
+ * Tags, segments and drafts for one event definition. `names` is
+ * EMAIL_NAMES from timing.ts (the drafts' titles).
  *
- * One session: three saved segments. Several sessions: Mailchimp's saved
- * segments take one flat list of conditions under a single any/all match,
- * so "(any seat tag) and not a buyer and not no-offer" cannot be one segment.
- * The non-buyers then become one segment per session k: seat tag k, none of
- * the earlier sessions' seat tags, no buyer tag, no no-offer tag. Together
- * they cover every registered non-buyer exactly once, and 08 and 09 get one
- * draft per such segment, so nobody receives them twice. 04-06 go to each
- * session's own seat tag.
+ * Segments: "<id>: registered" (any seat tag) and "<id>: registered
+ * non-buyers". Several sessions: Mailchimp's saved segments take one flat
+ * list of conditions under a single any/all match, so "(any seat tag) and not
+ * a buyer and not no-offer" cannot be one segment. The non-buyers then
+ * become one segment per session k: seat tag k, none of the earlier
+ * sessions' seat tags, no buyer tag, no no-offer tag. Together they cover
+ * every registered non-buyer exactly once, and 06 and 07 get one draft per
+ * such segment, so nobody receives them twice. Each session also gets
+ * "<id>: registered (<session>)" (its seat tag), the saved segment its own
+ * 02-04 go to: a draft is addressed to a saved segment, never to a tag.
+ *
+ * Drafts: 02-05 always (02-04 once per session, to that session's own
+ * segment, when there are several); 06 and 07 are marked `offerOnly`: the
+ * plan uses them only while an offer is set. 01 is a journey, built in
+ * Mailchimp.
+ *
+ * `problems` lists segments that would need more conditions than a
+ * Mailchimp segment holds (MAX_SEGMENT_CONDITIONS): planSetup reports them
+ * before any write.
  */
-export function campaignLayout(definition) {
+export function campaignLayout(definition, { names } = {}) {
   const id = definition.id;
   const sessions = definition.sessions;
   const several = sessions.length > 1;
@@ -1237,7 +1526,6 @@ export function campaignLayout(definition) {
       name: session.seatTag,
       role: `seat tag, session ${session.id}`,
     })),
-    { name: definition.toolkitTag, role: "toolkit tag" },
     { name: definition.noOfferTag, role: "no-offer tag" },
   ];
   const requiredTags = [
@@ -1252,14 +1540,16 @@ export function campaignLayout(definition) {
       match: "any",
       conditions: seatTags.map(has),
     },
-    {
-      key: "toolkit-only",
-      name: `${id}: toolkit only`,
-      match: "all",
-      conditions: [has(definition.toolkitTag), ...seatTags.map(not)],
-    },
   ];
   if (several) {
+    for (const session of sessions) {
+      segments.push({
+        key: `registered:${session.id}`,
+        name: `${id}: registered (${session.id})`,
+        match: "all",
+        conditions: [has(session.seatTag)],
+      });
+    }
     sessions.forEach((session, index) => {
       segments.push({
         key: `registered-non-buyers:${session.id}`,
@@ -1280,28 +1570,35 @@ export function campaignLayout(definition) {
       conditions: [has(seatTags[0]), ...exclusions],
     });
   }
-  for (const segment of segments) segment.rule = ruleText(segment);
+  const problems = [];
+  for (const segment of segments) {
+    segment.rule = ruleText(segment);
+    if (segment.conditions.length > MAX_SEGMENT_CONDITIONS) {
+      problems.push(
+        `"${segment.name}" would need ${segment.conditions.length} conditions, but a Mailchimp segment holds at most ${MAX_SEGMENT_CONDITIONS}: the event has too many sessions for the tool's segments`,
+      );
+    }
+  }
 
   const drafts = [];
   const draft = (emailId, sessionId, target) =>
     drafts.push({
       emailId,
       sessionId,
-      title: draftTitle(id, emailId, sessionId),
+      name: emailName(names, emailId),
+      title: draftTitle(id, emailId, sessionId, names),
+      offerOnly: OFFER_EMAIL_IDS.has(emailId),
       target,
     });
-  draft("03", null, { segment: "toolkit-only" });
   for (const session of several ? sessions : [null]) {
-    for (const emailId of ["04", "05", "06"]) {
-      draft(
-        emailId,
-        session ? session.id : null,
-        session ? { tag: session.seatTag } : { segment: "registered" },
-      );
+    for (const emailId of ["02", "03", "04"]) {
+      draft(emailId, session ? session.id : null, {
+        segment: session ? `registered:${session.id}` : "registered",
+      });
     }
   }
-  draft("07", null, { segment: "registered" });
-  for (const emailId of ["08", "09"]) {
+  draft("05", null, { segment: "registered" });
+  for (const emailId of ["06", "07"]) {
     if (several) {
       for (const session of sessions) {
         draft(emailId, session.id, {
@@ -1312,7 +1609,12 @@ export function campaignLayout(definition) {
       draft(emailId, null, { segment: "registered-non-buyers" });
     }
   }
-  return { several, tags, requiredTags, segments, drafts };
+  return { several, tags, requiredTags, segments, drafts, problems };
+}
+
+/** The drafts the plan uses: 06 and 07 only while an offer is set. */
+export function usedDrafts(layout, withOffer) {
+  return layout.drafts.filter((draft) => withOffer || !draft.offerOnly);
 }
 
 function sameRule(existing, expected, tagIds) {
@@ -1332,12 +1634,13 @@ function sameRule(existing, expected, tagIds) {
 
 /**
  * What setup would create, given an inspection. `errors` block every
- * write: a name that exists more than once, an existing object of the wrong
- * kind or with a different rule, a missing standing tag (setup never
- * creates `webinar` or `premium`; their absence suggests the wrong audience).
+ * write: a segment with more conditions than Mailchimp allows, a name that
+ * exists more than once, an existing object of the wrong kind or with a
+ * different rule, a missing standing tag (setup never creates `webinar` or
+ * `premium`; their absence suggests the wrong audience).
  */
 export function planSetup(layout, snapshot) {
-  const errors = [];
+  const errors = [...(layout.problems ?? [])];
   const present = [];
   const tagsToCreate = [];
   const segmentsToCreate = [];
@@ -1410,14 +1713,8 @@ export function planSetup(layout, snapshot) {
   return { errors, present, tagsToCreate, segmentsToCreate, tagIds };
 }
 
+/** The id of a draft's saved segment in the inspection, or null. */
 function resolveTargetId(draft, layout, snapshot) {
-  if (draft.target.tag) {
-    const tags = snapshot.segments.filter(
-      (segment) =>
-        segment.name === draft.target.tag && segment.type === "static",
-    );
-    return tags.length === 1 ? tags[0].id : null;
-  }
   const wanted = layout.segments.find(
     (segment) => segment.key === draft.target.segment,
   );
@@ -1430,7 +1727,6 @@ function resolveTargetId(draft, layout, snapshot) {
 }
 
 function targetLabel(draft, layout) {
-  if (draft.target.tag) return `tag ${draft.target.tag}`;
   const segment = layout.segments.find(
     (item) => item.key === draft.target.segment,
   );
@@ -1449,8 +1745,16 @@ function recipientIssues(campaign, targetId, audienceId) {
   return issues;
 }
 
-/** What drafts would create; `errors` block every write. */
-export function planDrafts(layout, snapshot, audienceId) {
+/**
+ * What drafts would create; `errors` block every write. Drafts the plan does
+ * not use (06 and 07 when `withOffer` is false: no offer, or offer words
+ * that still await approval) are never created; existing ones are listed in
+ * `unused`, untouched.
+ */
+export function planDrafts(layout, snapshot, audienceId, { withOffer } = {}) {
+  if (typeof withOffer !== "boolean") {
+    throw new TypeError("planDrafts needs withOffer (true or false)");
+  }
   const setup = planSetup(layout, snapshot);
   const errors = [...setup.errors];
   if (setup.tagsToCreate.length > 0 || setup.segmentsToCreate.length > 0) {
@@ -1460,10 +1764,15 @@ export function planDrafts(layout, snapshot, audienceId) {
   }
   const present = [];
   const toCreate = [];
+  const unused = [];
   for (const draft of layout.drafts) {
     const found = snapshot.campaigns.filter(
       (campaign) => campaign.title === draft.title,
     );
+    if (draft.offerOnly && !withOffer) {
+      for (const campaign of found) unused.push({ draft, campaign });
+      continue;
+    }
     const targetId = resolveTargetId(draft, layout, snapshot);
     if (found.length > 1) {
       errors.push(`"${draft.title}" exists ${found.length} times`);
@@ -1478,10 +1787,14 @@ export function planDrafts(layout, snapshot, audienceId) {
       toCreate.push({ draft, targetId });
     }
   }
-  return { errors, present, toCreate };
+  return { errors, present, toCreate, unused };
 }
 
-/** An empty, unscheduled regular campaign with placeholders to replace. */
+/**
+ * An empty, unscheduled regular campaign with placeholders to replace (the
+ * subject and preview text are in qa-evidence/webinar-emails/<id>/index.md
+ * after `emails`). No reply-to: the owner sets it in Mailchimp.
+ */
 export function draftBody(draft, targetId, audienceId) {
   return {
     type: "regular",
@@ -1491,7 +1804,7 @@ export function draftBody(draft, targetId, audienceId) {
     },
     settings: {
       title: draft.title,
-      subject_line: `[PENDING subject: ${draft.emailId} ${SHORT_NAMES[draft.emailId]}]`,
+      subject_line: `[PENDING subject: ${draft.emailId} ${draft.name}]`,
       preview_text: "[PENDING preview text]",
       from_name: "[PENDING sender name]",
     },
@@ -1603,14 +1916,16 @@ function expectedLinks(definition, draft, path) {
 }
 
 /**
- * The expectations for one draft's links. `joinPath` and `calendarPath` are
- * JOIN_PATH and CALENDAR_PATH from src/lib/webinar-campaign/calendar.ts;
- * `replayHosts` holds the configured replay address's host, if any.
+ * The expectations for one email's links. `joinPath` and `calendarPath` are
+ * JOIN_PATH and CALENDAR_PATH from src/lib/webinar-campaign/calendar.ts.
+ * Emails link only to www.bouncing-forward.com pages and Mailchimp's
+ * merge-tag links: never the meeting, never the replay host (the BF replay
+ * page links out to it), never a Preview.
  */
 export function contentContext(
   definition,
   draft,
-  { strict = false, replayHosts = [], joinPath, calendarPath },
+  { strict = false, joinPath, calendarPath },
 ) {
   if (typeof joinPath !== "string" || typeof calendarPath !== "string") {
     throw new TypeError("contentContext needs joinPath and calendarPath");
@@ -1618,7 +1933,7 @@ export function contentContext(
   return {
     strict,
     meetingHosts: [...definition.meetingHosts, ...EXTRA_MEETING_HOSTS],
-    replayHosts: new Set(replayHosts),
+    replayHosts: [...definition.replayHosts],
     joinPath,
     calendarPath,
     joinUrls: expectedLinks(definition, draft, joinPath),
@@ -1628,74 +1943,68 @@ export function contentContext(
   };
 }
 
-function classifyLink(raw, context) {
-  const href = raw.trim();
-  if (!href || href.startsWith("#") || href.startsWith("*|")) return null;
-  if (MERGE_TAG_ONLY.test(href)) return null;
-  if (/^mailto:/i.test(href)) {
-    const address = href.slice("mailto:".length).split("?")[0];
-    const domain = (address.split("@").pop() ?? "").toLowerCase();
-    return domain === BF_MAIL_DOMAIN || domain.endsWith(`.${BF_MAIL_DOMAIN}`)
-      ? null
-      : {
-          level: "problem",
-          message: `a mailto link to an address outside ${BF_MAIL_DOMAIN}`,
-        };
+/** A www.bouncing-forward.com link's problem, or null. */
+function siteLinkProblem(url, context) {
+  const path = url.pathname.toLowerCase();
+  const exact = `${url.origin}${url.pathname}${url.search}`;
+  if (/^\/webinar(?:\/|$)/.test(path)) {
+    return "a link to the ended October page (/webinar)";
   }
+  if (path.startsWith(context.joinPath) || /(?:^|\/)join(?:\/|$)/.test(path)) {
+    if (url.hash || !context.joinUrls.has(exact)) {
+      return `a joining link that is not the stable BF join link (${context.joinHint})`;
+    }
+  } else if (path.startsWith(context.calendarPath)) {
+    if (url.hash || !context.calendarUrls.has(exact)) {
+      return `a calendar link that is not the BF calendar file (${context.calendarHint})`;
+    }
+  }
+  return null;
+}
+
+/**
+ * One clickable link's problem, or null. Allowed: https://www.bouncing-forward.com
+ * pages (join and calendar links exactly as expected) and a whole Mailchimp
+ * merge tag such as *|UNSUB|*. `lenient` (the draft checks) also lets an
+ * empty or in-page "#" link pass. Messages name hosts at most.
+ */
+function linkProblem(raw, context, { lenient = false } = {}) {
+  const href = raw.trim();
+  if (MERGE_TAG_ONLY.test(href)) return null;
+  if (lenient && (!href || href.startsWith("#"))) return null;
+  if (!href) return "an empty link";
+  if (/^mailto:/i.test(href)) return MESSAGES.mailto;
   let url;
   try {
     url = new URL(href.startsWith("//") ? `https:${href}` : href);
   } catch {
-    return {
-      level: "problem",
-      message: "a link that is not a full https:// address",
-    };
+    return "a link that is not a full https:// address";
   }
   const host = url.hostname.toLowerCase();
-  if (isUnder(host, context.meetingHosts)) {
-    return { level: "problem", message: MESSAGES.meeting };
-  }
-  if (isUnder(host, PREVIEW_HOSTS)) {
-    return { level: "problem", message: MESSAGES.preview };
+  if (isUnder(host, context.meetingHosts)) return MESSAGES.meeting;
+  if (isUnder(host, PREVIEW_HOSTS)) return MESSAGES.preview;
+  if (isUnder(host, context.replayHosts)) {
+    return `a link to the replay host (${host}): link to the BF replay page (/conversation/replay) instead`;
   }
   if (url.protocol !== "https:") {
-    return {
-      level: "problem",
-      message:
-        url.protocol === "http:"
-          ? "an http:// link: use https://"
-          : "a link that is not a web address",
-    };
+    return url.protocol === "http:"
+      ? "an http:// link: use https://"
+      : "a link that is not a web address";
   }
   if (host !== EMAIL_LINK_HOST) {
-    return context.replayHosts.has(host)
-      ? null
-      : { level: "problem", message: `a link to another site (${host})` };
+    return isUnder(host, [BF_MAIL_DOMAIN])
+      ? `a link to ${host}: use ${EMAIL_LINK_ORIGIN}`
+      : `a link to another site (${host})`;
   }
-  const path = url.pathname.toLowerCase();
-  const exact = `${url.origin}${url.pathname}${url.search}`;
-  if (/^\/webinar(?:\/|$)/.test(path)) {
-    return {
-      level: "problem",
-      message: "a link to the ended October page (/webinar)",
-    };
+  if (url.port || url.username || url.password) {
+    return `a ${EMAIL_LINK_HOST} link with a port or a user name: use the plain address`;
   }
-  if (path.startsWith(context.joinPath) || /(?:^|\/)join(?:\/|$)/.test(path)) {
-    if (url.hash || !context.joinUrls.has(exact)) {
-      return {
-        level: "problem",
-        message: `a joining link that is not the stable BF join link (${context.joinHint})`,
-      };
-    }
-  } else if (path.startsWith(context.calendarPath)) {
-    if (url.hash || !context.calendarUrls.has(exact)) {
-      return {
-        level: "problem",
-        message: `a calendar link that is not the BF calendar file (${context.calendarHint})`,
-      };
-    }
-  }
-  return null;
+  return siteLinkProblem(url, context);
+}
+
+function classifyLink(raw, context) {
+  const message = linkProblem(raw, context, { lenient: true });
+  return message ? { level: "problem", message } : null;
 }
 
 /**
@@ -1836,7 +2145,60 @@ function definitionIssues(mods, definition) {
 function writeRefusal(definition) {
   return definition.approved
     ? null
-    : "the event facts are pending approval (CAMPAIGN.approved is false in src/lib/webinar-campaign/campaign.ts)";
+    : "the event facts are pending approval (EVENT.approved is false in src/lib/webinar-campaign/event.ts)";
+}
+
+/**
+ * Whether an offer is set in this terminal, by the same rule as config.ts:
+ * BF_WEBINAR_OFFER_ENDS_AT set means an offer (06 and 07 are planned).
+ * `known` is false when it is set but not a valid date-time.
+ */
+function offerSetting(ctx) {
+  const name = ctx.mods.campaign.SETTINGS.offerEndsAt;
+  const raw = text(ctx.env[name]).trim();
+  if (!raw) return { name, known: true, withOffer: false };
+  return ctx.mods.config.parseOffsetDateTime(raw)
+    ? { name, known: true, withOffer: true }
+    : { name, known: false, withOffer: false };
+}
+
+/** True when BF_WEBINAR_OFFER_ENDS_AT holds anything in this terminal. */
+function offerDeadlineSet(ctx) {
+  return Boolean(text(ctx.env[ctx.mods.campaign.SETTINGS.offerEndsAt]).trim());
+}
+
+/**
+ * The problem when an offer deadline is set while the offer words in
+ * event.ts still await approval (campaign.ts offerWordsReady is not true):
+ * the site then hides the offer, so 06 and 07 must not go out either. Null
+ * otherwise. Names the setting, never its value.
+ */
+function offerWordsProblem(definition, settingName, deadlineSet) {
+  if (!deadlineSet || definition.offerWordsReady === true) return null;
+  return `the offer words in event.ts still await approval, so the offer stays hidden; approve them or remove the deadline setting ${settingName}`;
+}
+
+/**
+ * The campaign the settings in this terminal describe. While the event is
+ * pending approval, the same settings are read as if it were approved, so
+ * plan and emails can still show a preview (`preview: true`).
+ */
+function resolveForPreview(ctx) {
+  const { mods, env, definition } = ctx;
+  const config = mods.config.readCampaignConfig(env, definition);
+  if (config.kind === "ready") {
+    return { config, campaign: config.campaign, preview: false };
+  }
+  if (config.kind === "invalid" && !definition.approved) {
+    const candidate = mods.config.readCampaignConfig(env, {
+      ...definition,
+      approved: true,
+    });
+    if (candidate.kind === "ready") {
+      return { config, campaign: candidate.campaign, preview: true };
+    }
+  }
+  return { config, campaign: null, preview: false };
 }
 
 function settingNames(definition, SETTINGS) {
@@ -1852,12 +2214,23 @@ function firstStartSetting(definition) {
   return definition.sessions[0]?.startsAtSetting ?? "the start setting";
 }
 
-function formatter(mods, definition) {
+/**
+ * "Friday 4 December 2026 07:00 SAST (2026-12-04 05:00 UTC)". With
+ * `accountZone` (the Mailchimp account's zone, when it is not the event's)
+ * the clock Mailchimp's scheduler shows is added: "...; 10:30 Asia/Kolkata",
+ * with its date when that differs.
+ */
+function formatter(mods, definition, accountZone = null) {
   const { timing } = mods;
   const zone = definition.timeZone;
   const label = definition.timeZoneLabel;
-  return (date) =>
-    `${timing.formatLocalDate(date, zone)} ${timing.formatLocalTime(date, zone)} ${label} (${utcText(date)})`;
+  return (date) => {
+    const day = timing.formatLocalDate(date, zone);
+    const local = `${day} ${timing.formatLocalTime(date, zone)} ${label}`;
+    if (!accountZone) return `${local} (${utcText(date)})`;
+    const otherDay = timing.formatLocalDate(date, accountZone);
+    return `${local} (${utcText(date)}; ${otherDay === day ? "" : `${otherDay} `}${timing.formatLocalTime(date, accountZone)} ${accountZone})`;
+  };
 }
 
 // ── config-check and plan: no network ─────────────────────────────────────
@@ -1888,9 +2261,16 @@ function modeConfigCheck(ctx) {
     );
     return { code: 0 };
   }
+  // Checked whenever the campaign is not off, like every other setting.
+  const wordsProblem = offerWordsProblem(
+    definition,
+    mods.campaign.SETTINGS.offerEndsAt,
+    offerDeadlineSet(ctx),
+  );
   if (config.kind === "invalid") {
     out.line("config-check: invalid");
     for (const problem of config.problems) out.line(`  - ${problem}`);
+    if (wordsProblem) out.line(`  PROBLEM  ${wordsProblem}`);
     if (!definition.approved) {
       const preview = mods.config.readCampaignConfig(env, {
         ...definition,
@@ -1907,22 +2287,17 @@ function modeConfigCheck(ctx) {
   }
   out.line("config-check: ready");
   const problems = reportPlanProblems(ctx, config.campaign, "email plan");
-  return { code: problems.length > 0 ? 1 : 0 };
+  if (wordsProblem) out.line(`  PROBLEM  ${wordsProblem}`);
+  return { code: problems.length > 0 || wordsProblem ? 1 : 0 };
 }
 
 function audienceText(email, definition) {
   const id = definition.id;
   switch (email.audience) {
-    case "session-seat": {
-      const session = definition.sessions.find(
-        (item) => item.id === email.sessionId,
-      );
-      return `the tag ${session ? session.seatTag : "(unknown)"}`;
-    }
+    case "session-seat":
+      return `segment "${id}: registered (${email.sessionId ?? "(unknown)"})"`;
     case "registered":
       return `segment "${id}: registered"`;
-    case "toolkit-only":
-      return `segment "${id}: toolkit only"`;
     case "registered-non-buyers":
       return definition.sessions.length > 1
         ? `segments "${id}: registered non-buyers (<session>)", one draft each`
@@ -1933,20 +2308,8 @@ function audienceText(email, definition) {
 }
 
 function modePlan(ctx) {
-  const { out, mods, env, definition } = ctx;
-  const config = mods.config.readCampaignConfig(env, definition);
-  let campaign = config.kind === "ready" ? config.campaign : null;
-  let preview = false;
-  if (!campaign && config.kind === "invalid" && !definition.approved) {
-    const candidate = mods.config.readCampaignConfig(env, {
-      ...definition,
-      approved: true,
-    });
-    if (candidate.kind === "ready") {
-      campaign = candidate.campaign;
-      preview = true;
-    }
-  }
+  const { out, mods, definition } = ctx;
+  const { config, campaign, preview } = resolveForPreview(ctx);
   if (!campaign) {
     if (config.kind === "dormant") {
       out.line(
@@ -1966,7 +2329,7 @@ function modePlan(ctx) {
   );
   if (preview) {
     out.line(
-      "PREVIEW: the event facts are pending approval, so these are the code's placeholder names and the campaign cannot switch on yet",
+      "PREVIEW: the event facts are pending approval, so these are the code's proposed names and the campaign cannot switch on yet",
     );
   }
   for (const session of campaign.sessions) {
@@ -1975,17 +2338,19 @@ function modePlan(ctx) {
     );
   }
   const plan = timing.emailPlan(campaign);
+  const several = campaign.sessions.length > 1;
   for (const email of plan) {
-    const id = `${email.id}${email.sessionId ? ` (${email.sessionId})` : ""}`;
+    const id = `${email.id}${several && email.sessionId ? ` (${email.sessionId})` : ""}`;
+    const name = emailName(timing.EMAIL_NAMES, email.id);
     if (email.kind === "flow") {
       out.line(
-        `${id.padEnd(9)} journey   immediately when the tag ${email.triggerTag} is first added (you build this journey in Mailchimp)`,
+        `${id.padEnd(9)} journey   ${name}: immediately when the tag ${email.triggerTag} is first added (you build this journey in Mailchimp)`,
       );
       continue;
     }
     const rule = `${email.rule.charAt(0).toLowerCase()}${email.rule.slice(1)}`;
     out.line(
-      `${id.padEnd(9)} campaign  ${when(email.sendAt)}${email.holdUntilReplay ? ", held until the replay is ready" : ""}`,
+      `${id.padEnd(9)} campaign  ${name}: ${when(email.sendAt)}${email.holdUntilReplay ? ", held until the replay is ready" : ""}`,
     );
     out.line(
       `${"".padEnd(20)}to ${audienceText(email, definition)}; rule: ${rule}`,
@@ -1993,12 +2358,1112 @@ function modePlan(ctx) {
   }
   if (!campaign.offer) {
     out.line(
-      `08, 09    not planned: there is no offer (${mods.campaign.SETTINGS.offerEndsAt} is not set)`,
+      `06, 07    not planned: there is no offer (${mods.campaign.SETTINGS.offerEndsAt} is not set)`,
     );
   }
+  const wordsProblem = offerWordsProblem(
+    definition,
+    mods.campaign.SETTINGS.offerEndsAt,
+    campaign.offer !== null,
+  );
+  if (wordsProblem) out.line(`  PROBLEM  ${wordsProblem}`);
   const problems = timing.planProblems(campaign, plan, ctx.now());
   out.line(`plan problems now: ${problems.length ? problems.length : "none"}`);
   for (const problem of problems) out.line(`  - ${problem}`);
+  return { code: 0 };
+}
+
+// ── emails and copy-file: local files only ─────────────────────────────────
+
+/** A path for messages: relative to the repo when inside it, "/" separators. */
+function displayPath(url) {
+  const absolute = fileURLToPath(url);
+  const fromRoot = relative(fileURLToPath(ROOT_URL), absolute);
+  const inside =
+    fromRoot !== "" && !fromRoot.startsWith("..") && !isAbsolute(fromRoot);
+  const shown = (inside ? fromRoot : absolute).split(sep).join("/");
+  return url.href.endsWith("/") && !shown.endsWith("/") ? `${shown}/` : shown;
+}
+
+function toFileUrl(value, directory) {
+  const url = value instanceof URL ? value : pathToFileURL(String(value));
+  return directory && !url.href.endsWith("/") ? new URL(`${url.href}/`) : url;
+}
+
+/** The local files a run uses; tests and rehearsals may point elsewhere. */
+export function resolvePaths(paths = {}) {
+  return {
+    templates: toFileUrl(paths.templates ?? DEFAULT_PATHS.templates, true),
+    emails: toFileUrl(paths.emails ?? DEFAULT_PATHS.emails, true),
+    copyFile: toFileUrl(paths.copyFile ?? DEFAULT_PATHS.copyFile, false),
+  };
+}
+
+/** Written next to the target, then renamed over it. */
+function writeFileAtomic(url, contents) {
+  mkdirSync(new URL("./", url), { recursive: true });
+  const temporary = new URL(`./.webinar-campaign-${randomUUID()}.tmp`, url);
+  writeFileSync(temporary, contents, "utf8");
+  renameSync(temporary, url);
+}
+
+const TEMPLATE_PLACEHOLDER = /\{\{([^{}]*)\}\}/g;
+const HTML_COMMENT = /<!--([\s\S]*?)-->/g;
+const HTML_TAG = /<([a-zA-Z][\w:-]*)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
+const HTML_ATTRIBUTE =
+  /([^\s"'=<>/]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+const CSS_URL = /url\(\s*(["']?)([^"')]*)\1\s*\)/gi;
+const RESOURCE_ATTRIBUTES = new Set([
+  "src",
+  "srcset",
+  "background",
+  "poster",
+  "lowsrc",
+  "dynsrc",
+  "data",
+]);
+const LINK_ATTRIBUTES = new Set(["href", "action", "formaction", "xlink:href"]);
+/** "[Offer heading — pending approval]" and the like, from event.ts. */
+const PENDING_WORDS = /\[[^\]]*\bpending\b[^\]]*\]/i;
+const SITE_PATH = /^\/(?!\/)[^\s\\]*$/;
+
+function shownPlaceholder(name) {
+  return /^[A-Za-z0-9_ ]{1,40}$/.test(name) ? `{{${name}}}` : "{{...}}";
+}
+
+function escapeHtml(value) {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/**
+ * The template's status comment, <!-- STATUS: ... --> on the line right
+ * under the header: it is for the people editing the template and never
+ * reaches a rendered email.
+ */
+const TEMPLATE_STATUS = /^<!--[ \t]*STATUS:[^\n]*?-->[ \t]*\n?/;
+
+/**
+ * Splits a template into its header comment (EMAIL, SUBJECT, PREVIEW,
+ * SEND) and its HTML. A header line may wrap onto the next line. The status
+ * line directly under the header is dropped; every other comment stays.
+ */
+export function parseEmailTemplate(source, emailId) {
+  const problems = [];
+  const raw = String(source);
+  // A byte-order mark (U+FEFF) some editors write first is not content.
+  const normalised = (
+    raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw
+  ).replace(/\r\n?/g, "\n");
+  const match = /^\s*<!--([\s\S]*?)-->[ \t]*\n?/.exec(normalised);
+  if (!match) {
+    return {
+      problems: [
+        "it does not start with the header comment (EMAIL, SUBJECT, PREVIEW, SEND)",
+      ],
+      subject: "",
+      preview: "",
+      send: "",
+      body: "",
+    };
+  }
+  const header = new Map();
+  let last = null;
+  for (const raw of match[1].split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    const field = /^([A-Z][A-Z_]*):\s*(.*)$/.exec(line);
+    if (field) {
+      const [, key, value] = field;
+      if (!TEMPLATE_HEADER_KEYS.includes(key)) {
+        problems.push(
+          `its header has an unknown line "${key}:" (the header holds EMAIL, SUBJECT, PREVIEW and SEND)`,
+        );
+        last = null;
+      } else if (header.has(key)) {
+        problems.push(`its header has ${key}: twice`);
+        last = null;
+      } else {
+        header.set(key, value.trim());
+        last = key;
+      }
+    } else if (last) {
+      header.set(last, `${header.get(last)} ${line}`.trim());
+    } else {
+      problems.push("its header comment has a line that is not KEY: value");
+    }
+  }
+  if (header.get("EMAIL") !== emailId) {
+    problems.push(`its header does not say EMAIL: ${emailId}`);
+  }
+  if (!header.get("SUBJECT")) problems.push("its header has no SUBJECT");
+  if (!header.get("PREVIEW")) problems.push("its header has no PREVIEW");
+  const rest = normalised.slice(match[0].length).replace(/^\s+/, "");
+  const body = rest.replace(TEMPLATE_STATUS, "").replace(/^\s+/, "");
+  if (!body.trim()) problems.push("it has no HTML after the header");
+  return {
+    problems,
+    subject: header.get("SUBJECT") ?? "",
+    preview: header.get("PREVIEW") ?? "",
+    send: header.get("SEND") ?? "",
+    body,
+  };
+}
+
+/** The IF/END IF blocks of a body, checked: known names, balanced, flat. */
+function templateBlocks(body) {
+  const problems = [];
+  const markers = [];
+  for (const match of body.matchAll(HTML_COMMENT)) {
+    const content = match[1].trim();
+    const open = /^IF\s+([A-Z][A-Z_]*)$/.exec(content);
+    const close = /^END\s+IF\s+([A-Z][A-Z_]*)$/.exec(content);
+    if (!open && !close) {
+      if (
+        /^(?:END\s*)?IF\b/.test(content) ||
+        /^end\s*if\b/i.test(content) ||
+        /^if\s+(?:offer|code)\b/i.test(content)
+      ) {
+        problems.push(
+          "a block marker is not written as <!-- IF OFFER -->, <!-- END IF OFFER -->, <!-- IF CODE --> or <!-- END IF CODE -->",
+        );
+      }
+      continue;
+    }
+    const name = (open ?? close)[1];
+    if (!EMAIL_BLOCKS.includes(name)) {
+      problems.push(
+        `unknown block ${open ? "IF" : "END IF"} ${name} (the blocks are OFFER and CODE)`,
+      );
+      continue;
+    }
+    markers.push({
+      kind: open ? "open" : "close",
+      name,
+      start: match.index,
+      end: match.index + match[0].length,
+    });
+  }
+  const blocks = [];
+  let current = null;
+  for (const marker of markers) {
+    if (marker.kind === "open") {
+      if (current) {
+        problems.push(
+          `blocks do not nest: IF ${marker.name} is inside IF ${current.name}`,
+        );
+        return { blocks: [], problems };
+      }
+      current = marker;
+    } else if (!current) {
+      problems.push(`END IF ${marker.name} has no IF ${marker.name} before it`);
+      return { blocks: [], problems };
+    } else if (current.name !== marker.name) {
+      problems.push(`END IF ${marker.name} closes IF ${current.name}`);
+      return { blocks: [], problems };
+    } else {
+      blocks.push({ name: marker.name, open: current, close: marker });
+      current = null;
+    }
+  }
+  if (current) problems.push(`IF ${current.name} is never closed`);
+  return { blocks, problems };
+}
+
+/** A marker's span, widened to its whole line when it stands on its own. */
+function markerSpan(body, marker) {
+  const lineStart = body.lastIndexOf("\n", marker.start - 1) + 1;
+  const newline = body.indexOf("\n", marker.end);
+  const lineEnd = newline === -1 ? body.length : newline + 1;
+  const before = body.slice(lineStart, marker.start);
+  const after = body.slice(marker.end, newline === -1 ? body.length : newline);
+  return /^[ \t]*$/.test(before) && /^[ \t]*$/.test(after)
+    ? [lineStart, lineEnd]
+    : [marker.start, marker.end];
+}
+
+/**
+ * Keeps a block's inside, without its marker lines, when its condition
+ * holds, and removes the whole block otherwise.
+ */
+function applyBlocks(body, blocks, conditions) {
+  const cuts = [];
+  for (const block of blocks) {
+    const open = markerSpan(body, block.open);
+    const close = markerSpan(body, block.close);
+    if (conditions[block.name]) cuts.push(open, close);
+    else cuts.push([open[0], close[1]]);
+  }
+  cuts.sort((a, b) => a[0] - b[0]);
+  let result = "";
+  let at = 0;
+  for (const [from, to] of cuts) {
+    if (from > at) result += body.slice(at, from);
+    at = Math.max(at, to);
+  }
+  return result + body.slice(at);
+}
+
+/**
+ * Renders one parsed template: the IF OFFER / IF CODE blocks first, then
+ * every placeholder (HTML-escaped in the body, as written in the subject
+ * and preview). `values` holds the placeholders that have a value for this
+ * email; `unavailable` says why the others have none. The html is empty
+ * whenever there is a problem.
+ */
+export function renderEmailTemplate(
+  template,
+  { values, unavailable = {}, conditions },
+) {
+  const problems = [...template.problems];
+  const notes = [];
+  const add = (message) => {
+    if (!problems.includes(message)) problems.push(message);
+  };
+  const failed = () => ({
+    html: "",
+    subject: "",
+    preview: "",
+    problems,
+    notes,
+  });
+  if (problems.length > 0) return failed();
+  const parts = [
+    ["the subject", template.subject],
+    ["the preview", template.preview],
+    ["the body", template.body],
+  ];
+  for (const [part, value] of parts) {
+    for (const match of value.matchAll(TEMPLATE_PLACEHOLDER)) {
+      if (!EMAIL_PLACEHOLDERS.includes(match[1])) {
+        add(`${part} has an unknown placeholder ${shownPlaceholder(match[1])}`);
+      }
+    }
+    if (value.replace(TEMPLATE_PLACEHOLDER, "").includes("{{")) {
+      add(`${part} has a {{ that does not form a placeholder`);
+    }
+  }
+  const { blocks, problems: blockProblems } = templateBlocks(template.body);
+  for (const problem of blockProblems) add(problem);
+  if (problems.length > 0) return failed();
+
+  const body = applyBlocks(template.body, blocks, conditions);
+  if (conditions.OFFER && !conditions.CODE) {
+    for (const [part, value] of [
+      ["the subject", template.subject],
+      ["the preview", template.preview],
+      ["the body", body],
+    ]) {
+      if (value.includes("{{OFFER_CODE}}")) {
+        notes.push(
+          `${part} uses {{OFFER_CODE}} outside <!-- IF CODE -->, and no code is set: it is left empty there`,
+        );
+      }
+    }
+  }
+  const fill = (value, part, escape) =>
+    value.replace(TEMPLATE_PLACEHOLDER, (whole, name) => {
+      if (
+        Object.prototype.hasOwnProperty.call(values, name) &&
+        typeof values[name] === "string"
+      ) {
+        return escape ? escapeHtml(values[name]) : values[name];
+      }
+      add(
+        `${part}: {{${name}}} has no value here (${unavailable[name] ?? "no value is defined for it"})`,
+      );
+      return whole;
+    });
+  const subject = fill(template.subject, "the subject", false);
+  const preview = fill(template.preview, "the preview", false);
+  const html = fill(body, "the body", true);
+  for (const [part, value] of [
+    ["the subject", subject],
+    ["the preview", preview],
+    ["the body", html],
+  ]) {
+    if (value.includes("{{")) add(`${part} still holds {{ after filling`);
+  }
+  if (!subject.trim()) add("the subject is empty after filling");
+  if (problems.length > 0) return failed();
+  return { html, subject, preview, problems, notes };
+}
+
+/**
+ * The placeholder values for one planned email (unescaped). Session values
+ * (DATE, TIME, JOIN_URL, CALENDAR_URL) come from the email's own session; an
+ * email that goes to every session may use one only while all sessions share
+ * it. The OFFER_* values exist only while an offer is set.
+ */
+export function emailValues({
+  event,
+  campaign,
+  email,
+  timing,
+  calendar,
+  replayPath,
+  offerSettingName = "BF_WEBINAR_OFFER_ENDS_AT",
+}) {
+  const { definition } = campaign;
+  const zone = definition.timeZone;
+  const label = definition.timeZoneLabel;
+  const values = {
+    HEADLINE: event.page.headline,
+    SUBHEADLINE: event.page.subheadline,
+    HOST: event.page.host,
+    ZONE: label,
+    DURATION: String(definition.durationMinutes),
+    LANDING_URL: `${EMAIL_LINK_ORIGIN}${LANDING_PATH}`,
+    REPLAY_PAGE_URL: `${EMAIL_LINK_ORIGIN}${replayPath}`,
+    LOGO_URL: EMAIL_LOGO_URL,
+    SITE_URL: EMAIL_LINK_ORIGIN,
+  };
+  const unavailable = {};
+  const sessions = email.sessionId
+    ? campaign.sessions.filter((session) => session.id === email.sessionId)
+    : campaign.sessions;
+  const perSession = {
+    DATE: (session) => timing.formatLocalDate(session.startsAt, zone),
+    TIME: (session) => timing.formatLocalTime(session.startsAt, zone),
+    JOIN_URL: (session) =>
+      `${EMAIL_LINK_ORIGIN}${calendar.joinPath(campaign, session.id)}`,
+    CALENDAR_URL: (session) =>
+      `${EMAIL_LINK_ORIGIN}${calendar.icsPath(campaign, session.id)}`,
+  };
+  for (const [name, compute] of Object.entries(perSession)) {
+    const distinct = [...new Set(sessions.map(compute))];
+    if (distinct.length === 1) values[name] = distinct[0];
+    else {
+      unavailable[name] =
+        "it differs between the sessions, and this email goes to every session";
+    }
+  }
+  if (campaign.offer) {
+    const endsAt = campaign.offer.endsAt;
+    values.OFFER_HEADING = event.offer.heading;
+    values.OFFER_BODY = event.offer.body;
+    values.OFFER_CTA = event.offer.cta;
+    values.OFFER_URL = `${EMAIL_LINK_ORIGIN}${event.offer.href}`;
+    values.OFFER_CODE = campaign.offer.code ?? "";
+    values.OFFER_DEADLINE = `${timing.formatLocalDate(endsAt, zone)} at ${timing.formatLocalTime(endsAt, zone)} ${label}`;
+  } else {
+    for (const name of OFFER_PLACEHOLDERS) {
+      unavailable[name] =
+        `there is no offer (${offerSettingName} is not set): keep it inside <!-- IF OFFER -->`;
+    }
+  }
+  return { values, unavailable };
+}
+
+function resourceProblem(value, hosts, what) {
+  if (!value || MERGE_TAG_ONLY.test(value)) return null;
+  let url;
+  try {
+    url = new URL(value.startsWith("//") ? `https:${value}` : value);
+  } catch {
+    return `${what} that is not a full https:// address`;
+  }
+  if (url.protocol !== "https:")
+    return `${what} that is not loaded over https://`;
+  const host = url.hostname.toLowerCase();
+  return isUnder(host, hosts) ? null : `${what} from another host (${host})`;
+}
+
+/**
+ * Problems with a rendered email: every clickable link must be an
+ * https://www.bouncing-forward.com page (join and calendar links exactly as
+ * expected for its session) or a whole Mailchimp merge tag such as
+ * *|UNSUB|*; images come only from Mailchimp's CDN or BF; the head's
+ * stylesheet only from Google Fonts; no <script>, <base> or <form>; no
+ * meeting or Preview address anywhere; a greeting uses *|FNAME|*. Outlook's
+ * VML buttons count as links. Messages name hosts at most.
+ */
+export function emailContentProblems(html, context) {
+  const problems = [];
+  const add = (message) => {
+    if (message && !problems.includes(message)) problems.push(message);
+  };
+  if (/<script\b/i.test(html))
+    add("a <script> element: emails never carry scripts");
+  for (const tag of html.matchAll(HTML_TAG)) {
+    const element = tag[1].toLowerCase();
+    if (element === "base") {
+      add("a <base> element: emails must not change where links point");
+    }
+    if (element === "form") add("a <form> element: emails do not collect data");
+    for (const attribute of tag[2].matchAll(HTML_ATTRIBUTE)) {
+      const name = attribute[1].toLowerCase();
+      const value = decodeEntities(
+        attribute[2] ?? attribute[3] ?? attribute[4] ?? "",
+      ).trim();
+      if (LINK_ATTRIBUTES.has(name)) {
+        add(
+          element === "link"
+            ? resourceProblem(value, EMAIL_FONT_HOSTS, "a stylesheet")
+            : linkProblem(value, context),
+        );
+      } else if (RESOURCE_ATTRIBUTES.has(name)) {
+        const urls =
+          name === "srcset"
+            ? value
+                .split(",")
+                .map((part) => part.trim().split(/\s+/)[0])
+                .filter(Boolean)
+            : [value];
+        for (const url of urls) {
+          add(resourceProblem(url, EMAIL_IMAGE_HOSTS, "an image"));
+        }
+      }
+    }
+  }
+  for (const match of html.matchAll(CSS_URL)) {
+    add(
+      resourceProblem(
+        decodeEntities(match[2]).trim(),
+        [...EMAIL_IMAGE_HOSTS, ...EMAIL_FONT_HOSTS],
+        "a style image or font",
+      ),
+    );
+  }
+  const decoded = decodeEntities(html);
+  for (const root of context.meetingHosts) {
+    if (mentionsHost(decoded, root)) add(MESSAGES.meeting);
+  }
+  for (const root of PREVIEW_HOSTS) {
+    if (mentionsHost(decoded, root)) add(MESSAGES.preview);
+  }
+  const visible = visibleText(html);
+  for (const url of textUrls(visible)) add(linkProblem(url, context));
+  if (GREETING.test(visible) && !FNAME_TAG.test(html)) add(MESSAGES.greeting);
+  return problems;
+}
+
+function readTemplate(directory, emailId) {
+  const url = new URL(TEMPLATE_FILES[emailId], directory);
+  const shown = displayPath(url);
+  if (!existsSync(url)) return { missing: true, shown, parsed: null };
+  return {
+    missing: false,
+    shown,
+    parsed: parseEmailTemplate(readFileSync(url, "utf8"), emailId),
+  };
+}
+
+function markdownCell(value) {
+  return String(value).replace(/\s+/g, " ").replace(/\|/g, "\\|").trim();
+}
+
+function emailIndex(context) {
+  const { definition, campaign, rendered, layout, names, timing } = context;
+  const zone = definition.timeZone;
+  const label = definition.timeZoneLabel;
+  const lines = [`# Rendered emails — ${definition.id}`, ""];
+  if (context.preview) {
+    lines.push(
+      "> **PREVIEW** — the event’s words are pending approval (`EVENT.approved` is `false`).",
+      "",
+    );
+  }
+  lines.push(
+    `Rendered ${utcText(context.now)} by \`node scripts/webinar-campaign.mjs emails\` from \`${context.templates}\`. Paste each file into its Mailchimp email as it is, and type its subject into that email’s settings. For journey 01 and every campaign:`,
+    "",
+    `- From: ${SENDER_NAME} <${SENDER_ADDRESS}>, reply-to ${SENDER_ADDRESS}`,
+    "- Leave Mailchimp’s preview text field empty: each email already carries its preview line.",
+    "",
+    `Times are in ${label}, with UTC beside them. Mailchimp schedules in its account’s time zone: if that is not ${label}, convert each time, or read \`check\`, which shows every planned time in the account’s zone too.`,
+    "",
+  );
+  if (!campaign.offer) {
+    lines.push(
+      `There is no offer (\`${context.offerSettingName}\` is not set), so 06 and 07 are not planned and the offer blocks are left out.`,
+      "",
+    );
+  }
+  lines.push(
+    `| Email | Kind | Audience | Send (${label}) | Send (UTC) | Subject | Preview | File |`,
+    "| --- | --- | --- | --- | --- | --- | --- | --- |",
+  );
+  for (const item of rendered) {
+    const { email } = item;
+    const title = `${item.label} ${emailName(names, email.id)}`;
+    let kind;
+    let audience;
+    let local;
+    let utc;
+    if (email.kind === "flow") {
+      kind = "Journey (Customer Journey)";
+      audience = `the tag \`${email.triggerTag}\``;
+      local = "Immediately, when the tag is first added";
+      utc = "—";
+    } else {
+      kind = "Campaign";
+      audience = layout.drafts
+        .filter(
+          (draft) =>
+            draft.emailId === email.id &&
+            (email.sessionId === null || draft.sessionId === email.sessionId),
+        )
+        .map((draft) => targetLabel(draft, layout))
+        .join("; ");
+      local = `${timing.formatLocalDate(email.sendAt, zone)} ${timing.formatLocalTime(email.sendAt, zone)}${email.holdUntilReplay ? " — held until the replay works" : ""}`;
+      utc = utcText(email.sendAt);
+    }
+    lines.push(
+      `| ${[
+        title,
+        kind,
+        audience,
+        local,
+        utc,
+        item.subject,
+        item.preview,
+        `[${item.file}](${item.file})`,
+      ]
+        .map(markdownCell)
+        .join(" | ")} |`,
+    );
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+const RENDERED_FILE = /^(?:\d{2}(?:-[a-z0-9]+)?\.html|index\.md)$/;
+
+/**
+ * emails: renders every planned email (timing.ts emailPlan) from its
+ * template with the settings in this terminal, checks it, and only when
+ * every email is clean writes them with index.md into
+ * qa-evidence/webinar-emails/<event id>/ (gitignored). Prints names, paths
+ * and counts only; the offer code reaches the files, never the terminal.
+ */
+async function modeEmails(ctx) {
+  const { out, mods, definition, event } = ctx;
+  out.line(
+    "emails: renders the planned emails into local files; contacts nothing, prints names, paths and counts only",
+  );
+  const issues = definitionIssues(mods, definition);
+  for (const issue of issues) out.line(`  PROBLEM  ${issue}`);
+  if (issues.length > 0) {
+    out.line(
+      "emails: stopped - the event definition in the code is not usable; nothing was written",
+    );
+    return { code: 1 };
+  }
+  const { config, campaign, preview } = resolveForPreview(ctx);
+  if (!campaign) {
+    if (config.kind === "dormant") {
+      out.line(
+        `emails: nothing to render - ${firstStartSetting(definition)} is not set in this terminal (the emails need the date and time; see config-check)`,
+      );
+    } else {
+      out.line("emails: the settings in this terminal are invalid:");
+      for (const problem of config.problems) out.line(`  - ${problem}`);
+    }
+    return { code: 1 };
+  }
+  if (preview) {
+    out.line(
+      "  PREVIEW  the event's words are pending approval (EVENT.approved is false): the files show the proposed words",
+    );
+  }
+  const { timing } = mods;
+  const calendar = mods.calendar();
+  const replayPath = mods.routes().REPLAY_PATH;
+  if (
+    typeof replayPath !== "string" ||
+    typeof calendar.JOIN_PATH !== "string" ||
+    typeof calendar.CALENDAR_PATH !== "string"
+  ) {
+    throw new UsageError(
+      "calendar.ts or public-routes.ts no longer exports the paths the emails link to",
+    );
+  }
+  const offerSettingName = mods.campaign.SETTINGS.offerEndsAt;
+  const names = timing.EMAIL_NAMES;
+  const layout = campaignLayout(definition, { names });
+  const plan = timing.emailPlan(campaign);
+  const several = campaign.sessions.length > 1;
+  const problems = [];
+  const notes = [];
+  const addProblem = (message) => {
+    if (!problems.includes(message)) problems.push(message);
+  };
+  if (!SITE_PATH.test(String(event.offer?.href ?? ""))) {
+    addProblem(
+      "EVENT.offer.href must be a path on this site, such as /premium",
+    );
+  }
+  const templates = new Map();
+  const rendered = [];
+  for (const email of plan) {
+    const label = `${email.id}${several && email.sessionId ? ` (${email.sessionId})` : ""}`;
+    if (!templates.has(email.id)) {
+      templates.set(email.id, readTemplate(ctx.paths.templates, email.id));
+    }
+    const template = templates.get(email.id);
+    if (template.missing) {
+      addProblem(`${email.id}: the template ${template.shown} is missing`);
+      continue;
+    }
+    const { values, unavailable } = emailValues({
+      event,
+      campaign,
+      email,
+      timing,
+      calendar,
+      replayPath,
+      offerSettingName,
+    });
+    const result = renderEmailTemplate(template.parsed, {
+      values,
+      unavailable,
+      conditions: {
+        OFFER: campaign.offer !== null,
+        CODE: Boolean(campaign.offer?.code),
+      },
+    });
+    for (const problem of result.problems) addProblem(`${label}: ${problem}`);
+    for (const note of result.notes) notes.push(`${label}: ${note}`);
+    if (result.problems.length > 0) continue;
+    const context = contentContext(
+      definition,
+      { sessionId: several ? email.sessionId : null },
+      { joinPath: calendar.JOIN_PATH, calendarPath: calendar.CALENDAR_PATH },
+    );
+    for (const problem of emailContentProblems(result.html, context)) {
+      addProblem(`${label}: ${problem}`);
+    }
+    const words = [
+      visibleText(result.html),
+      result.subject,
+      result.preview,
+    ].join("\n");
+    if (PENDING_WORDS.test(words) || PENDING.test(words)) {
+      const message = `${label}: the words still hold a "[... pending ...]" placeholder (event.ts or the template)`;
+      if (preview) notes.push(message);
+      else addProblem(message);
+    }
+    rendered.push({
+      email,
+      label,
+      file: `${email.id}${several && email.sessionId ? `-${email.sessionId}` : ""}.html`,
+      html: result.html,
+      subject: result.subject,
+      preview: result.preview,
+    });
+  }
+
+  for (const note of notes) out.line(`  note     ${note}`);
+  for (const problem of problems) out.line(`  PROBLEM  ${problem}`);
+  const outDir = new URL(`${definition.id}/`, ctx.paths.emails);
+  const shownDir = displayPath(outDir);
+  if (problems.length > 0) {
+    out.line(
+      `emails: stopped - ${problems.length} problem(s), so nothing was written${
+        existsSync(outDir)
+          ? ` (${shownDir} still holds the files of an earlier run)`
+          : ""
+      }`,
+    );
+    return { code: 1 };
+  }
+  mkdirSync(outDir, { recursive: true });
+  const written = new Set();
+  for (const item of rendered) {
+    writeFileSync(new URL(item.file, outDir), item.html, "utf8");
+    written.add(item.file);
+    out.line(
+      `  wrote    ${shownDir}${item.file} (${item.label} ${emailName(names, item.email.id)})`,
+    );
+  }
+  writeFileSync(
+    new URL("index.md", outDir),
+    emailIndex({
+      definition,
+      campaign,
+      rendered,
+      layout,
+      names,
+      timing,
+      preview,
+      now: ctx.now(),
+      templates: displayPath(ctx.paths.templates),
+      offerSettingName,
+    }),
+    "utf8",
+  );
+  written.add("index.md");
+  out.line(`  wrote    ${shownDir}index.md`);
+  let removed = 0;
+  for (const name of readdirSync(outDir)) {
+    if (!written.has(name) && RENDERED_FILE.test(name)) {
+      unlinkSync(new URL(name, outDir));
+      removed += 1;
+    }
+  }
+  if (removed > 0) {
+    out.line(`  removed  ${removed} file(s) left over from an earlier run`);
+  }
+  out.line(
+    `emails: done - ${rendered.length} email(s) rendered into ${shownDir}${preview ? " (PREVIEW: words pending approval)" : ""}; index.md lists each one's audience, send time, subject and preview`,
+  );
+  return { code: 0 };
+}
+
+// copy-file: docs/content/page-copy/webinar-campaign.md mirrors event.ts and
+// copy.ts word for word. The status paragraph follows EVENT.approved: while
+// it is false the file says PROPOSED; once it is true, a status paragraph
+// written by hand ("**STATUS: APPROVED ...", with the date) is kept as it is,
+// but only while it names the current event ID: the next webinar's file
+// never inherits this webinar's approval. Otherwise the file gets the
+// generic APPROVED paragraph, which names the event ID itself.
+
+const COPY_FILE_TITLE = "# Webinar campaign copy — `/conversation` (W1)";
+const COPY_STATUS_PROPOSED = [
+  "**STATUS: PROPOSED — awaiting the owner’s approval.** Nothing here is approved",
+  "yet. While `EVENT.approved` in `src/lib/webinar-campaign/event.ts` is",
+  "`false` the campaign cannot switch on, so none of these words can reach a",
+  "visitor. When the owner approves, set `approved: true` and change this status",
+  "line, with the date.",
+].join("\n");
+
+/** The generic approved status for one event; it names the event ID. */
+function copyStatusApproved(eventId) {
+  return wrapWords(
+    `**STATUS: APPROVED for event \`${eventId}\`.** The owner approved these words: \`EVENT.approved\` in \`src/lib/webinar-campaign/event.ts\` is \`true\`. Add the approval date and what was approved to this paragraph, and keep the event ID in it: copy-file keeps a hand-written status only while it names the current event.`,
+    80,
+  );
+}
+const COPY_FILE_PARTS = [
+  "**How this file works.** It has two parts:",
+  "",
+  "1. **This webinar** — the words that change for every webinar (headline, host,",
+  "   what people get, what it covers, the offer). They mirror",
+  "   `src/lib/webinar-campaign/event.ts` one for one. The `/webinar` project skill",
+  "   rewrites both together for each new webinar.",
+  "2. **Strings for every webinar** — form labels, messages, confirmations, the",
+  "   closed and replay pages, the calendar entry and the API answers. They mirror",
+  "   `src/lib/webinar-campaign/copy.ts` one for one.",
+].join("\n");
+const WEEKDAY_NAMES = Object.freeze([
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+]);
+const MONTH_NAMES = Object.freeze([
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+]);
+
+/** Greedy word wrap: lines of at most `width` characters where possible. */
+function wrapWords(sentence, width = 80) {
+  const lines = [];
+  let line = "";
+  for (const word of sentence.split(" ").filter(Boolean)) {
+    if (line && line.length + 1 + word.length > width) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = line ? `${line} ${word}` : word;
+    }
+  }
+  if (line) lines.push(line);
+  return lines.join("\n");
+}
+
+/**
+ * The examples the guide quotes for {date} and {time}, from the event
+ * itself: the date in its ID (webinar-YYYY-MM-DD, the first session's date,
+ * written like timing.ts's formatLocalDate) and the first session's local
+ * time (HHMM in event.ts). Null for what the event does not say.
+ */
+function guideExamples(event) {
+  let date = null;
+  const day = /^webinar-(\d{4})-(\d{2})-(\d{2})$/.exec(String(event.id));
+  if (day) {
+    const [year, month, dayOfMonth] = day.slice(1).map(Number);
+    const value = new Date(Date.UTC(year, month - 1, dayOfMonth));
+    if (
+      value.getUTCFullYear() === year &&
+      value.getUTCMonth() === month - 1 &&
+      value.getUTCDate() === dayOfMonth
+    ) {
+      date = `${WEEKDAY_NAMES[value.getUTCDay()]} ${dayOfMonth} ${MONTH_NAMES[month - 1]} ${year}`;
+    }
+  }
+  const time = /^([01]\d|2[0-3])([0-5]\d)$/.exec(
+    String(event.sessions?.[0]?.time ?? ""),
+  );
+  return { date, time: time ? `${time[1]}:${time[2]}` : null };
+}
+
+/**
+ * "How this file works": the two parts, then what the braces stand for,
+ * with this webinar's own date and time as the examples, so the file never
+ * contradicts event.ts.
+ */
+function copyFileGuide(event) {
+  const { date, time } = guideExamples(event);
+  const braces = [
+    "A string changes here first, then in the code; the unit tests fail if the two",
+    "ever differ. Words in braces are filled in by the site:",
+    `\`{date}\` (${date ? `“${date}”` : "the session’s date"}),`,
+    `\`{time}\` (${time ? `“${time}”` : "its start time"}), \`{zone}\` (“SAST”),`,
+    "`{minutes}`, `{name}` and `{email}` (what the visitor typed), `{headline}`,",
+    "`{host}` (the host’s name from event.ts) and `{joinUrl}` (the BF joining",
+    "link, never the Zoom address). The seven",
+    "emails are written in Mailchimp from `docs/content/webinar-emails/`, not from",
+    "this file.",
+  ].join(" ");
+  return `${COPY_FILE_PARTS}\n\n${wrapWords(braces, 80)}`;
+}
+const COPY_FILE_ASSETS = [
+  "## Asset references",
+  "",
+  "- Email header logo: `public/assets/email/bf-logo-email.png` (BF sprout and wordmark).",
+  "- Page artwork: none — the one-page design uses type and brand colours only.",
+].join("\n");
+
+/**
+ * True when `value` names the event ID as a whole: not as part of a longer
+ * name such as its seat tag (webinar-2026-12-04-0800) or another ID.
+ */
+function namesEvent(value, eventId) {
+  const id = String(eventId);
+  if (!id) return false;
+  const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![A-Za-z0-9_-])${escaped}(?![A-Za-z0-9_-])`).test(
+    value,
+  );
+}
+
+/**
+ * PROPOSED while the event is not approved. Approved: the hand-written
+ * "**STATUS: APPROVED ..." paragraph of `existing` when it names this
+ * event's ID, otherwise the generic approved text for this event.
+ */
+function copyStatusParagraph(event, existing) {
+  if (!event.approved) return COPY_STATUS_PROPOSED;
+  const kept = /^\*\*STATUS: APPROVED.*(?:\n.+)*/m.exec(
+    existing ? existing.replace(/\r\n?/g, "\n") : "",
+  );
+  return kept && namesEvent(kept[0], event.id)
+    ? kept[0]
+    : copyStatusApproved(event.id);
+}
+
+/**
+ * The copy file's text before Prettier: the status, the guide, "This
+ * webinar" (EVENT.page and EVENT.offer, lists as "- " bullets, strings as
+ * quotes), "Strings for every webinar" (COPY by group) and the asset
+ * references. `existing` is the current file (for an approved status).
+ */
+export function buildCopyFile({ event, copy, existing = null }) {
+  const problems = [];
+  const block = (heading, key, value) => {
+    const lines = [heading, ""];
+    if (Array.isArray(value)) {
+      if (
+        value.length === 0 ||
+        !value.every(
+          (item) =>
+            typeof item === "string" && item.trim() && !item.includes("\n"),
+        )
+      ) {
+        problems.push(`${key}: a list of one-line strings is expected`);
+      } else {
+        lines.push(...value.map((item) => `- ${item}`));
+      }
+    } else if (typeof value === "string" && value.trim()) {
+      lines.push(...value.split("\n").map((line) => `> ${line}`));
+    } else {
+      problems.push(`${key}: a non-empty string is expected`);
+    }
+    lines.push("");
+    return lines;
+  };
+  const lines = [
+    COPY_FILE_TITLE,
+    "",
+    copyStatusParagraph(event, existing),
+    "",
+    copyFileGuide(event),
+    "",
+    "## This webinar",
+    "",
+    `Event ID \`${event.id}\` · ${event.sessions.length} session(s) · ${event.durationMinutes} minutes · meeting mode \`${event.meetingMode}\`.`,
+    "",
+  ];
+  for (const [key, value] of Object.entries(event.page)) {
+    lines.push(...block(`### page.${key}`, `page.${key}`, value));
+  }
+  for (const [key, value] of Object.entries(event.offer)) {
+    lines.push(...block(`### offer.${key}`, `offer.${key}`, value));
+  }
+  lines.push("## Strings for every webinar", "");
+  for (const [group, strings] of Object.entries(copy)) {
+    lines.push(`### ${group}`, "");
+    for (const [key, value] of Object.entries(strings)) {
+      lines.push(...block(`#### ${group}.${key}`, `${group}.${key}`, value));
+    }
+  }
+  lines.push(COPY_FILE_ASSETS, "");
+  return { text: lines.join("\n"), problems };
+}
+
+/** Reads the copy file back the way the unit test does. */
+export function parseCopyFile(markdown) {
+  const blocks = new Map();
+  const pattern = /^#{3,4} ([a-zA-Z_]+\.[a-zA-Z_]+)\n\n((?:(?:> |- ).*\n?)+)/gm;
+  for (const match of markdown.replace(/\r\n/g, "\n").matchAll(pattern)) {
+    const lines = match[2].trim().split("\n");
+    blocks.set(
+      match[1],
+      lines[0].startsWith("- ")
+        ? lines.map((line) => line.slice(2))
+        : lines.map((line) => line.replace(/^> ?/, "")).join("\n"),
+    );
+  }
+  return blocks;
+}
+
+/** Keys whose words would not read back exactly from the given file text. */
+export function copyMirrorProblems(markdown, event, copy) {
+  const blocks = parseCopyFile(markdown);
+  const expected = new Map();
+  for (const [key, value] of Object.entries(event.page)) {
+    expected.set(`page.${key}`, value);
+  }
+  for (const [key, value] of Object.entries(event.offer)) {
+    expected.set(`offer.${key}`, value);
+  }
+  for (const [group, strings] of Object.entries(copy)) {
+    for (const [key, value] of Object.entries(strings)) {
+      expected.set(`${group}.${key}`, value);
+    }
+  }
+  const problems = [];
+  for (const [key, value] of expected) {
+    if (!blocks.has(key)) {
+      problems.push(`${key} is missing from the file`);
+    } else if (JSON.stringify(blocks.get(key)) !== JSON.stringify(value)) {
+      problems.push(
+        `${key} does not read back word for word (Prettier or the quote format changes it)`,
+      );
+    }
+  }
+  for (const key of blocks.keys()) {
+    if (!expected.has(key))
+      problems.push(`${key} is in the file but not in the code`);
+  }
+  return problems;
+}
+
+/** Prettier with the repo's own settings, as `pnpm exec prettier --write`. */
+async function formatMarkdown(source, fileUrl) {
+  const formatter = prettier();
+  const filepath = fileURLToPath(fileUrl);
+  const config = (await formatter.resolveConfig(filepath)) ?? {};
+  const plugins = (config.plugins ?? []).map((plugin) => {
+    if (typeof plugin !== "string") return plugin;
+    try {
+      return repoRequire.resolve(plugin);
+    } catch {
+      throw new UsageError(
+        `the Prettier plugin ${plugin} is not installed: run \`pnpm install\` once in the project folder`,
+      );
+    }
+  });
+  return formatter.format(source, { ...config, plugins, filepath });
+}
+
+function firstDifference(current, wanted) {
+  const left = current.split("\n");
+  const right = wanted.split("\n");
+  let index = 0;
+  while (
+    index < left.length &&
+    index < right.length &&
+    left[index] === right[index]
+  ) {
+    index += 1;
+  }
+  let heading = null;
+  for (let line = Math.min(index, right.length - 1); line >= 0; line -= 1) {
+    if (/^#{1,4} \S/.test(right[line])) {
+      heading = right[line].slice(0, 80);
+      break;
+    }
+  }
+  return { line: index + 1, heading };
+}
+
+async function modeCopyFile(ctx) {
+  const { out, mods, args, event } = ctx;
+  const target = ctx.paths.copyFile;
+  const shown = displayPath(target);
+  out.line(
+    `copy-file: ${args.check ? `compares ${shown} with` : `regenerates ${shown} from`} event.ts and copy.ts; contacts nothing`,
+  );
+  const existing = existsSync(target) ? readFileSync(target, "utf8") : null;
+  const { COPY } = mods.copy();
+  const built = buildCopyFile({ event, copy: COPY, existing });
+  for (const problem of built.problems) out.line(`  PROBLEM  ${problem}`);
+  if (built.problems.length > 0) {
+    out.line(
+      "copy-file: stopped - fix the words in the code; nothing was written",
+    );
+    return { code: 1 };
+  }
+  const wanted = await formatMarkdown(built.text, target);
+  const mirror = copyMirrorProblems(wanted, event, COPY);
+  for (const problem of mirror) out.line(`  PROBLEM  ${problem}`);
+  if (mirror.length > 0) {
+    out.line(
+      "copy-file: stopped - the file could not mirror the code word for word; nothing was written",
+    );
+    return { code: 1 };
+  }
+  const keys = parseCopyFile(wanted).size;
+  const current = existing === null ? null : existing.replace(/\r\n?/g, "\n");
+  if (current === wanted) {
+    out.line(
+      `copy-file${args.check ? " --check" : ""}: ${shown} matches event.ts and copy.ts (${keys} strings)${args.check ? "" : "; nothing written"}`,
+    );
+    return { code: 0 };
+  }
+  if (args.check) {
+    if (current === null) {
+      out.line(`copy-file --check: ${shown} does not exist; run copy-file`);
+    } else {
+      const { line, heading } = firstDifference(current, wanted);
+      out.line(
+        `copy-file --check: ${shown} differs from event.ts and copy.ts from line ${line}${heading ? ` (under "${heading}")` : ""}; run copy-file to regenerate it`,
+      );
+    }
+    return { code: 1 };
+  }
+  writeFileAtomic(target, wanted);
+  out.line(
+    `copy-file: wrote ${shown} (${keys} strings); review the change with git diff`,
+  );
   return { code: 0 };
 }
 
@@ -2032,7 +3497,9 @@ async function modeSetup(ctx) {
   const writing = args.confirm && !refusal;
   const { client } = openClient(ctx, settings, writing ? "setup" : "read");
   const audienceId = settings.audienceId;
-  const layout = campaignLayout(definition);
+  const layout = campaignLayout(definition, {
+    names: ctx.mods.timing.EMAIL_NAMES,
+  });
   const plan = planSetup(layout, await inspectAudience(client, audienceId));
 
   for (const line of plan.present) out.line(`  ok       ${line}`);
@@ -2045,13 +3512,15 @@ async function modeSetup(ctx) {
   }
   if (layout.several) {
     out.line(
-      `  note     with ${definition.sessions.length} sessions, "registered non-buyers" is one segment per session (seat tag, no earlier session's seat tag, no buyer or no-offer tag), so every registered non-buyer is in exactly one`,
+      `  note     with ${definition.sessions.length} sessions, each session gets "registered (<session>)" (its seat tag), the segment its own 02-04 go to, and "registered non-buyers" is one segment per session (seat tag, no earlier session's seat tag, no buyer or no-offer tag), so every registered non-buyer is in exactly one`,
     );
   }
   for (const error of plan.errors) out.line(`  PROBLEM  ${error}`);
   if (plan.errors.length > 0) {
     out.line(
-      "setup: stopped before writing - fix the problems above in Mailchimp, then run setup again; nothing was written",
+      layout.problems.length > 0
+        ? "setup: stopped before writing - fix the problems above, then run setup again; nothing was written"
+        : "setup: stopped before writing - fix the problems above in Mailchimp, then run setup again; nothing was written",
     );
     return { code: 1 };
   }
@@ -2140,21 +3609,68 @@ async function modeDrafts(ctx) {
       `  WARNING  ${refusal}: the titles below are placeholders and --confirm is refused`,
     );
   }
+  const offer = offerSetting(ctx);
+  if (!offer.known) {
+    out.line(
+      `  PROBLEM  ${offer.name} is set but is not a date-time with an offset, so it is unclear whether 06 and 07 are planned (see config-check)`,
+    );
+    out.line(
+      "drafts: stopped before writing - fix the setting, then run drafts again; nothing was written",
+    );
+    return { code: 1 };
+  }
+  // A deadline with offer words that still await approval: the site hides
+  // the offer, so 06 and 07 get no drafts (02-05 still do).
+  const wordsProblem = offerWordsProblem(
+    definition,
+    offer.name,
+    offer.withOffer,
+  );
+  const withOffer = offer.withOffer && !wordsProblem;
+  if (wordsProblem) {
+    out.line(`  PROBLEM  ${wordsProblem}; until then 06 and 07 get no drafts`);
+  } else {
+    out.line(
+      withOffer
+        ? `  offer    ${offer.name} is set in this terminal: 06 and 07 are planned`
+        : `  offer    ${offer.name} is not set in this terminal: 06 and 07 are not planned, so they get no drafts`,
+    );
+  }
+  const unplannedReason = wordsProblem
+    ? "while the offer words await approval"
+    : "without an offer";
+  // Exit 1 whenever the problem stands, after whatever else was done.
+  const finish = (line) => {
+    out.line(
+      wordsProblem
+        ? `${line}; 06 and 07 are left out until the offer words are approved`
+        : line,
+    );
+    return { code: wordsProblem ? 1 : 0 };
+  };
   const settings = requireMailchimp(ctx);
   if (!settings) return { code: 1 };
   const writing = args.confirm && !refusal;
   const { client } = openClient(ctx, settings, writing ? "drafts" : "read");
   const audienceId = settings.audienceId;
-  const layout = campaignLayout(definition);
+  const layout = campaignLayout(definition, {
+    names: ctx.mods.timing.EMAIL_NAMES,
+  });
   const plan = planDrafts(
     layout,
     await inspectAudience(client, audienceId),
     audienceId,
+    { withOffer },
   );
 
   for (const { draft, campaign } of plan.present) {
     out.line(
       `  ok       ${draft.title}: already there (campaign ${campaign.id}, status ${campaign.status}), left untouched`,
+    );
+  }
+  for (const { draft, campaign } of plan.unused) {
+    out.line(
+      `  note     ${draft.title}: exists (campaign ${campaign.id}) but is not planned ${unplannedReason}; left untouched, and it must stay unscheduled`,
     );
   }
   const verb = writing ? "create      " : "would create";
@@ -2169,18 +3685,16 @@ async function modeDrafts(ctx) {
     return { code: 1 };
   }
   if (!args.confirm) {
-    out.line(
+    return finish(
       `drafts: dry run - would create ${plan.toCreate.length} empty, unscheduled draft(s); writes: 0`,
     );
-    return { code: 0 };
   }
   if (refusal) {
     out.line(`drafts: refused - ${refusal}; nothing was written`);
     return { code: 1 };
   }
   if (plan.toCreate.length === 0) {
-    out.line("drafts: every draft is already there; writes: 0");
-    return { code: 0 };
+    return finish("drafts: every draft is already there; writes: 0");
   }
   for (const { draft, targetId } of plan.toCreate) {
     const { data } = await client.post(
@@ -2199,6 +3713,7 @@ async function modeDrafts(ctx) {
     layout,
     await inspectAudience(client, audienceId),
     audienceId,
+    { withOffer },
   );
   for (const error of after.errors)
     out.line(`  PROBLEM  after writing: ${error}`);
@@ -2208,10 +3723,9 @@ async function modeDrafts(ctx) {
     );
     return { code: 1 };
   }
-  out.line(
+  return finish(
     `drafts: done - created ${plan.toCreate.length} empty draft(s); nothing was scheduled or sent; writes: ${client.counters.writes}`,
   );
-  return { code: 0 };
 }
 
 // ── check and launch-check: read-only ─────────────────────────────────────
@@ -2242,14 +3756,35 @@ function sameOffsets(timing, zoneA, zoneB, instants) {
   }
 }
 
+/** A zone name this computer's clock knows, or null. */
+function knownZone(timing, zone) {
+  if (!/^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+){0,2}$/.test(zone)) return null;
+  try {
+    timing.zonedParts(new Date(0), zone);
+    return zone;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The account's time zone and plan type. Returns the account's zone when it
+ * is a known zone other than the event's (every time is then shown in it
+ * too: Mailchimp's scheduler shows that clock), else null.
+ */
 function accountFindings(findings, account, context) {
   const { definition, strict, timing, instants } = context;
   const zone = isRecord(account) ? text(account.account_timezone) : "";
   const planType = isRecord(account) ? text(account.pricing_plan_type) : "";
+  const known =
+    zone && zone !== definition.timeZone ? knownZone(timing, zone) : null;
   const shownZone = /^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+){0,2}$/.test(zone)
     ? zone
     : "an unrecognised zone";
   const label = definition.timeZoneLabel;
+  const shown = known
+    ? `; every time below also shows the ${known} clock, which Mailchimp's scheduler uses`
+    : "";
   if (!zone) {
     findings.warn(
       "account",
@@ -2260,41 +3795,67 @@ function accountFindings(findings, account, context) {
   } else if (sameOffsets(timing, zone, definition.timeZone, instants)) {
     findings.warn(
       "account",
-      `time zone ${shownZone}, not ${definition.timeZone}: the clock matches ${label} on the planned dates, but check before scheduling`,
+      `time zone ${shownZone}, not ${definition.timeZone}: the clock matches ${label} on the planned dates, but check before scheduling${shown}`,
     );
   } else {
     findings.warn(
       "account",
-      `time zone ${shownZone}, not ${definition.timeZone}: Mailchimp shows times in that zone, so convert from ${label} when scheduling`,
+      `time zone ${shownZone}, not ${definition.timeZone}: Mailchimp shows times in that zone, so convert from ${label} when scheduling${shown}`,
     );
   }
+  // Plan facts: see "Plans" in the references at the top of this file.
   if (planType === "monthly") {
-    findings.ok("account", "plan type monthly (can schedule campaigns)");
-  } else if (planType === "pay_as_you_go") {
-    findings.info(
+    findings.ok(
       "account",
-      "plan type pay as you go: confirm in Mailchimp that it can schedule campaigns",
+      "plan type monthly: can schedule campaigns and run journey 01",
+    );
+  } else if (planType === "pay_as_you_go") {
+    findings.ok(
+      "account",
+      "plan type pay as you go: Essentials features: can schedule campaigns and run journey 01",
     );
   } else if (planType === "forever_free") {
     findings[strict ? "problem" : "warn"](
       "account",
-      "plan type Free: the Free plan cannot schedule campaigns",
+      "plan type Free: the Free plan can neither schedule campaigns nor run journey 01",
     );
   } else {
     findings.warn(
       "account",
-      "plan type unknown: confirm in Mailchimp that it can schedule campaigns",
+      "plan type unknown: confirm in Mailchimp that it can schedule campaigns and run journey 01",
+    );
+  }
+  return known;
+}
+
+/**
+ * Each planned campaign send in the event's zone and in the account's
+ * (when that differs): the clock to type into Mailchimp's scheduler.
+ */
+function accountTimeFindings(findings, plan, context) {
+  const { accountZone, definition, timing, several } = context;
+  if (!accountZone || !plan) return;
+  for (const email of plan) {
+    if (email.kind !== "campaign" || !email.sendAt) continue;
+    const id = `${email.id}${several && email.sessionId ? ` (${email.sessionId})` : ""}`;
+    findings.info(
+      "account",
+      `${id} ${emailName(timing.EMAIL_NAMES, email.id)}: planned for ${timing.formatLocalDate(email.sendAt, definition.timeZone)} ${timing.formatLocalTime(email.sendAt, definition.timeZone)} ${definition.timeZoneLabel}, which Mailchimp (${accountZone}) shows as ${timing.formatLocalDate(email.sendAt, accountZone)} ${timing.formatLocalTime(email.sendAt, accountZone)}${email.holdUntilReplay ? "; held until the replay works" : ""}`,
     );
   }
 }
 
+/**
+ * Subject, preview text, sender, reply-to and Timewarp. The preview text
+ * field stays empty: every rendered email carries its own preview line
+ * (index.md says so), so a filled field may show the line twice.
+ */
 function settingsFindings(findings, subject, campaign, strict) {
   const fields = [
-    ["subject", campaign.subject, true],
-    ["preview text", campaign.preview, false],
-    ["sender name", campaign.fromName, true],
+    ["subject", campaign.subject],
+    ["sender name", campaign.fromName],
   ];
-  for (const [label, value, required] of fields) {
+  for (const [label, value] of fields) {
     if (PENDING.test(value)) {
       findings.problem(
         subject,
@@ -2302,12 +3863,25 @@ function settingsFindings(findings, subject, campaign, strict) {
         "settings",
       );
     } else if (!value.trim()) {
-      findings[strict && required ? "problem" : "warn"](
+      findings[strict ? "problem" : "warn"](
         subject,
         `the ${label} is empty`,
         "settings",
       );
     }
+  }
+  if (PENDING.test(campaign.preview)) {
+    findings.problem(
+      subject,
+      "the preview text still holds a [PENDING ...] placeholder: empty that field (each email already carries its preview line)",
+      "settings",
+    );
+  } else if (campaign.preview.trim()) {
+    findings.warn(
+      subject,
+      "Mailchimp's preview text field is filled, but each email already carries its preview line: leave the field empty, or inboxes may show the line twice",
+      "settings",
+    );
   }
   if (!campaign.replyTo.trim()) {
     findings[strict ? "problem" : "warn"](
@@ -2333,7 +3907,7 @@ function settingsFindings(findings, subject, campaign, strict) {
   }
 }
 
-function plannedSendFor(plan, draft) {
+function plannedEntryFor(plan, draft) {
   const campaigns = plan.filter((email) => email.kind === "campaign");
   const exact = campaigns.find(
     (email) =>
@@ -2342,104 +3916,371 @@ function plannedSendFor(plan, draft) {
   const shared = campaigns.find(
     (email) => email.id === draft.emailId && email.sessionId === null,
   );
-  return (exact ?? shared)?.sendAt ?? null;
+  return exact ?? shared ?? null;
 }
 
+function plannedSendFor(plan, draft) {
+  return plannedEntryFor(plan, draft)?.sendAt ?? null;
+}
+
+/** timing.ts planProblems' wording for a planned send in the past. */
+const PASSED_PROBLEM = /^(\d{2})(?: \(([a-z0-9]+)\))?: send time has passed$/;
+
+function planKey(emailId, sessionId) {
+  return `${emailId}|${sessionId ?? ""}`;
+}
+
+/**
+ * The schedule findings for one draft the plan uses. `context.severe` is
+ * "problem" in launch-check and "warn" in check.
+ * - 05 must not be scheduled, sending or sent while the replay is not set.
+ * - A scheduled time must be the planned one (05 may go later when the
+ *   replay came late), unless --allow-test-times names this email: then a
+ *   different time is a warning (orderFindings and windowFindings still
+ *   check the order, the windows and the deadlines).
+ * - An unscheduled draft whose planned time has passed is a problem unless
+ *   --skip names it (then a warning: it will not be sent).
+ * - Nothing may stay scheduled for a time that has passed.
+ */
 function scheduleFindings(findings, subject, draft, campaign, context) {
-  const { plan, resolved, strict, when } = context;
-  const live = LIVE_STATUSES.has(campaign.status);
-  if (!plan) {
-    findings.info(
-      subject,
-      campaign.status === "save"
-        ? "not scheduled"
-        : `status ${campaign.status}${campaign.sendTime ? ` for ${when(campaign.sendTime)}` : ""}`,
-      "schedule",
+  const { plan, strict, when, now, replaySet, severe } = context;
+  const chosen = context.testTimes.has(draft.emailId);
+  const status = campaign.status;
+  const live = LIVE_STATUSES.has(status);
+  const add = (level, message) => findings[level](subject, message, "schedule");
+  const at = campaign.sendTime ? ` for ${when(campaign.sendTime)}` : "";
+  const heldForReplay = draft.emailId === "05" && !replaySet;
+
+  if (heldForReplay && live) {
+    add(
+      severe,
+      `${status}${at} while ${context.replaySetting} is not set: unschedule it until the replay works`,
     );
+  }
+  if (
+    status === "schedule" &&
+    campaign.sendTime &&
+    campaign.sendTime.getTime() <= now.getTime()
+  ) {
+    add("problem", `scheduled${at}, which has passed`);
+    return;
+  }
+  if (!plan) {
+    add("info", status === "save" ? "not scheduled" : `status ${status}${at}`);
     return;
   }
   const planned = plannedSendFor(plan, draft);
   if (!planned) {
-    if (live) {
-      findings.problem(
-        subject,
-        `status ${campaign.status}, but the plan has no such email (there is no offer)`,
-        "schedule",
-      );
-    } else {
-      findings.ok(
-        subject,
-        "not scheduled: the plan has no such email (there is no offer)",
-        "schedule",
-      );
-    }
+    add(
+      live ? "problem" : "ok",
+      live
+        ? `status ${status}, but the plan has no such email`
+        : "not scheduled: the plan has no such email",
+    );
     return;
   }
-  if (campaign.status === "save") {
-    if (draft.emailId === "07" && !resolved.replayUrl) {
-      findings.warn(
-        subject,
-        `held until the replay is ready (H2); planned for ${when(planned)}`,
-        "schedule",
+  const passed = planned.getTime() <= now.getTime();
+  if (status === "save") {
+    if (heldForReplay) {
+      add(
+        "warn",
+        passed
+          ? `held until the replay is ready; its planned time (${when(planned)}) has passed, so schedule it as soon as the replay works (05 may go later than planned, as long as it goes before 06)`
+          : `held until the replay is ready; planned for ${when(planned)}`,
+      );
+    } else if (passed && context.skip.has(draft.emailId)) {
+      context.skipped.add(draft.emailId);
+      add(
+        "warn",
+        `skipped with --skip ${draft.emailId}: its planned time (${when(planned)}) has passed and it stays unscheduled, so it will not be sent`,
+      );
+    } else if (passed && draft.emailId === "05") {
+      add(
+        severe,
+        `not scheduled, and its planned time (${when(planned)}) has passed: schedule it now (05 may go later than planned when the replay came late, as long as it goes before 06), or skip it with --skip 05`,
+      );
+    } else if (passed) {
+      add(
+        severe,
+        chosen
+          ? `not scheduled, and its planned time (${when(planned)}) has passed: schedule it at a time you choose that keeps the order, or skip it with --skip ${draft.emailId}`
+          : `not scheduled, and its planned time (${when(planned)}) has passed: skip it with --skip ${draft.emailId}, or choose a new time and check with --allow-test-times ${draft.emailId}`,
       );
     } else {
-      findings[strict ? "problem" : "info"](
-        subject,
+      add(
+        strict ? "problem" : "info",
         `not scheduled yet; planned for ${when(planned)}`,
-        "schedule",
       );
     }
     return;
   }
   if (!live) {
-    findings.problem(subject, `status ${campaign.status}`, "schedule");
+    add("problem", `status ${status}`);
     return;
   }
   if (!campaign.sendTime) {
-    findings.problem(
-      subject,
-      `status ${campaign.status} without a send time`,
-      "schedule",
-    );
+    add("problem", `status ${status} without a send time`);
     return;
   }
   if (sameMinute(campaign.sendTime, planned)) {
-    findings.ok(
-      subject,
-      `${campaign.status} for ${when(planned)}, as planned`,
-      "schedule",
+    add("ok", `${status} for ${when(planned)}, as planned`);
+  } else if (chosen) {
+    add(
+      "warn",
+      `${status}${at}, not the planned ${when(planned)}: a time you chose (--allow-test-times)`,
     );
-  } else if (draft.emailId === "07" && campaign.sendTime > planned) {
-    findings.warn(
-      subject,
-      `${campaign.status} for ${when(campaign.sendTime)}, later than planned (${when(planned)}): allowed when the replay came late, if it still goes before 08`,
-      "schedule",
+  } else if (draft.emailId === "05" && campaign.sendTime > planned) {
+    add(
+      "warn",
+      `${status}${at}, later than planned (${when(planned)}): allowed when the replay came late, as long as it goes before 06`,
     );
   } else {
-    findings.problem(
-      subject,
-      `${campaign.status} for ${when(campaign.sendTime)}, but planned for ${when(planned)}`,
+    add(
+      "problem",
+      `${status}${at}, but planned for ${when(planned)}: move it to the planned time, or, if you chose this time for a test, name it with --allow-test-times ${draft.emailId}`,
+    );
+  }
+}
+
+const SEND_ORDER = Object.freeze(["02", "03", "04", "05", "06", "07"]);
+
+/**
+ * Rules for the times the drafts are actually scheduled (or were sent),
+ * whatever was planned: 02 < 03 < 04 < 05 < 06 < 07 (per session for
+ * 02-04), 05 after the last session ends, 06 and 07 before the offer ends.
+ */
+function orderFindings(findings, scheduled, context) {
+  const { layout, definition, resolved, when } = context;
+  const reported = new Set();
+  const problem = (item, message) => {
+    const subject = draftLabel(item.draft);
+    if (reported.has(`${subject}|${message}`)) return;
+    reported.add(`${subject}|${message}`);
+    findings.problem(subject, message, "schedule");
+  };
+  const chains = layout.several
+    ? definition.sessions.map((session) => session.id)
+    : [null];
+  for (const sessionId of chains) {
+    const groups = SEND_ORDER.map((emailId) =>
+      scheduled.filter(
+        (item) =>
+          item.draft.emailId === emailId &&
+          (!layout.several ||
+            !SESSION_EMAIL_IDS.has(emailId) ||
+            item.draft.sessionId === sessionId),
+      ),
+    ).filter((group) => group.length > 0);
+    for (let index = 1; index < groups.length; index += 1) {
+      const latest = groups[index - 1].reduce((a, b) => (b.at > a.at ? b : a));
+      const earliest = groups[index].reduce((a, b) => (b.at < a.at ? b : a));
+      if (earliest.at.getTime() <= latest.at.getTime()) {
+        problem(
+          earliest,
+          `${earliest.status} for ${when(earliest.at)}, not after ${draftLabel(latest.draft)} (${when(latest.at)}): keep the order 02, 03, 04, 05, 06, 07`,
+        );
+      }
+    }
+  }
+  if (!resolved) return;
+  const lastEnd = resolved.sessions[resolved.sessions.length - 1].endsAt;
+  for (const item of scheduled) {
+    if (item.draft.emailId === "05" && item.at.getTime() <= lastEnd.getTime()) {
+      problem(
+        item,
+        `${item.status} for ${when(item.at)}, before the last session ends (${when(lastEnd)})`,
+      );
+    }
+    if (
+      resolved.offer &&
+      OFFER_EMAIL_IDS.has(item.draft.emailId) &&
+      item.at.getTime() >= resolved.offer.endsAt.getTime()
+    ) {
+      problem(
+        item,
+        `${item.status} for ${when(item.at)}, not before the offer ends (${when(resolved.offer.endsAt)})`,
+      );
+    }
+  }
+}
+
+/**
+ * The words of 02-04 fit only a window around their own session's start,
+ * so these hold whatever --allow-test-times names (a time typed in another
+ * zone's clock, or one after the session, is caught): 02 ("see you
+ * tomorrow") on the calendar day before its session in the event's zone;
+ * 03 ("starting in one hour") before its session starts and at most 3
+ * hours before; 04 ("we're live") from 5 minutes before to 30 minutes
+ * after the start. Scheduled or sending outside its window is a problem;
+ * already sent, a warning (it has gone; nothing can change it). 02 after 03
+ * and 05 before the session ends are orderFindings' problems.
+ */
+function windowFindings(findings, scheduled, context) {
+  const { definition, resolved, when, timing } = context;
+  if (!resolved) return;
+  const zone = definition.timeZone;
+  for (const item of scheduled) {
+    const { draft } = item;
+    if (!SESSION_EMAIL_IDS.has(draft.emailId)) continue;
+    const session =
+      draft.sessionId === null
+        ? resolved.sessions[0]
+        : resolved.sessions.find((entry) => entry.id === draft.sessionId);
+    if (!session) continue;
+    const start = session.startsAt.getTime();
+    const at = item.at.getTime();
+    let rule = null;
+    if (draft.emailId === "02") {
+      const day = timing.localDateOf(item.at, zone);
+      const wanted = timing.addDays(
+        timing.localDateOf(session.startsAt, zone),
+        -1,
+      );
+      if (
+        day.year !== wanted.year ||
+        day.month !== wanted.month ||
+        day.day !== wanted.day
+      ) {
+        rule = `it says “see you tomorrow”, so it must go out on the day before its session, ${timing.formatLocalDate(timing.atLocalTime(wanted, 12, 0, zone), zone)} (${definition.timeZoneLabel})`;
+      }
+    } else if (draft.emailId === "03") {
+      if (at >= start || at < start - 3 * HOUR_MS) {
+        rule = `it must go out in the 3 hours before its session starts: from ${when(new Date(start - 3 * HOUR_MS))}, and before ${when(session.startsAt)}`;
+      }
+    } else if (at < start - 5 * MINUTE_MS || at > start + 30 * MINUTE_MS) {
+      rule = `it must go out as its session starts: from ${when(new Date(start - 5 * MINUTE_MS))} to ${when(new Date(start + 30 * MINUTE_MS))}`;
+    }
+    if (!rule) continue;
+    if (item.status === "sent") {
+      findings.warn(
+        draftLabel(draft),
+        `sent for ${when(item.at)}, outside its window (${rule}); it has gone, so nothing can change it now`,
+        "schedule",
+      );
+    } else {
+      findings.problem(
+        draftLabel(draft),
+        `${item.status} for ${when(item.at)}, outside its window: ${rule}`,
+        "schedule",
+      );
+    }
+  }
+}
+
+/**
+ * 06 and 07 send readers to the replay page for the recording and the
+ * offer, and that page shows no offer until the replay is set (view.ts).
+ * 06 or 07 scheduled or sending while BF_WEBINAR_REPLAY_URL is not set, or
+ * while 05 is neither sent nor scheduled before it: a warning until 24
+ * hours before 06 goes out (the earliest 06 or 07 send), a problem from
+ * then on. So the launch-check before the webinar passes, and the one on
+ * the day before 06 fails until the replay is set and 05 goes first.
+ */
+function followUpFindings(findings, states, context) {
+  const { now, when, replaySet, replaySetting } = context;
+  const offerSends = states.filter(
+    (item) =>
+      OFFER_EMAIL_IDS.has(item.draft.emailId) &&
+      LIVE_STATUSES.has(item.status) &&
+      item.at,
+  );
+  const waiting = offerSends.filter((item) => item.status !== "sent");
+  if (waiting.length === 0) return;
+  const first = Math.min(...offerSends.map((item) => item.at.getTime()));
+  const from = new Date(first - DAY_MS);
+  const level = now.getTime() >= from.getTime() ? "problem" : "warn";
+  const replayEmails = states.filter((item) => item.draft.emailId === "05");
+  for (const item of waiting) {
+    const replayFirst = replayEmails.some(
+      (replay) =>
+        replay.status === "sent" ||
+        ((replay.status === "schedule" || replay.status === "sending") &&
+          replay.at !== null &&
+          replay.at.getTime() < item.at.getTime()),
+    );
+    const reasons = [];
+    if (!replaySet) reasons.push(`${replaySetting} is not set`);
+    if (!replayFirst)
+      reasons.push("05 is neither sent nor scheduled before it");
+    if (reasons.length === 0) continue;
+    const why = replaySet
+      ? "06 and 07 follow up on 05's replay and offer, so 05 must go out first. Schedule 05 before it, or unschedule 06 and 07"
+      : "the replay page shows no offer until the replay is set, yet this email sends readers there. Set the replay (and send 05) first, or unschedule 06 and 07";
+    findings[level](
+      draftLabel(item.draft),
+      `${item.status} for ${when(item.at)} while ${reasons.join(" and ")}: ${why}${
+        level === "warn"
+          ? ` (a warning until ${when(from)}, 24 hours before 06 goes out; a problem from then on)`
+          : ""
+      }`,
       "schedule",
     );
   }
 }
 
+/** The emails --allow-test-times names, as a set; refuses anything else. */
+function chosenTimes(args) {
+  const value = args.allowTestTimes ?? [];
+  if (value === false) return new Set();
+  if (!Array.isArray(value) || !value.every((id) => SKIPPABLE.has(id))) {
+    // An old `allowTestTimes: true` would loosen every email: refused.
+    throw new UsageError(TEST_TIMES_USAGE);
+  }
+  return new Set(value);
+}
+
+/** The emails a timing.ts plan problem is about ("06: ... email 05"). */
+function planProblemEmails(problem) {
+  const ids = new Set();
+  const lead = /^(\d{2})\b/.exec(problem);
+  if (lead) ids.add(lead[1]);
+  for (const match of problem.matchAll(/\bemail (\d{2})\b/g)) {
+    ids.add(match[1]);
+  }
+  return [...ids];
+}
+
 async function modeCheck(ctx, strict) {
-  const { out, mods, definition } = ctx;
+  const { out, mods, definition, args } = ctx;
   const name = strict ? "launch-check" : "check";
+  const skip = new Set(args.skip ?? []);
+  const testTimes = chosenTimes(args);
+  const chosenList = [...testTimes].sort().join(",");
   out.line(
-    `${name}: read-only${strict ? ", strict: any problem fails it" : ""}`,
+    `${name}: read-only${strict ? ", strict: any problem fails it" : ""}${
+      testTimes.size
+        ? `; --allow-test-times ${chosenList}: a time you chose for ${chosenList} is a warning, every other email must keep its planned time`
+        : ""
+    }${skip.size ? `; --skip ${[...skip].join(", ")}` : ""}`,
   );
   const findings = createFindings(out);
   const { timing } = mods;
-  const layout = campaignLayout(definition);
-  const when = (date) => formatter(mods, definition)(date);
+  const SETTINGS = mods.campaign.SETTINGS;
+  const layout = campaignLayout(definition, { names: timing.EMAIL_NAMES });
+  const now = ctx.now();
+  const severe = strict ? "problem" : "warn";
+  const skipped = new Set();
+  // "send time has passed" plan problems wait for the drafts: a sent, held
+  // or skipped email resolves them; the rest are reported at the end.
+  const passedPlan = new Map();
+  const coveredPlan = new Set();
+  const reportPassed = () => {
+    for (const [key, { emailId, problem }] of passedPlan) {
+      if (!coveredPlan.has(key)) {
+        findings[testTimes.has(emailId) ? "warn" : severe](
+          "email plan",
+          problem,
+        );
+      }
+    }
+    passedPlan.clear();
+  };
   const done = (code) => ({ code, findings: findings.list });
 
   if (!definition.approved) {
     findings.warn(
       "event",
-      "the event facts are pending approval: the names below are the code's placeholders",
+      "the event facts are pending approval: the names below are the code's proposed ones",
     );
   }
   for (const issue of definitionIssues(mods, definition)) {
@@ -2452,12 +4293,28 @@ async function modeCheck(ctx, strict) {
   if (config.kind === "ready") {
     resolved = config.campaign;
     plan = timing.emailPlan(resolved);
-    const problems = timing.planProblems(resolved, plan, ctx.now());
-    if (problems.length === 0) {
-      findings.ok("settings", "ready, and the email plan has no problems");
-    }
+    const problems = timing.planProblems(resolved, plan, now);
+    findings.ok(
+      "settings",
+      problems.length === 0
+        ? "ready, and the email plan has no problems"
+        : "ready",
+    );
     for (const problem of problems) {
-      findings[strict ? "problem" : "warn"]("email plan", problem);
+      const passed = PASSED_PROBLEM.exec(problem);
+      if (passed) {
+        passedPlan.set(planKey(passed[1], passed[2] ?? null), {
+          emailId: passed[1],
+          problem,
+        });
+      } else if (planProblemEmails(problem).some((id) => testTimes.has(id))) {
+        findings.warn(
+          "email plan",
+          `${problem} (the planned times; --allow-test-times checks the times you chose instead)`,
+        );
+      } else {
+        findings[severe]("email plan", problem);
+      }
     }
   } else if (config.kind === "dormant") {
     findings[strict ? "problem" : "info"](
@@ -2466,12 +4323,34 @@ async function modeCheck(ctx, strict) {
     );
   } else {
     for (const problem of config.problems) {
-      findings[strict ? "problem" : "warn"]("settings", problem);
+      findings[severe]("settings", problem);
     }
   }
+  const offer = resolved
+    ? { known: true, withOffer: resolved.offer !== null }
+    : offerSetting(ctx);
+  // A deadline whose offer words still await approval: the site hides the
+  // offer, so 06 and 07 must not go out (checked as unplanned below).
+  const wordsProblem = offerWordsProblem(
+    definition,
+    SETTINGS.offerEndsAt,
+    offerDeadlineSet(ctx),
+  );
+  if (wordsProblem) findings.problem("offer", wordsProblem);
+  // An unreadable offer setting is reported above; check 06 and 07 anyway.
+  const withOffer = !wordsProblem && (offer.withOffer || !offer.known);
+  const unplannedReason = wordsProblem
+    ? "the offer words await approval"
+    : "there is no offer";
+  const replaySet = resolved
+    ? resolved.replayUrl !== null
+    : Boolean(text(ctx.env[SETTINGS.replayUrl]).trim());
 
   const settings = requireMailchimp(ctx);
-  if (!settings) return done(1);
+  if (!settings) {
+    reportPassed();
+    return done(1);
+  }
   const { client } = openClient(ctx, settings, "read");
   const audienceId = settings.audienceId;
 
@@ -2480,12 +4359,21 @@ async function modeCheck(ctx, strict) {
   });
   const instants = plan
     ? plan.filter((email) => email.sendAt).map((email) => email.sendAt)
-    : [ctx.now()];
-  accountFindings(findings, root.data, {
+    : [now];
+  // Mailchimp's scheduler shows the account's clock: when that is not the
+  // event's zone, every time below shows it too, and so does the plan.
+  const accountZone = accountFindings(findings, root.data, {
     definition,
     strict,
     timing,
     instants,
+  });
+  const when = formatter(mods, definition, accountZone);
+  accountTimeFindings(findings, plan, {
+    accountZone,
+    definition,
+    timing,
+    several: layout.several,
   });
 
   const snapshot = await inspectAudience(client, audienceId);
@@ -2513,15 +4401,48 @@ async function modeCheck(ctx, strict) {
       "calendar.ts no longer exports JOIN_PATH and CALENDAR_PATH",
     );
   }
-  const replayHosts = resolved?.replayUrl
-    ? [new URL(resolved.replayUrl).hostname.toLowerCase()]
-    : [];
   const scheduled = [];
+  // Every planned draft found once, with its status (followUpFindings).
+  const states = [];
   for (const draft of layout.drafts) {
     const subject = draftLabel(draft);
     const found = snapshot.campaigns.filter(
       (campaign) => campaign.title === draft.title,
     );
+    if (draft.offerOnly && !withOffer) {
+      // (d) Not planned without an offer, or not to be sent while the offer
+      // words await approval: only "must not be scheduled".
+      if (wordsProblem && plan) {
+        // Its plan entry will not go out, so "send time has passed" is moot.
+        const entry = plannedEntryFor(plan, draft);
+        if (entry) coveredPlan.add(planKey(entry.id, entry.sessionId));
+      }
+      if (found.length === 0) {
+        findings.info(
+          subject,
+          `not planned (${unplannedReason}), and it has no draft: nothing to check`,
+          "schedule",
+        );
+      }
+      for (const campaign of found) {
+        if (LIVE_STATUSES.has(campaign.status)) {
+          findings.problem(
+            subject,
+            wordsProblem
+              ? `${campaign.status}${campaign.sendTime ? ` for ${when(campaign.sendTime)}` : ""}, but it must not go out while the offer words await approval: unschedule it`
+              : `${campaign.status}${campaign.sendTime ? ` for ${when(campaign.sendTime)}` : ""}, but the plan has no such email (there is no offer): unschedule it`,
+            "schedule",
+          );
+        } else {
+          findings.ok(
+            subject,
+            `not planned (${unplannedReason}) and not scheduled${found.length > 1 ? ` (campaign ${campaign.id})` : ""}`,
+            "schedule",
+          );
+        }
+      }
+      continue;
+    }
     if (found.length !== 1) {
       findings.problem(
         subject,
@@ -2533,6 +4454,10 @@ async function modeCheck(ctx, strict) {
       continue;
     }
     const campaign = found[0];
+    if (plan) {
+      const entry = plannedEntryFor(plan, draft);
+      if (entry) coveredPlan.add(planKey(entry.id, entry.sessionId));
+    }
     const issues = recipientIssues(
       campaign,
       resolveTargetId(draft, layout, snapshot),
@@ -2549,13 +4474,20 @@ async function modeCheck(ctx, strict) {
     settingsFindings(findings, subject, campaign, strict);
     scheduleFindings(findings, subject, draft, campaign, {
       plan,
-      resolved,
       strict,
+      severe,
       when,
+      now,
+      skip,
+      skipped,
+      testTimes,
+      replaySet,
+      replaySetting: SETTINGS.replayUrl,
     });
     if (LIVE_STATUSES.has(campaign.status) && campaign.sendTime) {
-      scheduled.push({ draft, at: campaign.sendTime });
+      scheduled.push({ draft, at: campaign.sendTime, status: campaign.status });
     }
+    states.push({ draft, at: campaign.sendTime, status: campaign.status });
 
     let content;
     try {
@@ -2576,7 +4508,6 @@ async function modeCheck(ctx, strict) {
       { html: content.html, plainText: content.plain_text },
       contentContext(definition, draft, {
         strict,
-        replayHosts,
         joinPath: calendar.JOIN_PATH,
         calendarPath: calendar.CALENDAR_PATH,
       }),
@@ -2589,14 +4520,22 @@ async function modeCheck(ctx, strict) {
     }
   }
 
-  const replay = scheduled.find((item) => item.draft.emailId === "07");
-  const offers = scheduled.filter((item) => item.draft.emailId === "08");
-  if (replay && offers.some((item) => item.at <= replay.at)) {
-    findings.problem(
-      "07 Replay and offer",
-      "it is scheduled at or after 08: move 08 after it (H2)",
-      "schedule",
-    );
+  reportPassed();
+  orderFindings(findings, scheduled, { layout, definition, resolved, when });
+  windowFindings(findings, scheduled, { definition, resolved, when, timing });
+  followUpFindings(findings, states, {
+    now,
+    when,
+    replaySet,
+    replaySetting: SETTINGS.replayUrl,
+  });
+  for (const emailId of skip) {
+    if (!skipped.has(emailId)) {
+      findings.warn(
+        "--skip",
+        `--skip ${emailId} changed nothing: it applies only to a planned email whose time has passed and whose draft is unscheduled`,
+      );
+    }
   }
 
   const titles = new Set(layout.drafts.map((draft) => draft.title));
@@ -2625,18 +4564,21 @@ async function modeCheck(ctx, strict) {
   }
   findings.info(
     "journeys",
-    "journeys 01 and 02 cannot be read through the API: check them by hand (runbook 6.4)",
+    "journey 01 (one per session) cannot be read through the API: check its email, trigger tag and status by hand (docs/WEBINAR-CAMPAIGN.md)",
   );
 
   const { problem, warning } = findings.counts;
+  const skippedText = skipped.size
+    ? `; skipped with --skip: ${[...skipped].sort().join(", ")}`
+    : "";
   if (strict) {
     out.line(
-      `launch-check: ${problem ? "FAIL" : "PASS"} - ${problem} problem(s), ${warning} warning(s)`,
+      `launch-check: ${problem ? "FAIL" : "PASS"} - ${problem} problem(s), ${warning} warning(s)${skippedText}`,
     );
     return done(problem ? 1 : 0);
   }
   out.line(
-    `check: ${problem} problem(s), ${warning} warning(s); read-only, nothing was changed`,
+    `check: ${problem} problem(s), ${warning} warning(s)${skippedText}; read-only, nothing was changed`,
   );
   return done(0);
 }
@@ -2879,6 +4821,23 @@ async function modeCleanup(ctx) {
         continue;
       }
       const removed = await client.remove(path, [404, 405]);
+      if (removed.status === 405) {
+        // 405 is how Mailchimp refuses to archive; it is believed only when
+        // a fresh read says the contact is archived. Otherwise the entry
+        // stays recorded, waiting for the next cleanup.
+        const again = await client.get(path, { fields: "status" }, [404]);
+        const status =
+          again.status === 404
+            ? null
+            : (readMember(again.data)?.status ?? null);
+        if (status !== "archived") {
+          counts.refused += 1;
+          out.line(
+            "  refused  a recorded entry: Mailchimp answered HTTP 405 and the contact is not archived; it stays recorded for the next cleanup",
+          );
+          continue;
+        }
+      }
       member.state = removed.status === 404 ? "gone" : "archived";
       member.cleanedAt = ctx.now().toISOString();
       changed = true;
@@ -2921,9 +4880,13 @@ async function selfTestLive(ctx) {
     `self-test --live: ${args.confirm ? "signs up one test address in the real audience" : "dry run, nothing is written"}`,
   );
   const addressIssue = testAddressProblem(args.address, ctx.env);
+  const seat = definition.sessions[0];
   if (!args.confirm) {
     out.line(
-      "  would    check that --address is a fresh +bf-e2e- test address, record it for cleanup, sign it up with the toolkit tag through the site's own audience adapter, then read back its status, tags and segments",
+      `  would    check that --address is a fresh +bf-e2e- test address, record it for cleanup, sign it up for session ${seat ? seat.id : "(none)"} with its seat tag through the site's own audience adapter, then read back its status, tags and segments`,
+    );
+    out.line(
+      "  note     the seat tag starts journey 01 for that address when the journey is on, and the address gets this event's scheduled emails until cleanup archives it",
     );
     if (args.address !== null && addressIssue)
       out.line(`  WARNING  --address ${addressIssue}`);
@@ -2951,7 +4914,7 @@ async function selfTestLive(ctx) {
   const hash = subscriberHash(email);
   const { client, guardedFetch } = openClient(ctx, settings, "live-self-test", {
     memberHashes: [hash],
-    memberTags: [definition.toolkitTag, definition.exclusionTag],
+    memberTags: [seat.seatTag, definition.exclusionTag],
   });
 
   const before = await client.get(
@@ -2965,7 +4928,7 @@ async function selfTestLive(ctx) {
     );
     return { code: 1 };
   }
-  const layout = campaignLayout(definition);
+  const layout = campaignLayout(definition, { names: mods.timing.EMAIL_NAMES });
   const snapshot = await inspectAudience(client, audienceId);
   const setup = planSetup(layout, snapshot);
   if (
@@ -2988,7 +4951,7 @@ async function selfTestLive(ctx) {
     kind: "self-test-live",
     startedAt,
     campaignId: definition.id,
-    eventTag: definition.toolkitTag,
+    eventTag: seat.seatTag,
     audience: audienceFingerprint(audienceId),
     members: [{ hash, state: "recorded" }],
   };
@@ -3001,7 +4964,7 @@ async function selfTestLive(ctx) {
       firstName: null,
       lastName: null,
       country: null,
-      eventTag: definition.toolkitTag,
+      eventTag: seat.seatTag,
       exclusionTag: definition.exclusionTag,
     },
     { settings, fetch: guardedFetch },
@@ -3027,29 +4990,34 @@ async function selfTestLive(ctx) {
   const member = after.status === 404 ? null : readMember(after.data);
   expect("Mailchimp has it as subscribed", member?.status === "subscribed");
   expect(
-    `it carries the toolkit tag ${definition.toolkitTag}`,
-    Boolean(member?.tags.includes(definition.toolkitTag)),
+    `it carries the seat tag ${seat.seatTag}`,
+    Boolean(member?.tags.includes(seat.seatTag)),
   );
   expect(
     `it carries the exclusion tag ${definition.exclusionTag}`,
     Boolean(member?.tags.includes(definition.exclusionTag)),
   );
-  const segmentId = (key) =>
-    resolveTargetId({ target: { segment: key } }, layout, snapshot);
-  const inToolkitOnly = await segmentHasMember(
-    client,
-    audienceId,
-    segmentId("toolkit-only"),
-    hash,
-  );
-  const inRegistered = await segmentHasMember(
-    client,
-    audienceId,
-    segmentId("registered"),
-    hash,
-  );
-  expect(`it is in "${definition.id}: toolkit only"`, inToolkitOnly === true);
-  expect(`it is not in "${definition.id}: registered"`, inRegistered === false);
+  const segmentFor = (key) => {
+    const segment = layout.segments.find((item) => item.key === key);
+    return {
+      name: segment ? segment.name : key,
+      id: resolveTargetId({ target: { segment: key } }, layout, snapshot),
+    };
+  };
+  const wanted = [
+    segmentFor("registered"),
+    // With several sessions, the segment its session's 02-04 go to.
+    ...(layout.several ? [segmentFor(`registered:${seat.id}`)] : []),
+    segmentFor(
+      layout.several
+        ? `registered-non-buyers:${seat.id}`
+        : "registered-non-buyers",
+    ),
+  ];
+  for (const segment of wanted) {
+    const inside = await segmentHasMember(client, audienceId, segment.id, hash);
+    expect(`it is in "${segment.name}"`, inside === true);
+  }
   if (guardedFetch.refused.length > 0) {
     out.line(
       `  note     the guard refused ${guardedFetch.refused.length} request(s)`,
@@ -3501,6 +5469,19 @@ export function createFakeMailchimp({
         campaign.sendTime = date.toISOString().replace(".000Z", "+00:00");
       }
     },
+    /** Stands in for the owner unscheduling a campaign in Mailchimp. */
+    unschedule: (id) => {
+      const campaign = state.campaigns.find((item) => item.id === id);
+      if (campaign) {
+        campaign.status = "save";
+        campaign.sendTime = "";
+      }
+    },
+    /** Stands in for Mailchimp having sent a scheduled campaign. */
+    markSent: (id) => {
+      const campaign = state.campaigns.find((item) => item.id === id);
+      if (campaign) campaign.status = "sent";
+    },
   };
 }
 
@@ -3512,35 +5493,157 @@ const SEEDED_FAULTY_BODY = [
   '<p><a href="https://us06web.zoom.us/j/1234567890">Join on Zoom</a></p>',
   '<p><a href="https://bouncing-forward-git-w1.vercel.app/conversation">Preview</a></p>',
   '<p><a href="https://www.bouncing-forward.com/conversation/join?session=wrong">Join here</a></p>',
+  '<p><a href="https://www.youtube.com/watch?v=replay">Watch the replay</a></p>',
 ].join("");
 
-function twoSessionExample(definition) {
+/** A body that passes every check (the launch rehearsal). */
+function rehearsalBody(definition, draft) {
+  const query =
+    definition.sessions.length > 1
+      ? `?session=${draft.sessionId ?? definition.sessions[0].id}`
+      : "";
+  return [
+    "<p>*|IF:FNAME|*Hello *|FNAME|*,*|ELSE:|*Hello,*|END:IF|*</p>",
+    `<p><a href="${EMAIL_LINK_ORIGIN}/conversation/join${query}">Join the conversation</a></p>`,
+    `<p><a href="${EMAIL_LINK_ORIGIN}/conversation/replay">The replay page</a></p>`,
+    '<p><a href="*|UNSUB|*">Unsubscribe</a></p>',
+  ].join("");
+}
+
+/**
+ * A draft's settings as the owner fills them in Mailchimp (the rehearsals):
+ * the sender from index.md, and the preview text field left empty, because
+ * every email carries its own preview line.
+ */
+function rehearsalSettings(draft) {
   return {
-    ...definition,
-    approved: true,
-    id: "webinar-2099-01-01",
-    sessions: [
-      {
-        id: "am",
-        startsAtSetting: "BF_WEBINAR_EXAMPLE_AM_STARTS_AT",
-        meetingUrlSetting: "BF_WEBINAR_EXAMPLE_AM_ZOOM_URL",
-        seatTag: "webinar-2099-01-01-1000",
-      },
-      {
-        id: "pm",
-        startsAtSetting: "BF_WEBINAR_EXAMPLE_PM_STARTS_AT",
-        meetingUrlSetting: "BF_WEBINAR_EXAMPLE_PM_ZOOM_URL",
-        seatTag: "webinar-2099-01-01-1900",
-      },
-    ],
-    toolkitTag: "webinar-2099-01-01-toolkit",
-    noOfferTag: "webinar-2099-01-01-no-offer",
+    subject_line: `Rehearsal ${draft.emailId}`,
+    preview_text: "",
+    from_name: SENDER_NAME,
+    reply_to: SENDER_ADDRESS,
   };
 }
 
-async function fakeScenario(ctx, definition, expect) {
+/** Offer words for the examples: they stay inside the fake, never sent. */
+const EXAMPLE_OFFER_WORDS = Object.freeze({
+  heading: "Example offer heading",
+  body: "Example offer words, used only inside the self-test.",
+  cta: "See the example offer →",
+});
+/** Offer words that still await approval, as event.ts writes them. */
+const PENDING_OFFER_WORDS = Object.freeze({
+  heading: "[Offer heading — pending approval]",
+  body: "[Offer description — pending approval]",
+  cta: "[Offer button — pending approval]",
+});
+
+/**
+ * An approved example event built the way campaign.ts builds the real one,
+ * with its own offer words (so it does not depend on whether the offer
+ * words in event.ts are approved yet).
+ */
+function exampleDefinition(ctx, id, sessions, offer = EXAMPLE_OFFER_WORDS) {
+  return ctx.mods.campaign.campaignFor({
+    ...ctx.event,
+    approved: true,
+    id,
+    sessions,
+    offer: { ...ctx.event.offer, ...offer },
+  });
+}
+
+/** "+02:00" for an offset in minutes. */
+function offsetText(minutes) {
+  const size = Math.abs(minutes);
+  return `${minutes < 0 ? "-" : "+"}${String(Math.floor(size / 60)).padStart(2, "0")}:${String(size % 60).padStart(2, "0")}`;
+}
+
+/**
+ * Start settings that follow the event itself, the only ones config.ts's
+ * wall-clock rule accepts: the date in the event ID (webinar-YYYY-MM-DD) at
+ * each session's own local time (HHMM in event.ts) in the campaign's zone,
+ * written with that zone's offset, e.g. 2026-12-04T08:00:00+02:00 for a
+ * session at 0800 in webinar-2026-12-04. A session that would not start
+ * after the one before moves to the next day. An ID without a date uses
+ * `fallbackDate`. Null when a session's time is not HHMM. For fixtures and
+ * rehearsals only: the real settings live in Vercel.
+ */
+export function eventStartSettings(
+  timing,
+  definition,
+  fallbackDate = { year: 2099, month: 1, day: 27 },
+) {
+  const id = /^webinar-(\d{4})-(\d{2})-(\d{2})$/.exec(definition.id);
+  let date = id
+    ? { year: Number(id[1]), month: Number(id[2]), day: Number(id[3]) }
+    : { ...fallbackDate };
+  const zone = definition.timeZone;
+  const pad = (value, width = 2) => String(value).padStart(width, "0");
+  const starts = [];
+  let previous = null;
+  for (const session of definition.sessions) {
+    const time = /^([01]\d|2[0-3])([0-5]\d)$/.exec(
+      String(session.localTime ?? ""),
+    );
+    if (!time) return null;
+    const at = () =>
+      timing.atLocalTime(date, Number(time[1]), Number(time[2]), zone);
+    let instant = at();
+    if (previous && instant.getTime() <= previous.getTime()) {
+      date = timing.addDays(date, 1);
+      instant = at();
+    }
+    const local = timing.zonedParts(instant, zone);
+    starts.push(
+      `${pad(local.year, 4)}-${pad(local.month)}-${pad(local.day)}T${pad(local.hour)}:${pad(local.minute)}:00${offsetText(offsetMinutes(timing, instant, zone))}`,
+    );
+    previous = instant;
+  }
+  return starts;
+}
+
+function silentOutput() {
+  return createOutput({ stdout: () => {}, stderr: () => {} });
+}
+
+/** An output that keeps what it would print, for the self-test to read. */
+function capturingOutput() {
+  let printed = "";
+  const keep = (chunk) => {
+    printed += chunk;
+  };
+  return {
+    out: createOutput({ stdout: keep, stderr: keep }),
+    printed: () => printed,
+  };
+}
+
+/** Runs one mode against a fake; returns its result and the writes it made. */
+async function runStep(sub, fake, mode, flags = {}) {
+  const writes = fake.state.writes;
+  let result;
+  try {
+    result = await runMode({ ...sub, args: modeArgs(mode, flags) });
+  } catch (error) {
+    result = { code: 1, error: describeError(error) };
+  }
+  return { ...result, writes: fake.state.writes - writes };
+}
+
+function hasFinding(result, level, subjectStart, part) {
+  return (result.findings ?? []).some(
+    (finding) =>
+      finding.level === level &&
+      finding.subject.startsWith(subjectStart) &&
+      finding.message.includes(part),
+  );
+}
+
+async function fakeScenario(ctx, definition, expect, { env: extraEnv = {} }) {
   const fake = createFakeMailchimp();
-  const layout = campaignLayout(definition);
+  const layout = campaignLayout(definition, {
+    names: ctx.mods.timing.EMAIL_NAMES,
+  });
   const standing = [
     definition.exclusionTag,
     ...definition.buyerTags,
@@ -3568,40 +5671,24 @@ async function fakeScenario(ctx, definition, expect) {
 
   const sub = {
     ...ctx,
-    env: fakeEnv(fake.settings),
+    env: { ...fakeEnv(fake.settings), ...extraEnv },
     fetch: fake.fetch,
     definition,
     runStore: memoryRunStore(),
-    out: createOutput({ stdout: () => {}, stderr: () => {} }),
+    out: silentOutput(),
   };
-  const step = async (mode, flags = {}) => {
-    const writes = fake.state.writes;
-    let result;
-    try {
-      result = await runMode({
-        ...sub,
-        args: {
-          help: false,
-          mode,
-          confirm: false,
-          live: false,
-          address: null,
-          ...flags,
-        },
-      });
-    } catch (error) {
-      result = { code: 1, error: describeError(error) };
-    }
-    return { ...result, writes: fake.state.writes - writes };
-  };
+  const step = (mode, flags) => runStep(sub, fake, mode, flags);
   const inspection = async () => {
     const { client } = openClient(sub, fake.settings, "read");
     return inspectAudience(client, fake.settings.audienceId);
   };
 
+  const withOffer = offerSetting(sub).withOffer;
+  const planned = usedDrafts(layout, withOffer);
+  const unplanned = layout.drafts.filter((draft) => !planned.includes(draft));
   const tags = layout.tags.length;
   const segments = layout.segments.length;
-  const draftCount = layout.drafts.length;
+  const seat = definition.sessions[0].seatTag;
 
   let result = await step("setup");
   expect(
@@ -3630,21 +5717,56 @@ async function fakeScenario(ctx, definition, expect) {
     result.code === 0 && result.writes === 0,
   );
   result = await step("drafts", { confirm: true });
-  const drafts = layout.drafts.map((draft) =>
-    fake.campaignsTitled(draft.title),
-  );
+  const drafts = planned.map((draft) => fake.campaignsTitled(draft.title));
   expect(
-    `drafts creates the ${draftCount} drafts once, empty and unscheduled`,
+    withOffer
+      ? `drafts creates the ${planned.length} drafts for 02-07 once, empty and unscheduled`
+      : `drafts creates the ${planned.length} drafts for 02-05 once, empty and unscheduled, and none for 06 and 07 (no offer)`,
     result.code === 0 &&
-      result.writes === draftCount &&
+      result.writes === planned.length &&
       drafts.every(
         (found) =>
           found.length === 1 &&
           found[0].status === "save" &&
           found[0].sendTime === "" &&
           found[0].html === "",
+      ) &&
+      unplanned.every(
+        (draft) => fake.campaignsTitled(draft.title).length === 0,
       ),
   );
+  // Mailchimp addresses a campaign to "an existing saved segment".
+  const segmentOf = (campaign) =>
+    fake.state.segments.find((segment) => segment.id === campaign?.segmentId);
+  expect(
+    "each draft is addressed to a saved segment, never to a tag",
+    drafts.every((found) =>
+      found.every((campaign) => segmentOf(campaign)?.type === "saved"),
+    ),
+  );
+  if (layout.several) {
+    const onlySeat = (draft) => {
+      const segment = segmentOf(fake.campaignsTitled(draft.title)[0]);
+      const seatTag = definition.sessions.find(
+        (session) => session.id === draft.sessionId,
+      )?.seatTag;
+      const tag = fake.state.segments.find(
+        (item) => item.type === "static" && item.name === seatTag,
+      );
+      return (
+        Boolean(tag) &&
+        segment?.conditions.length === 1 &&
+        segment.conditions[0].op === "static_is" &&
+        segment.conditions[0].value === tag.id
+      );
+    };
+    expect(
+      "each session's 02-04 go only to that session's registrants",
+      planned
+        .filter((draft) => SESSION_EMAIL_IDS.has(draft.emailId))
+        .every(onlySeat),
+    );
+  }
   const ownerBody = "<p>Hi *|FNAME|*, the owner's own words.</p>";
   const first = drafts[0][0];
   if (first) fake.setContent(first.id, ownerBody);
@@ -3654,7 +5776,7 @@ async function fakeScenario(ctx, definition, expect) {
     result.code === 0 && result.writes === 0 && first?.html === ownerBody,
   );
 
-  const faulty = layout.drafts[1];
+  const faulty = planned[1];
   const faultyCampaign = drafts[1]?.[0];
   if (faultyCampaign) fake.setContent(faultyCampaign.id, SEEDED_FAULTY_BODY);
   result = await step("check");
@@ -3677,10 +5799,14 @@ async function fakeScenario(ctx, definition, expect) {
     )
     .map((finding) => finding.message);
   expect(
-    "check flags the seeded [PENDING placeholder, Zoom link, Preview link and wrong join link",
+    "check flags the seeded [PENDING placeholder, Zoom link, Preview link, wrong join link and replay-host link",
     [MESSAGES.pendingBody, MESSAGES.meeting, MESSAGES.preview].every(
       (message) => flagged.includes(message),
-    ) && flagged.some((message) => message.startsWith("a joining link")),
+    ) &&
+      flagged.some((message) => message.startsWith("a joining link")) &&
+      flagged.some((message) =>
+        message.startsWith("a link to the replay host"),
+      ),
   );
 
   const address = `owner${TEST_ADDRESS_MARK}selftest@example.com`;
@@ -3688,25 +5814,25 @@ async function fakeScenario(ctx, definition, expect) {
   const tester = fake.member(address);
   const recorded = recordedMembers(loadRuns(sub.runStore)).items.length;
   expect(
-    "the live path (on the fake) signs up one test address, checks it and records it",
+    "the live path (on the fake) signs up one test address with the seat tag, checks it and records it",
     result.code === 0 &&
       tester?.status === "subscribed" &&
-      tester.tags.has(definition.toolkitTag) &&
+      tester.tags.has(seat) &&
       tester.tags.has(definition.exclusionTag) &&
       recorded === 1,
   );
 
   const unrecordedTester = `someone${TEST_ADDRESS_MARK}unrecorded@example.com`;
   const realPerson = "real.person@example.com";
-  fake.seedMember(unrecordedTester, "subscribed", [definition.toolkitTag]);
-  fake.seedMember(realPerson, "subscribed", [definition.toolkitTag]);
+  fake.seedMember(unrecordedTester, "subscribed", [seat]);
+  fake.seedMember(realPerson, "subscribed", [seat]);
   const runs = loadRuns(sub.runStore);
   runs.runs.push({
     id: "tampered-record",
     kind: "self-test-live",
     startedAt: ctx.now().toISOString(),
     campaignId: definition.id,
-    eventTag: definition.toolkitTag,
+    eventTag: seat,
     audience: audienceFingerprint(fake.settings.audienceId),
     members: [{ hash: subscriberHash(realPerson), state: "recorded" }],
   });
@@ -3783,6 +5909,519 @@ async function fakeScenario(ctx, definition, expect) {
   );
 }
 
+/**
+ * The rehearsal runs on its own clock, a week before the start the event
+ * itself gives (eventStartSettings), so it never depends on today's date.
+ */
+const REHEARSAL_LEAD_MS = 7 * 86_400_000;
+const REHEARSAL_MEETING = {
+  join: "https://us06web.zoom.us/j/1234567890",
+  registration: "https://us06web.zoom.us/meeting/register/AbC_123",
+};
+
+/** Settings for a rehearsal of `definition`: its own start and a meeting link. */
+function rehearsalEnv(ctx, definition, fake, extra = {}) {
+  const starts = eventStartSettings(ctx.mods.timing, definition);
+  const env = { ...fakeEnv(fake.settings), ...extra };
+  definition.sessions.forEach((session, index) => {
+    if (starts) env[session.startsAtSetting] = starts[index];
+    env[session.meetingUrlSetting] =
+      REHEARSAL_MEETING[definition.meetingMode] ?? REHEARSAL_MEETING.join;
+  });
+  return env;
+}
+
+/**
+ * launch-check on a complete one-session campaign without an offer, at the
+ * date and time the event itself gives, then each rule changed one at a
+ * time: the preview text field, 05 scheduled before the replay is set, an
+ * unused 06 scheduled, a send time of the owner's choosing with and without
+ * --allow-test-times naming it, a send out of order, 02-04 outside their
+ * windows (an India-time slip, after the session, on the wrong day), an
+ * account in another time zone, a planned time that has passed with and
+ * without --skip, and a send scheduled in the past.
+ */
+async function launchScenario(ctx, expect) {
+  const { mods } = ctx;
+  const base = ctx.definition.sessions[0];
+  const definition = { ...ctx.definition, approved: true, sessions: [base] };
+  const fake = createFakeMailchimp();
+  for (const name of new Set([
+    definition.exclusionTag,
+    ...definition.buyerTags,
+  ])) {
+    fake.seedTag(name);
+  }
+  const env = rehearsalEnv(ctx, definition, fake);
+  const startsAt = mods.config.parseOffsetDateTime(env[base.startsAtSetting]);
+  let now = new Date((startsAt ? startsAt.getTime() : 0) - REHEARSAL_LEAD_MS);
+  const sub = {
+    ...ctx,
+    env,
+    fetch: fake.fetch,
+    definition,
+    now: () => now,
+    runStore: memoryRunStore(),
+    out: silentOutput(),
+  };
+  const step = (mode, flags) => runStep(sub, fake, mode, flags);
+  const layout = campaignLayout(definition, { names: mods.timing.EMAIL_NAMES });
+  const config = mods.config.readCampaignConfig(env, definition);
+  expect(
+    "a start setting taken from the event's own date and session time is valid (the wall-clock rule accepts it)",
+    config.kind === "ready",
+  );
+  if (config.kind !== "ready") return;
+  const plan = mods.timing.emailPlan(config.campaign);
+  const draftFor = (emailId) =>
+    layout.drafts.find((draft) => draft.emailId === emailId);
+  const campaignFor = (emailId) =>
+    fake.campaignsTitled(draftFor(emailId).title)[0];
+  const plannedAt = (emailId) => plannedSendFor(plan, draftFor(emailId));
+
+  await step("setup", { confirm: true });
+  await step("drafts", { confirm: true });
+  const writesBefore = fake.state.writes;
+  for (const draft of usedDrafts(layout, false)) {
+    const campaign = fake.campaignsTitled(draft.title)[0];
+    if (!campaign) continue;
+    fake.setContent(campaign.id, rehearsalBody(definition, draft));
+    fake.setSettings(campaign.id, rehearsalSettings(draft));
+    if (draft.emailId !== "05") {
+      fake.schedule(campaign.id, plannedSendFor(plan, draft));
+    }
+  }
+
+  let result = await step("launch-check");
+  expect(
+    "launch-check passes a complete campaign without an offer (no 06 or 07 drafts; 05 held until the replay is set; an empty preview text field is fine)",
+    result.code === 0 &&
+      result.writes === 0 &&
+      hasFinding(result, "warning", "05", "held until the replay") &&
+      !(result.findings ?? []).some((finding) =>
+        finding.message.includes("preview text"),
+      ) &&
+      layout.drafts
+        .filter((draft) => draft.offerOnly)
+        .every((draft) => fake.campaignsTitled(draft.title).length === 0),
+  );
+
+  const greeting = campaignFor("02");
+  fake.setSettings(greeting.id, { preview_text: "A preview line typed in" });
+  const filled = await step("launch-check");
+  fake.setSettings(greeting.id, { preview_text: "[PENDING preview text]" });
+  const placeholder = await step("launch-check");
+  fake.setSettings(greeting.id, { preview_text: "" });
+  expect(
+    "Mailchimp's preview text field stays empty (each email carries its own preview line): filled is a warning, a [PENDING placeholder fails",
+    filled.code === 0 &&
+      hasFinding(filled, "warning", "02", "preview text field is filled") &&
+      placeholder.code === 1 &&
+      hasFinding(placeholder, "problem", "02", "empty that field"),
+  );
+
+  const replayDraft = campaignFor("05");
+  fake.schedule(replayDraft.id, plannedAt("05"));
+  result = await step("launch-check");
+  const loose = await step("check");
+  expect(
+    "05 scheduled while the replay is not set fails launch-check, and is a warning in check",
+    result.code === 1 &&
+      hasFinding(result, "problem", "05", "is not set") &&
+      loose.code === 0 &&
+      hasFinding(loose, "warning", "05", "is not set"),
+  );
+  fake.unschedule(replayDraft.id);
+
+  const unused = fake.seedCampaign({
+    settings: { title: draftFor("06").title },
+  });
+  const quiet = await step("launch-check");
+  fake.schedule(unused.id, new Date(plannedAt("05").getTime() + 86_400_000));
+  result = await step("launch-check");
+  expect(
+    "an unused 06 draft (no offer) is only checked for not being scheduled",
+    quiet.code === 0 &&
+      result.code === 1 &&
+      hasFinding(result, "problem", "06", "there is no offer"),
+  );
+  fake.state.campaigns.splice(fake.state.campaigns.indexOf(unused), 1);
+
+  const reminder = campaignFor("03");
+  fake.schedule(reminder.id, new Date(plannedAt("03").getTime() + 1_800_000));
+  const strictTimes = await step("launch-check");
+  const testTimes = await step("launch-check", { allowTestTimes: ["03"] });
+  const otherEmail = await step("launch-check", { allowTestTimes: ["02"] });
+  expect(
+    "a send time you chose fails launch-check, and passes as a warning only with --allow-test-times naming that email (03, not 02)",
+    strictTimes.code === 1 &&
+      testTimes.code === 0 &&
+      hasFinding(testTimes, "warning", "03", "--allow-test-times") &&
+      otherEmail.code === 1 &&
+      hasFinding(otherEmail, "problem", "03", "but planned for"),
+  );
+  fake.schedule(reminder.id, new Date(plannedAt("04").getTime() + 900_000));
+  result = await step("launch-check", { allowTestTimes: ["03"] });
+  expect(
+    "--allow-test-times still fails a send out of order",
+    result.code === 1 && hasFinding(result, "problem", "04", "keep the order"),
+  );
+  fake.schedule(reminder.id, plannedAt("03"));
+
+  // An India-time slip: 03 and 04 typed as SAST times into a scheduler that
+  // shows India time land 3 h 30 min early. Their windows fail them, and an
+  // 03 at the start or an 04 after the session, whatever the flag names.
+  const { timing } = mods;
+  const zone = definition.timeZone;
+  const start = config.campaign.sessions[0].startsAt;
+  const slip = 3 * HOUR_MS + 30 * MINUTE_MS;
+  const live = campaignFor("04");
+  fake.schedule(reminder.id, new Date(plannedAt("03").getTime() - slip));
+  const early03 = await step("launch-check", { allowTestTimes: ["03"] });
+  fake.schedule(reminder.id, plannedAt("03"));
+  fake.schedule(live.id, new Date(plannedAt("04").getTime() - slip));
+  const early04 = await step("launch-check", { allowTestTimes: ["04"] });
+  fake.schedule(reminder.id, start);
+  fake.schedule(live.id, new Date(start.getTime() + 2 * HOUR_MS));
+  const late34 = await step("launch-check", { allowTestTimes: ["03", "04"] });
+  fake.schedule(reminder.id, plannedAt("03"));
+  fake.schedule(live.id, plannedAt("04"));
+  expect(
+    "03 and 04 must fit their windows whatever --allow-test-times names: 3 h 30 min early (an India-time slip), 03 at the start and 04 after the session all fail",
+    early03.code === 1 &&
+      hasFinding(early03, "problem", "03", "outside its window") &&
+      early04.code === 1 &&
+      hasFinding(early04, "problem", "04", "outside its window") &&
+      late34.code === 1 &&
+      hasFinding(late34, "problem", "03", "outside its window") &&
+      hasFinding(late34, "problem", "04", "outside its window"),
+  );
+
+  const dayBefore = campaignFor("02");
+  const sessionDay = timing.localDateOf(start, zone);
+  const evening = [18, 17]
+    .map((hour) =>
+      timing.atLocalTime(timing.addDays(sessionDay, -1), hour, 0, zone),
+    )
+    .find((instant) => !sameMinute(instant, plannedAt("02")));
+  fake.schedule(dayBefore.id, evening);
+  const eveningStrict = await step("launch-check");
+  const eveningChosen = await step("launch-check", { allowTestTimes: ["02"] });
+  fake.schedule(dayBefore.id, timing.atLocalTime(sessionDay, 0, 0, zone));
+  const sameDay = await step("launch-check", { allowTestTimes: ["02"] });
+  fake.schedule(dayBefore.id, plannedAt("02"));
+  expect(
+    "02 in the evening before the session passes only with --allow-test-times 02; on the session's own day it fails even with it",
+    eveningStrict.code === 1 &&
+      eveningChosen.code === 0 &&
+      hasFinding(eveningChosen, "warning", "02", "--allow-test-times") &&
+      sameDay.code === 1 &&
+      hasFinding(sameDay, "problem", "02", "the day before its session"),
+  );
+
+  fake.state.account.account_timezone = "Asia/Kolkata";
+  const india = await step("check");
+  fake.state.account.account_timezone = zone;
+  const indiaTime = (instant) =>
+    `${timing.formatLocalDate(instant, "Asia/Kolkata")} ${timing.formatLocalTime(instant, "Asia/Kolkata")}`;
+  expect(
+    "an account in another time zone (India): check shows every planned send in that zone too",
+    india.code === 0 &&
+      hasFinding(india, "warning", "account", "Asia/Kolkata") &&
+      usedDrafts(layout, false).every((draft) =>
+        (india.findings ?? []).some(
+          (finding) =>
+            finding.level === "info" &&
+            finding.subject === "account" &&
+            finding.message.startsWith(`${draft.emailId} `) &&
+            finding.message.includes(
+              `shows as ${indiaTime(plannedAt(draft.emailId))}`,
+            ),
+        ),
+      ),
+  );
+
+  let bare = null;
+  try {
+    parseCliArgs(["launch-check", "--allow-test-times"]);
+  } catch (error) {
+    bare = error;
+  }
+  const listed = parseCliArgs(["launch-check", "--allow-test-times", "05,02"]);
+  const legacy = await step("launch-check", { allowTestTimes: true });
+  expect(
+    "a bare --allow-test-times (and an old true) is refused with a clear message: it names the emails it applies to",
+    bare instanceof UsageError &&
+      bare.message.includes("--allow-test-times 02") &&
+      listed.allowTestTimes.join(",") === "02,05" &&
+      legacy.code === 1 &&
+      String(legacy.error).includes("--allow-test-times takes"),
+  );
+
+  fake.unschedule(dayBefore.id);
+  now = new Date(plannedAt("02").getTime() + 3_600_000);
+  const late = await step("launch-check");
+  const skipped = await step("launch-check", { skip: ["02"] });
+  expect(
+    "02 left unscheduled after its time fails launch-check, and passes with --skip 02 (reported as skipped)",
+    late.code === 1 &&
+      skipped.code === 0 &&
+      hasFinding(skipped, "warning", "02", "skipped with --skip 02"),
+  );
+  fake.schedule(dayBefore.id, plannedAt("02"));
+  const stale = await step("launch-check", { allowTestTimes: ["02"] });
+  fake.markSent(dayBefore.id);
+  const sent = await step("launch-check");
+  expect(
+    "a send still scheduled for a time that has passed fails even with --allow-test-times; once sent as planned it passes",
+    stale.code === 1 &&
+      hasFinding(stale, "problem", "02", "which has passed") &&
+      sent.code === 0,
+  );
+  expect(
+    "check and launch-check wrote nothing, and no forbidden or unknown request reached the fake",
+    fake.state.writes === writesBefore && fake.state.unexpected.length === 0,
+  );
+}
+
+/** The follow-up rehearsal's offer end and replay (inside the fake only). */
+const FOLLOW_UP_OFFER_ENDS = "2099-05-10T23:59:00+02:00";
+const FOLLOW_UP_REPLAY = "https://www.youtube.com/watch?v=selftestReplay";
+
+/**
+ * 06 and 07 send readers to the replay page, which shows no offer until the
+ * replay is set. With 06 and 07 scheduled at launch, 05 held and no replay,
+ * launch-check passes a week ahead (a warning) and fails from 24 hours
+ * before 06, also once only the replay is set (05 must go first); with the
+ * replay set and 05 scheduled before 06 it passes again.
+ */
+async function followUpScenario(ctx, expect, definition) {
+  const { mods } = ctx;
+  const SETTINGS = mods.campaign.SETTINGS;
+  const fake = createFakeMailchimp();
+  for (const name of new Set([
+    definition.exclusionTag,
+    ...definition.buyerTags,
+  ])) {
+    fake.seedTag(name);
+  }
+  const env = rehearsalEnv(ctx, definition, fake, {
+    [SETTINGS.offerEndsAt]: FOLLOW_UP_OFFER_ENDS,
+  });
+  const config = mods.config.readCampaignConfig(env, definition);
+  expect(
+    "the follow-up rehearsal's settings are valid, with an offer",
+    config.kind === "ready" && config.campaign.offer !== null,
+  );
+  if (config.kind !== "ready" || !config.campaign.offer) return;
+  const start = config.campaign.sessions[0].startsAt;
+  let now = new Date(start.getTime() - REHEARSAL_LEAD_MS);
+  const sub = {
+    ...ctx,
+    env,
+    fetch: fake.fetch,
+    definition,
+    now: () => now,
+    runStore: memoryRunStore(),
+    out: silentOutput(),
+  };
+  const step = (mode, flags) => runStep(sub, fake, mode, flags);
+  const layout = campaignLayout(definition, { names: mods.timing.EMAIL_NAMES });
+  const plan = mods.timing.emailPlan(config.campaign);
+  const draftFor = (emailId) =>
+    layout.drafts.find((draft) => draft.emailId === emailId);
+  const campaignFor = (emailId) =>
+    fake.campaignsTitled(draftFor(emailId).title)[0];
+  const plannedAt = (emailId) => plannedSendFor(plan, draftFor(emailId));
+
+  await step("setup", { confirm: true });
+  await step("drafts", { confirm: true });
+  const writesBefore = fake.state.writes;
+  for (const draft of usedDrafts(layout, true)) {
+    const campaign = fake.campaignsTitled(draft.title)[0];
+    if (!campaign) continue;
+    fake.setContent(campaign.id, rehearsalBody(definition, draft));
+    fake.setSettings(campaign.id, rehearsalSettings(draft));
+    if (draft.emailId !== "05") {
+      fake.schedule(campaign.id, plannedSendFor(plan, draft));
+    }
+  }
+  const ahead = await step("launch-check");
+  // The day before 06: 02-04 have gone, 05 is still held, no replay yet.
+  for (const emailId of ["02", "03", "04"]) {
+    fake.markSent(campaignFor(emailId).id);
+  }
+  now = new Date(plannedAt("06").getTime() - 23 * HOUR_MS);
+  const dayBefore = await step("launch-check");
+  const loose = await step("check");
+  expect(
+    "06 and 07 scheduled while no replay is set and 05 is held: a warning a week ahead (launch-check passes), a problem from 24 hours before 06 (launch-check fails, check reports it)",
+    ahead.code === 0 &&
+      hasFinding(ahead, "warning", "06", "shows no offer") &&
+      hasFinding(ahead, "warning", "07", "shows no offer") &&
+      dayBefore.code === 1 &&
+      hasFinding(dayBefore, "problem", "06", "shows no offer") &&
+      hasFinding(dayBefore, "problem", "07", "shows no offer") &&
+      loose.code === 0 &&
+      hasFinding(loose, "problem", "06", "shows no offer"),
+  );
+  sub.env = { ...env, [SETTINGS.replayUrl]: FOLLOW_UP_REPLAY };
+  const replayOnly = await step("launch-check");
+  const quarter = 15 * MINUTE_MS;
+  fake.schedule(
+    campaignFor("05").id,
+    new Date(Math.ceil((now.getTime() + 1) / quarter) * quarter),
+  );
+  const ready = await step("launch-check");
+  expect(
+    "with the replay set, 06 and 07 still wait for 05; once 05 is scheduled before 06, launch-check passes",
+    replayOnly.code === 1 &&
+      hasFinding(replayOnly, "problem", "06", "05 is neither sent nor") &&
+      ready.code === 0 &&
+      !hasFinding(ready, "warning", "06", "shows no offer"),
+  );
+  expect(
+    "check and launch-check wrote nothing, and no forbidden or unknown request reached the fake",
+    fake.state.writes === writesBefore && fake.state.unexpected.length === 0,
+  );
+}
+
+/**
+ * An offer deadline while the offer words still await approval (the site
+ * then hides the offer): drafts makes 02-05 but never 06 or 07 and exits 1,
+ * and config-check, plan and check report the same problem.
+ */
+async function offerWordsScenario(ctx, expect, definition) {
+  const fake = createFakeMailchimp();
+  for (const name of new Set([
+    definition.exclusionTag,
+    ...definition.buyerTags,
+  ])) {
+    fake.seedTag(name);
+  }
+  const env = rehearsalEnv(ctx, definition, fake, {
+    [ctx.mods.campaign.SETTINGS.offerEndsAt]: "2099-03-10T23:59:00+02:00",
+  });
+  const startsAt = ctx.mods.config.parseOffsetDateTime(
+    env[definition.sessions[0].startsAtSetting],
+  );
+  const now = new Date((startsAt ? startsAt.getTime() : 0) - REHEARSAL_LEAD_MS);
+  const sub = {
+    ...ctx,
+    env,
+    fetch: fake.fetch,
+    definition,
+    now: () => now,
+    runStore: memoryRunStore(),
+  };
+  const run = async (mode, flags) => {
+    const capture = capturingOutput();
+    const result = await runStep(
+      { ...sub, out: capture.out },
+      fake,
+      mode,
+      flags,
+    );
+    return { ...result, printed: capture.printed() };
+  };
+  const reported = (result) =>
+    result.printed
+      .split("\n")
+      .some(
+        (line) =>
+          line.startsWith("  PROBLEM  ") &&
+          line.includes("the offer words in event.ts still await approval"),
+      );
+  const layout = campaignLayout(definition, {
+    names: ctx.mods.timing.EMAIL_NAMES,
+  });
+  const planned = usedDrafts(layout, false);
+
+  await run("setup", { confirm: true });
+  const drafts = await run("drafts", { confirm: true });
+  expect(
+    "an offer deadline with offer words awaiting approval: drafts creates 02-05 only, reports the problem and exits 1",
+    drafts.code === 1 &&
+      drafts.writes === planned.length &&
+      reported(drafts) &&
+      planned.every(
+        (draft) => fake.campaignsTitled(draft.title).length === 1,
+      ) &&
+      layout.drafts
+        .filter((draft) => draft.offerOnly)
+        .every((draft) => fake.campaignsTitled(draft.title).length === 0),
+  );
+  const configCheck = await run("config-check");
+  const plan = await run("plan");
+  const check = await run("check");
+  expect(
+    "config-check (exit 1), plan and check report the same problem, and check asks for no 06 or 07 draft",
+    configCheck.code === 1 &&
+      reported(configCheck) &&
+      plan.code === 0 &&
+      reported(plan) &&
+      check.code === 0 &&
+      hasFinding(check, "problem", "offer", "still await approval") &&
+      !["06", "07"].some((emailId) =>
+        hasFinding(check, "problem", emailId, "no draft with its title"),
+      ),
+  );
+}
+
+/**
+ * Mailchimp's limit of 10 conditions per segment: with nine sessions the
+ * last session's non-buyer segment would need 11, so setup stops before any
+ * write, and the guard refuses such a segment outright.
+ */
+async function segmentLimitScenario(ctx, expect, definition) {
+  const fake = createFakeMailchimp();
+  for (const name of new Set([
+    definition.exclusionTag,
+    ...definition.buyerTags,
+  ])) {
+    fake.seedTag(name);
+  }
+  const sub = {
+    ...ctx,
+    env: fakeEnv(fake.settings),
+    fetch: fake.fetch,
+    definition,
+    runStore: memoryRunStore(),
+    out: silentOutput(),
+  };
+  const layout = campaignLayout(definition, {
+    names: ctx.mods.timing.EMAIL_NAMES,
+  });
+  const result = await runStep(sub, fake, "setup", { confirm: true });
+  expect(
+    `a segment that would need more than ${MAX_SEGMENT_CONDITIONS} conditions stops setup before any write`,
+    layout.problems.length > 0 && result.code === 1 && result.writes === 0,
+  );
+  const { client } = openClient(sub, fake.settings, "setup");
+  const tagId = fake.state.segments[0]?.id ?? 1;
+  let refused = false;
+  try {
+    await client.post(`/lists/${fake.settings.audienceId}/segments`, {
+      name: "Too many conditions",
+      options: {
+        match: "all",
+        conditions: Array.from({ length: MAX_SEGMENT_CONDITIONS + 1 }, () => ({
+          condition_type: "StaticSegment",
+          field: "static_segment",
+          op: "static_is",
+          value: tagId,
+        })),
+      },
+    });
+  } catch (error) {
+    refused = error instanceof RefusedRequestError;
+  }
+  expect(
+    `the guard refuses a saved segment with more than ${MAX_SEGMENT_CONDITIONS} conditions`,
+    refused && fake.state.writes === 0 && fake.state.unexpected.length === 0,
+  );
+}
+
 async function selfTestFake(ctx) {
   const { out } = ctx;
   out.line(
@@ -3795,27 +6434,75 @@ async function selfTestFake(ctx) {
     else failed += 1;
     out.line(`  ${ok ? "PASS" : "FAIL"}  ${label}`);
   };
+  const offerEnds = ctx.mods.campaign.SETTINGS.offerEndsAt;
+  const assumed = ctx.definition.approved
+    ? ""
+    : " (approval assumed for the fake only)";
+  const twoSessions = exampleDefinition(ctx, "webinar-2099-01-01", [
+    { id: "am", time: "1000" },
+    { id: "pm", time: "1900" },
+  ]);
+  const pendingWords = exampleDefinition(
+    ctx,
+    "webinar-2099-03-03",
+    [{ id: "main", time: "1900" }],
+    PENDING_OFFER_WORDS,
+  );
+  const nineSessions = exampleDefinition(
+    ctx,
+    "webinar-2099-04-04",
+    Array.from({ length: 9 }, (_, index) => ({
+      id: `s${index + 1}`,
+      time: `${10 + index}00`,
+    })),
+  );
+  const followUp = exampleDefinition(ctx, "webinar-2099-05-05", [
+    { id: "main", time: "0800" },
+  ]);
   const scenarios = [
     {
-      label: "the event in the code",
-      definition: { ...ctx.definition, approved: true },
+      label: `the event in the code, without an offer${assumed}`,
+      shown: `${ctx.definition.id}, ${ctx.definition.sessions.length} session(s)`,
+      run: () =>
+        fakeScenario(ctx, { ...ctx.definition, approved: true }, expect, {
+          env: {},
+        }),
     },
     {
-      label: "a two-session example",
-      definition: twoSessionExample(ctx.definition),
+      label: "a two-session example with an offer",
+      shown: `${twoSessions.id}, 2 session(s)`,
+      run: () =>
+        fakeScenario(ctx, twoSessions, expect, {
+          env: { [offerEnds]: "2099-02-03T23:59:00+02:00" },
+        }),
+    },
+    {
+      label: `a launch-check rehearsal of the event in the code${assumed}`,
+      shown: `${ctx.definition.id}, its first session at its own date and time, no offer`,
+      run: () => launchScenario(ctx, expect),
+    },
+    {
+      label:
+        "a launch-check rehearsal with an offer: 06 and 07 wait for the replay",
+      shown: `${followUp.id}, 1 session(s), an offer`,
+      run: () => followUpScenario(ctx, expect, followUp),
+    },
+    {
+      label:
+        "an example whose offer words await approval, with an offer deadline",
+      shown: `${pendingWords.id}, 1 session(s)`,
+      run: () => offerWordsScenario(ctx, expect, pendingWords),
+    },
+    {
+      label: "a nine-session example, against Mailchimp's segment limit",
+      shown: `${nineSessions.id}, 9 session(s)`,
+      run: () => segmentLimitScenario(ctx, expect, nineSessions),
     },
   ];
   for (const scenario of scenarios) {
-    out.line(
-      `${scenario.label}: ${scenario.definition.id}, ${scenario.definition.sessions.length} session(s)${
-        scenario.definition === scenarios[0].definition &&
-        !ctx.definition.approved
-          ? " (approval assumed for the fake only)"
-          : ""
-      }`,
-    );
+    out.line(`${scenario.label}: ${scenario.shown}`);
     try {
-      await fakeScenario(ctx, scenario.definition, expect);
+      await scenario.run();
     } catch (error) {
       expect(`the scenario ran to the end (${describeError(error)})`, false);
     }
@@ -3836,6 +6523,10 @@ async function runMode(ctx) {
       return modeConfigCheck(ctx);
     case "plan":
       return modePlan(ctx);
+    case "emails":
+      return modeEmails(ctx);
+    case "copy-file":
+      return modeCopyFile(ctx);
     case "setup":
       return modeSetup(ctx);
     case "drafts":
@@ -3857,7 +6548,10 @@ async function runMode(ctx) {
  * Runs one command and returns its exit code. `deps.fetch` is required: the
  * command line passes the real fetch; tests pass a fake. Tests may also pass
  * `env`, `now` (a clock), `stdout`/`stderr` (string sinks), `runStore`,
- * `modules` and `definition` (the CLI always uses CAMPAIGN from the code).
+ * `modules`, `event` (an event in event.ts's shape: the definition is then
+ * campaignFor(event)), `definition` (overrides the definition only) and
+ * `paths` ({ templates, emails, copyFile }: local folders and files). The
+ * command line always uses EVENT and CAMPAIGN = campaignFor(EVENT).
  */
 export async function runCli(argv, deps = {}) {
   const env = deps.env ?? {};
@@ -3889,15 +6583,22 @@ export async function runCli(argv, deps = {}) {
   try {
     const mods =
       deps.modules ?? loadCampaignModules({ console: moduleConsole(out) });
+    const event = deps.event ?? mods.event.EVENT;
     const ctx = {
       env,
       out,
       args,
       mods,
+      event,
       fetch: deps.fetch,
       now: deps.now ?? (() => new Date()),
-      definition: deps.definition ?? mods.campaign.CAMPAIGN,
+      definition:
+        deps.definition ??
+        (deps.event
+          ? mods.campaign.campaignFor(deps.event)
+          : mods.campaign.CAMPAIGN),
       runStore: deps.runStore ?? fileRunStore(),
+      paths: resolvePaths(deps.paths),
     };
     const result = await runMode(ctx);
     return result.code;

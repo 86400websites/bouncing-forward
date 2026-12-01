@@ -7,15 +7,23 @@
  * a few questions, rewrites this file and its mirror in
  * docs/content/page-copy/webinar-campaign.md, and checks everything.
  *
- * The date, Zoom link, replay link and offer deadline are NOT here: they are
- * deployment settings in Vercel (BF_WEBINAR_*), so they can change without a
- * code change. The event ID below is the Mailchimp tag namespace and must be
+ * The date and time live HERE: the event ID carries the first session's
+ * date, and each session has its SAST start time. Each start setting in
+ * Vercel (BF_WEBINAR_STARTS_AT…) must match them exactly, or the campaign is
+ * refused as invalid (the pages say "not available"; the sign-up, joining
+ * and calendar links answer 503), so moving the webinar needs a new event.ts.
+ * Only the Zoom link, the replay link and the offer deadline and code are
+ * deployment settings (BF_WEBINAR_*) that can change in Vercel without a
+ * code change. The event ID is also the Mailchimp tag namespace and must be
  * new for every webinar — never reuse an earlier one (people who signed up
  * before already carry its tags, so its emails would never start for them).
  *
- * `approved` stays false until the owner approves the facts and every word
- * below; while it is false the campaign cannot switch on (every route
- * answers "not available"), even when all the settings are present.
+ * `approved` stays false until the owner approves the facts and the page
+ * words below; while it is false the campaign cannot switch on (every route
+ * answers "not available"), even when all the settings are present. The
+ * offer words may stay "[… pending approval]" placeholders a little longer:
+ * until they are real words the offer stays hidden everywhere, even when its
+ * deadline setting is present.
  *
  * Server-side only: client components receive these words as props.
  */
@@ -69,13 +77,13 @@ export type WebinarEvent = {
 };
 
 export const EVENT: WebinarEvent = {
-  approved: false, // PENDING: the owner approves the words below
+  approved: true, // the owner approved the facts and page words, 1 Dec 2026
   id: "webinar-2026-12-04",
   durationMinutes: 60,
   meetingMode: "join",
-  sessions: [{ id: "main", time: "1900" }],
+  sessions: [{ id: "main", time: "0800" }],
   page: {
-    // PROPOSED — awaiting the owner's approval (test webinar, 4 Dec 2026)
+    // APPROVED by the owner, 1 Dec 2026 (test webinar, Fri 4 Dec 2026, 08:00 SAST)
     eyebrow: "Free live webinar · Bouncing Forward",
     headline: "Everyone thinks you’re fine. Are you?",
     subheadline:
@@ -104,8 +112,10 @@ export const EVENT: WebinarEvent = {
     closingBody: "One hour. Camera off if you like. Bring a pen.",
   },
   offer: {
-    heading: "[Offer heading — pending approval]",
-    body: "[Offer description — pending approval]",
+    // APPROVED by the owner, 1 Dec 2026: the Book Package at its normal
+    // price, no code, offer section open until Wed 9 Dec 2026 23:59 SAST.
+    heading: "Take the whole journey with you",
+    body: "The Book Package gives you the complete book, the companion workbook, and everything in All In, all attached to your account for life. One price, $9.99.",
     cta: "See the Book Package →",
     href: "/premium",
   },

@@ -56,7 +56,6 @@ type Errors = Partial<Record<SignupField, string>>;
 type Confirmed = {
   readonly session: SessionView;
   readonly emailable: boolean;
-  readonly alreadyRegistered: boolean;
   readonly firstName: string;
   readonly email: string;
 };
@@ -204,7 +203,6 @@ export function SeatForm({ view }: { view: SeatFormView }) {
         setConfirmed({
           session,
           emailable: outcome.emailable,
-          alreadyRegistered: outcome.alreadyRegistered,
           firstName: submitted.firstName.trim(),
           email: submitted.email.trim(),
         });
@@ -387,6 +385,9 @@ export function SeatForm({ view }: { view: SeatFormView }) {
           <p className="text-muted-foreground mt-6 text-sm leading-relaxed">
             {COPY.seat.purpose}
           </p>
+          <p className="text-muted-foreground mt-2 text-sm leading-relaxed">
+            {view.recording}
+          </p>
           <SubmitButton
             sending={sending}
             label={view.submit}
@@ -400,9 +401,11 @@ export function SeatForm({ view }: { view: SeatFormView }) {
 }
 
 /**
- * The seat confirmation. Already registered or not emailable: a different
- * line (never "we've sent"), and the same links, so the visitor can still
- * join and add the event to a calendar. In Zoom-registration mode the
+ * The seat confirmation. Every emailable sign-up gets the same neutral line,
+ * whether or not the address had saved this seat before, so the page never
+ * reveals someone else's registration. Not emailable: a different line
+ * (never "on their way"). The same links either way, so the visitor can
+ * still join and add the event to a calendar. In Zoom-registration mode the
  * second step comes first — register on Zoom now; Zoom emails the personal
  * joining link.
  */
@@ -415,12 +418,10 @@ function SeatConfirmation({
   registration: boolean;
   headingRef: RefObject<HTMLHeadingElement | null>;
 }) {
-  const { session, emailable, alreadyRegistered, firstName, email } = confirmed;
-  const sentLine = !emailable
-    ? COPY.seat.confirmedNotEmailable
-    : alreadyRegistered
-      ? COPY.seat.confirmedAlready
-      : COPY.seat.confirmedSent;
+  const { session, emailable, firstName, email } = confirmed;
+  const sentLine = emailable
+    ? COPY.seat.confirmedSent
+    : COPY.seat.confirmedNotEmailable;
   return (
     <div className="border-brand-accent bg-card rounded-xl border-2 p-6 wrap-anywhere shadow-sm sm:p-8">
       <p

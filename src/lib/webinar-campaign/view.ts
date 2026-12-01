@@ -77,6 +77,8 @@ export type SeatFormView = {
   readonly heading: string;
   readonly helper: string;
   readonly submit: string;
+  /** The recording notice under the form, with the host's name filled in. */
+  readonly recording: string;
   /** The sessions still open, in start order; never empty while open. */
   readonly sessions: readonly SessionView[];
   /** Several sessions in the campaign: the visitor picks one. */
@@ -235,6 +237,7 @@ export function buildLandingView(
       heading: event.page.formHeading,
       helper: event.page.formHelper,
       submit: event.page.submit,
+      recording: fill(COPY.seat.recording, { host: event.page.host }),
       sessions: campaign.sessions
         .map((session) => sessionView(campaign, session, now, siteUrl))
         .filter((session) => session.open),
@@ -257,7 +260,8 @@ function offerView(
   replayReady: boolean,
 ): OfferView | null {
   const offer = campaign.offer;
-  if (!offer) return null;
+  // Placeholder offer words never reach a visitor: no offer block at all.
+  if (!offer || !campaign.definition.offerWordsReady) return null;
   if (offerState(campaign, now) === "ended") return { state: "ended" };
   if (!replayReady) return null;
   const { timeZone, timeZoneLabel, offerHref } = campaign.definition;

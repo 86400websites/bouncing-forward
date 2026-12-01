@@ -3,7 +3,9 @@ import {
   RETIRED_TAGS,
   SETTINGS,
   type CampaignDefinition,
+  type CampaignSession,
 } from "./campaign";
+import { zonedParts } from "./timing";
 
 /**
  * Reads and validates the campaign's deployment settings on every request
@@ -148,6 +150,44 @@ export function meetingUrlProblem(
   return null;
 }
 
+/** A session's local start time in event.ts: HHMM, 0000–2359. */
+const LOCAL_TIME_PATTERN = /^([01]\d|2[0-3])([0-5]\d)$/;
+/** The documented event ID form, `webinar-YYYY-MM-DD` (the first date). */
+const EVENT_DATE_PATTERN = /^webinar-(\d{4})-(\d{2})-(\d{2})$/;
+
+/**
+ * A start setting must show its session's own local time from event.ts in
+ * the campaign's zone, and the first session must fall on the date in the
+ * event ID. So a wrong hour, a wrong offset (say +05:30 for +02:00) or a
+ * wrong day typed into Vercel is refused instead of going live. The message
+ * quotes event.ts's own facts, never the setting's value.
+ */
+function wallClockProblem(
+  startsAt: Date,
+  session: CampaignSession,
+  definition: CampaignDefinition,
+  isFirst: boolean,
+): string | null {
+  const local = zonedParts(startsAt, definition.timeZone);
+  const time = LOCAL_TIME_PATTERN.exec(session.localTime);
+  if (
+    time &&
+    (local.hour !== Number(time[1]) || local.minute !== Number(time[2]))
+  ) {
+    return `must start at ${time[1]}:${time[2]} ${definition.timeZoneLabel}, the session time in event.ts`;
+  }
+  const date = isFirst ? EVENT_DATE_PATTERN.exec(definition.id) : null;
+  if (
+    date &&
+    (local.year !== Number(date[1]) ||
+      local.month !== Number(date[2]) ||
+      local.day !== Number(date[3]))
+  ) {
+    return `must start on ${date[1]}-${date[2]}-${date[3]} (${definition.timeZoneLabel}), the date in the event ID`;
+  }
+  return null;
+}
+
 function definitionProblems(definition: CampaignDefinition): string[] {
   const problems: string[] = [];
   if (!definition.approved) {
@@ -171,6 +211,11 @@ function definitionProblems(definition: CampaignDefinition): string[] {
     !ids.every((id) => SESSION_ID_PATTERN.test(id))
   ) {
     problems.push("campaign definition: session ids must be unique a-z0-9");
+  }
+  if (!definition.sessions.every((s) => LOCAL_TIME_PATTERN.test(s.localTime))) {
+    problems.push(
+      "campaign definition: session times must be HHMM (0000–2359)",
+    );
   }
   const tags = [
     ...definition.sessions.map((s) => s.seatTag),
@@ -210,6 +255,15 @@ export function readCampaignConfig(
       );
     } else if (startsAt.getTime() % (15 * 60_000) !== 0) {
       problems.push(`${session.startsAtSetting}: must fall on a quarter hour`);
+    }
+    if (startsAt) {
+      const clock = wallClockProblem(
+        startsAt,
+        session,
+        definition,
+        session === first,
+      );
+      if (clock) problems.push(`${session.startsAtSetting}: ${clock}`);
     }
     const meetingUrl = parseAllowedHttpsUrl(
       env[session.meetingUrlSetting],

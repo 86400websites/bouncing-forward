@@ -5,8 +5,8 @@ import {
 } from "@/lib/webinar-campaign/handler";
 
 /**
- * POST /api/conversation — seat and toolkit sign-ups for the webinar
- * campaign. Wiring only: the rules, their order and every answer live in
+ * POST /api/conversation — seat sign-ups for the webinar campaign. Wiring
+ * only: the rules, their order and every answer live in
  * src/lib/webinar-campaign/handler.ts.
  *
  * Every other method answers 404 while the campaign is dormant and 405
@@ -17,8 +17,9 @@ import {
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-// Worst case: two rate-limit checks (1.5 s each, plus a rare expiry repair)
-// and Mailchimp's 9 s budget. 30 s keeps that inside the function on every
+// Worst case: two rate-limit checks (1.5 s each, plus a rare expiry repair),
+// Mailchimp's 9 s budget and up to three 4 s compensating calls outside it
+// (24–27 s, see handler.ts). 30 s keeps that inside the function on every
 // Vercel plan, so a slow sign-up answers 502 JSON, never a platform timeout.
 export const maxDuration = 30;
 
