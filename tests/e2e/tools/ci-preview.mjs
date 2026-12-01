@@ -1,4 +1,4 @@
-import { appendFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 
 const {
@@ -58,6 +58,40 @@ async function main() {
     throw new Error(
       "An open, trusted same-repository PR into main must have this exact head.",
     );
+  // Use only editorial data from the candidate. Test code and dependencies stay on the trusted ref.
+  const catalogPath = "tests/e2e/features/pages/blog-inventory.json";
+  const blob = await json(
+    github + "/contents/" + catalogPath + "?ref=" + EXPECTED_SHA,
+    gh,
+  );
+  if (blob.type !== "file" || blob.encoding !== "base64" || blob.size > 250000)
+    throw new Error("Candidate editorial inventory must be a small JSON file.");
+  const posts = JSON.parse(
+    Buffer.from(blob.content, "base64").toString("utf8"),
+  );
+  if (
+    !Array.isArray(posts) ||
+    !posts.length ||
+    posts.length > 1000 ||
+    !posts.every(
+      (p) =>
+        p &&
+        typeof p.slug === "string" &&
+        /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(p.slug) &&
+        typeof p.title === "string" &&
+        p.title.length > 0 &&
+        p.title.length <= 500 &&
+        (p.publishOn === undefined || /^\d{4}-\d{2}-\d{2}$/.test(p.publishOn)),
+    ) ||
+    new Set(posts.map((p) => p.slug)).size !== posts.length
+  )
+    throw new Error("Invalid or duplicate blog inventory entry.");
+  writeFileSync(
+    catalogPath,
+    JSON.stringify(
+      posts.map(({ slug, title, publishOn }) => ({ slug, title, publishOn })),
+    ),
+  );
   for (let attempt = 0; attempt < 40; attempt++) {
     const deployments = await json(
       github + "/deployments?environment=Preview&sha=" + EXPECTED_SHA,
