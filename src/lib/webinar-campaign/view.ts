@@ -74,6 +74,11 @@ export type ListView = {
 export type SeatFormView = {
   /** Element id of the form's section (every jump button links here). */
   readonly elementId: string;
+  /**
+   * W2: the campaign id (already public: the calendar file's name and UID),
+   * which names the tab's stored source key (arrival-tab.ts).
+   */
+  readonly campaignId: string;
   readonly heading: string;
   readonly helper: string;
   readonly submit: string;
@@ -234,6 +239,7 @@ export function buildLandingView(
     },
     seat: {
       elementId: SEAT_FORM_ID,
+      campaignId: definition.id,
       heading: event.page.formHeading,
       helper: event.page.formHelper,
       submit: event.page.submit,

@@ -9,6 +9,7 @@ import {
   type RefObject,
 } from "react";
 import { cn } from "@/lib/utils";
+import { readTabSource } from "@/lib/webinar-campaign/arrival-tab";
 import { COPY, fill } from "@/lib/webinar-campaign/copy";
 import type { SeatFormView, SessionView } from "@/lib/webinar-campaign/view";
 import {
@@ -40,7 +41,8 @@ import {
  * (or in the status line) and every typed value is kept. One request at a
  * time. The confirmation links only to BF addresses (the joining link and
  * calendar file) and Google Calendar, whose entry also carries the BF
- * joining link — never a meeting address.
+ * joining link — never a meeting address. W2: the body also carries the
+ * tab's source key when one is stored (arrival-tab.ts), and only the key.
  */
 
 type Values = {
@@ -190,6 +192,8 @@ export function SeatForm({ view }: { view: SeatFormView }) {
     inFlight.current = true;
     setSending(true);
     try {
+      // W2: where this tab came from; never throws, null when unknown.
+      const source = readTabSource(view.campaignId);
       const outcome = await postSignup({
         intent: "seat",
         email: submitted.email.trim(),
@@ -198,6 +202,7 @@ export function SeatForm({ view }: { view: SeatFormView }) {
         country: submitted.country,
         session: session.id,
         [HONEYPOT_FIELD]: trap,
+        ...(source === null ? {} : { source }),
       });
       if (outcome.kind === "accepted") {
         setConfirmed({

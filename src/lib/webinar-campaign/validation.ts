@@ -1,3 +1,4 @@
+import { isSourceKey, type SourceKey } from "./attribution";
 import type { ResolvedCampaign } from "./config";
 
 /**
@@ -6,10 +7,18 @@ import type { ResolvedCampaign } from "./config";
  * The body never carries a tag, list or any other provider value: only the
  * server chooses tags (A7).
  *
- * Pure, with type-only imports, so the client form imports the constants
- * and isValidEmail()/isValidName() to run exactly these checks without
- * pulling a server module into the browser. Keep it that way, and keep it
- * browser-safe (no Object.hasOwn, no Array.prototype.at).
+ * W2 adds one optional key, `source`: where the visitor came from, for the
+ * private report. A string like every other key; one of the report's eight
+ * keys (any case, surrounding space ignored), and any other text counts as
+ * "other". It never refuses a sign-up and never reaches Mailchimp. A body
+ * without it gives exactly W1's submission (no `source`).
+ *
+ * Pure. Its only value import is attribution.ts (the source keys), itself
+ * pure, browser-safe and import-free; the others are type-only. So the
+ * client form imports the constants and isValidEmail()/isValidName() to run
+ * exactly these checks without pulling a server module into the browser.
+ * Keep it that way, and keep it browser-safe (no Object.hasOwn, no
+ * Array.prototype.at).
  */
 
 /** Largest accepted body, in UTF-8 bytes (the handler enforces it). */
@@ -37,6 +46,12 @@ export type SeatSubmission = {
   lastName: string | null;
   country: string | null;
   sessionId: string;
+  /**
+   * W2: the source key, present only when the body sent `source` (unknown
+   * text → "other"). Absent for a W1 client; the report counts that as
+   * "other".
+   */
+  source?: SourceKey;
 };
 
 export type Submission = SeatSubmission;
@@ -55,9 +70,9 @@ export type ParseResult =
 
 /**
  * Every key the form may send; any other key is refused. `source` is the
- * W2 report's attribution key: W1 accepts it (a string, like every key) and
- * ignores it, so a page built with W2 keeps working if the site is ever
- * rolled back to W1 alone.
+ * report's attribution key (a string, like every key; see parseSubmission).
+ * W1 alone accepts it too, so a page built with W2 keeps working if the site
+ * is ever rolled back to W1.
  */
 const ALLOWED_KEYS: readonly string[] = [
   "intent",
@@ -142,6 +157,12 @@ export function normaliseEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
+/** W2: a sent `source` as one of the report's keys; anything else → "other". */
+function sourceKeyOf(value: string): SourceKey {
+  const key = value.trim().toLowerCase();
+  return isSourceKey(key) ? key : "other";
+}
+
 type Fields = ReadonlyMap<string, unknown>;
 
 /**
@@ -178,7 +199,8 @@ function refuse(error: SubmissionError, field: string | null): ParseResult {
  * Order: shape and intent → unknown keys and non-string values → honeypot
  * → email → first name → last name → country → session. A filled honeypot
  * answers "bot" before any field rule, and no refusal ever names the
- * honeypot field (`field` is null), so the trap is never revealed.
+ * honeypot field (`field` is null), so the trap is never revealed. The
+ * optional `source` (W2) is refused only when it is not a string.
  */
 export function parseSubmission(
   body: unknown,
@@ -242,6 +264,8 @@ export function parseSubmission(
       lastName: lastName === "" ? null : lastName,
       country: country === "" ? null : country,
       sessionId: session.id,
+      // W2: only when sent, so a W1 client's submission stays exactly W1's.
+      ...(fields.has("source") ? { source: sourceKeyOf(text("source")) } : {}),
     },
   };
 }

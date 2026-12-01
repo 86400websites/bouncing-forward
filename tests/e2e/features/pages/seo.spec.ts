@@ -20,6 +20,9 @@ test(
       {
         path: "/privacy",
         h1: "Privacy Policy",
+        // W2: the owner approved the webinar and webinar-report disclosures
+        // on 1 December 2026; they go live with "Last updated" moved on.
+        updated: "Last updated: 2 December 2026",
         settled: [
           "This website is operated by 86400.",
           "Write to info@bouncing-forward.com and we will reply within 30 days.",
@@ -29,6 +32,7 @@ test(
       {
         path: "/terms",
         h1: "Terms of Use",
+        updated: "Last updated: 11 September 2026",
         settled: ["This site is operated by 86400."],
         gone: [
           "choose one:",
@@ -37,13 +41,11 @@ test(
         ],
       },
     ];
-    for (const { path, h1, settled, gone } of pages) {
+    for (const { path, h1, updated, settled, gone } of pages) {
       const response = await page.goto(path);
       expect(response?.status()).toBe(200);
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(h1);
-      await expect(
-        page.getByText("Last updated: 11 September 2026"),
-      ).toBeVisible();
+      await expect(page.getByText(updated)).toBeVisible();
       await expect(
         page.getByRole("heading", { level: 2, name: "1. Who we are" }),
       ).toBeVisible();
