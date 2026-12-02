@@ -26,8 +26,6 @@ async function json(url, headers, options = {}) {
 }
 
 async function main() {
-  if (!/^[a-f0-9]{40}$/.test(EXPECTED_SHA ?? ""))
-    throw new Error("Expected a full PR head SHA.");
   for (const key of ["GH_TOKEN", "VERCEL_TOKEN", "VERCEL_PROJECT_ID"]) {
     if (!process.env[key])
       throw new Error("Missing " + key + " for Preview verification.");
@@ -41,6 +39,43 @@ async function main() {
     ? "?teamId=" + encodeURIComponent(VERCEL_TEAM_ID)
     : "";
   const api = "https://api.vercel.com";
+  if (process.env.LIVE_MAILCHIMP === "true") {
+    const branch = "claude/t1-gate-suite";
+    const ref = await json(
+      github + "/branches/" + encodeURIComponent(branch),
+      gh,
+    );
+    const alias =
+      "bouncing-forward-git-claude-t1-gate-suite-86400-s-projects.vercel.app";
+    const deployment = await json(
+      api + "/v13/deployments/" + alias + scope,
+      vercel,
+    );
+    const sha = ref.commit?.sha;
+    if (
+      // This receiver is already in main. Review an intentional replacement before granting it fixture credentials.
+      sha !== "48b959aaf1271eec2587732dabb03a820cacd404" ||
+      deployment.projectId !== VERCEL_PROJECT_ID ||
+      deployment.target != null ||
+      deployment.readyState !== "READY" ||
+      (deployment.gitSource?.sha ?? deployment.meta?.githubCommitSha) !== sha ||
+      (deployment.gitSource?.ref ?? deployment.meta?.githubCommitRef) !==
+        branch ||
+      !/^bouncing-forward-[a-z0-9]+-86400-s-projects\.vercel\.app$/.test(
+        deployment.url ?? "",
+      )
+    )
+      throw new Error(
+        "Live Mailchimp requires the verified gate branch Preview.",
+      );
+    appendFileSync(
+      process.env.GITHUB_OUTPUT,
+      "url=https://" + deployment.url + "\nsha=" + sha + "\n",
+    );
+    return;
+  }
+  if (!/^[a-f0-9]{40}$/.test(EXPECTED_SHA ?? ""))
+    throw new Error("Expected a full PR head SHA.");
   const pulls = await json(github + "/commits/" + EXPECTED_SHA + "/pulls", gh);
   if (
     !pulls.some(
@@ -134,7 +169,10 @@ async function main() {
           throw new Error(
             "Vercel project, Preview environment, readiness or commit mismatch.",
           );
-        appendFileSync(process.env.GITHUB_OUTPUT, `url=${origin.origin}\n`);
+        appendFileSync(
+          process.env.GITHUB_OUTPUT,
+          `url=${origin.origin}\nsha=${EXPECTED_SHA}\n`,
+        );
         return;
       }
     }

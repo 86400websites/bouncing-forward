@@ -1,18 +1,21 @@
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 
-const required = [
-  "AC-002",
-  "AC-011",
-  "AC-012",
-  "AC-013",
-  "FM-002",
-  "PG-005",
-  "PG-006",
-  "CI-DELIVERY",
-  "PY-011",
-  "CI-FULFILMENT",
-];
+const liveMailchimp = process.env.LIVE_MAILCHIMP === "true";
+const required = liveMailchimp
+  ? ["FM-002", "CI-DELIVERY"]
+  : [
+      "AC-002",
+      "AC-011",
+      "AC-012",
+      "AC-013",
+      "FM-001",
+      "CI-JOURNAL",
+      "PG-005",
+      "PG-006",
+      "PY-011",
+      "CI-FULFILMENT",
+    ];
 const grep = "@(" + required.join("|") + ")(?:\\s|$)";
 const flags = ["--project=desktop", "--project=ci-fulfilment", "--grep", grep];
 if (process.argv.includes("--list")) flags.push("--list");
@@ -27,8 +30,9 @@ if (!process.argv.includes("--list")) {
     "E2E_STRIPE_SECRET_KEY",
     "E2E_STRIPE_WEBHOOK_SECRET",
     "E2E_OWNER_MAILBOX",
-    "E2E_MAILCHIMP_API_KEY",
-    "E2E_MAILCHIMP_AUDIENCE_ID",
+    ...(liveMailchimp
+      ? ["E2E_MAILCHIMP_API_KEY", "E2E_MAILCHIMP_AUDIENCE_ID"]
+      : []),
   ];
   const missing = requiredSettings.filter((name) => !process.env[name]);
   if (missing.length) {

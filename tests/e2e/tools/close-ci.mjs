@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { liveMailchimpVerdict } from "./live-mailchimp-verdict.mjs";
 function gh(...args) {
   return JSON.parse(
     execFileSync("gh", args, {
@@ -107,12 +108,47 @@ function main() {
     status?.state === "success" && status.target_url === preview.html_url,
     "The PR commit has no matching successful Preview status.",
   );
+  // A newer pending, failed or skipped live check takes precedence over an older pass.
+  let live;
+  const bootstrap = "claude/ci1-pre-merge-checks";
+  const since = new Date(Date.now() - 36 * 60 * 60 * 1000).toISOString();
+  for (let page = 1; !live; page++) {
+    const { workflow_runs: runs } = gh(
+      "api",
+      api +
+        "/actions/workflows/preview-tests.yml/runs?created=" +
+        encodeURIComponent(">=" + since) +
+        "&per_page=100&page=" +
+        page,
+    );
+    live = runs.find(
+      (run) =>
+        run.display_title === "Live Mailchimp" &&
+        ((run.head_branch === "main" &&
+          ["schedule", "workflow_dispatch"].includes(run.event)) ||
+          (run.head_branch === bootstrap && run.event === "workflow_dispatch")),
+    );
+    if (runs.length < 100) break;
+  }
+  const pin =
+    live?.head_branch === bootstrap
+      ? gh("api", api + "/actions/variables/CI1_REVIEWED_SHA").value
+      : null;
+  requireFact(
+    liveMailchimpVerdict(
+      live,
+      live?.conclusion === "success" ? jobs(live) : [],
+      pin,
+      Date.now(),
+    ),
+    "Latest daily live Mailchimp check is missing, stale, untrusted or unsuccessful.",
+  );
   requireFact(
     gh("api", api + "/pulls/" + pr).head.sha === sha &&
       gh("api", api + "/branches/main").commit.sha === base,
     "The PR or main moved during verification.",
   );
-  console.log("CI PASS", sha, source.html_url, preview.html_url);
+  console.log("CI PASS", sha, source.html_url, preview.html_url, live.html_url);
 }
 try {
   main();

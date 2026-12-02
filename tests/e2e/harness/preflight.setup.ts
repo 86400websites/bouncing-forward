@@ -331,6 +331,8 @@ setup(
       expect(
         receiver.environment === "preview" &&
           receiver.branch === "claude/t1-gate-suite" &&
+          (process.env.LIVE_MAILCHIMP !== "true" ||
+            receiver.commit === target.expectedSha) &&
           PRODUCTION_HOSTS.includes(
             (receiver.productionUrl ?? "").toLowerCase(),
           ) &&

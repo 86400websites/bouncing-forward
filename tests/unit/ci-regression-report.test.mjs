@@ -54,44 +54,57 @@ test("the merge gate reads Playwright JSON tags and requires one successful paym
       "AC-011",
       "AC-012",
       "AC-013",
-      "FM-002",
+      "FM-001",
+      "CI-JOURNAL",
       "PG-005",
       "PG-006",
       "PY-011",
     ].map((id) => passingSpec("desktop", id)),
-    passingSpec("ci-fulfilment", "CI-FULFILMENT"),
   ];
   const delivery = passingSpec("ci-fulfilment", "CI-DELIVERY");
   const env = {
     ...process.env,
     ...Object.fromEntries(settings.map((name) => [name, "fixture"])),
   };
-  function verify(extra) {
+  function verify(specs, live = false) {
     writeFileSync(
       join(cwd, "qa-evidence", "last-run.json"),
-      JSON.stringify({ suites: [{ specs: [...base, ...extra] }] }),
+      JSON.stringify({ suites: [{ specs }] }),
     );
     return spawnSync(process.execPath, [verifier], {
       cwd,
-      env,
+      env: { ...env, LIVE_MAILCHIMP: String(live) },
       encoding: "utf8",
     }).status;
   }
+  const fulfilment = passingSpec("ci-fulfilment", "CI-FULFILMENT");
   assert.equal(
-    verify([delivery]),
+    verify([...base, fulfilment]),
     0,
-    "both native unprefixed payment tags pass",
+    "PR suite has no shared audience writes",
   );
-  assert.equal(verify([]), 1, "missing delivery");
-  assert.equal(verify([delivery, delivery]), 1, "duplicate delivery");
+  assert.equal(verify(base), 1, "missing candidate fulfilment");
+  const live = [...base.slice(0, 4), passingSpec("desktop", "FM-002")];
+  assert.equal(verify([...live, delivery], true), 0);
   assert.equal(
-    verify([passingSpec("desktop", "CI-DELIVERY")]),
+    verify([...live, delivery, delivery], true),
+    1,
+    "duplicate delivery",
+  );
+  assert.equal(
+    verify([...live, passingSpec("desktop", "CI-DELIVERY")], true),
     1,
     "wrong project",
+  );
+  assert.equal(verify(live, true), 1, "missing delivery");
+  assert.equal(
+    verify([...base.slice(0, 4), delivery], true),
+    1,
+    "missing signup",
   );
   for (const status of ["skipped", "failed"]) {
     const invalid = passingSpec("ci-fulfilment", "CI-DELIVERY");
     invalid.tests[0].results[0].status = status;
-    assert.equal(verify([invalid]), 1, status + " delivery");
+    assert.equal(verify([...live, invalid], true), 1);
   }
 });

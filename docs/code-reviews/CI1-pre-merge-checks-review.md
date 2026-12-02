@@ -63,3 +63,19 @@ Reviewed head `17e2af0b40552e7c060f5c93172e27ad170ac448`
 **Merge remains pending.** Require a successful hosted regression on this exact head and a passing `node tests/e2e/tools/close-ci.mjs 57` immediately before merging.
 
 **APPROVE**
+
+## Independent review of hosted Mailchimp diagnostics
+
+**CI1 independent review · PR #57**
+
+**No findings.** The focused hosted diagnostic run can proceed on this commit. The newsletter and premium-tag checks still require successful hosted results before merge.
+
+- Confirmed the pinned range contains 31 changed files and reviewed all three files changed since the previous approval.
+- Verified that the new diagnostics print only an HTTP status code, predefined Mailchimp failure labels, and allowlisted filenames with numeric line numbers. The newsletter test still requires HTTP 200, the expected response body, and visible signup confirmation.
+- `git diff --check` and the runner syntax check passed. I independently ran 15 unit tests with zero failures or skips. The builder reported all 16 passed.
+
+**Merge remains pending.** Require a successful full hosted regression for this exact head, followed by `node tests/e2e/tools/close-ci.mjs 57` immediately before merging.
+
+Merge base `de9d7d031bcb4437844755a043f11a57c89e769d` · Reviewed head `39052079d9489e585b409b7a07d67c41decc2c3a`
+
+**APPROVE**

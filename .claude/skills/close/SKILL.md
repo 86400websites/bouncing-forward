@@ -37,7 +37,7 @@ Run top to bottom. For each item give **PASS / FAIL / N/A** + the evidence (comm
 - The repo's exact commands from `docs/TECH-ARCHITECTURE.md` — `[TYPECHECK_COMMAND]`, `[LINT_COMMAND]`, `[BUILD_COMMAND]` — all green. Paste any failure verbatim; do not hand-wave or skip the build.
 - Tests: run `[TEST_COMMAND_OR_N/A]`; if the project has no test script, record N/A with the reason — the verification set is then typecheck + lint + build + the CI secret scan (e.g. gitleaks) + deployed Preview QA. Record the built route count (an unexpected ±1 flags an accidental route add/delete).
 
-Use the CI1 verifier on the open PR: `node tests/e2e/tools/close-ci.mjs <PR-number>`. Run it from the reviewed checkout with authenticated GitHub CLI access immediately before the owner merges. Require exit code zero and record the printed PR head and both run URLs. Missing, pending, failed, skipped, superseded, or inaccessible evidence means **NO-GO**. A successful verifier clears only this checklist item. On GitHub Free the owner enforces the final verdict.
+Use the CI1 verifier on the open PR: `node tests/e2e/tools/close-ci.mjs <PR-number>`. Run it from the reviewed checkout with authenticated GitHub CLI access immediately before the owner merges. Require exit code zero and record the printed PR head and all three run URLs (Code Check, Preview regression, and the latest successful daily live Mailchimp run within 36 hours). Missing, pending, failed, skipped, superseded, or inaccessible evidence means **NO-GO**. A successful verifier clears only this checklist item. On GitHub Free the owner enforces the final verdict.
 
 ### 2. Git hygiene
 

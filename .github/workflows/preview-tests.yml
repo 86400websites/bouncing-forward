@@ -5,11 +5,13 @@
 # are an optional extra cross-check) and refuses Production
 # (docs/ENVIRONMENT-PARITY.md §10, §12).
 name: Preview Tests
-run-name: "${{ (github.event_name == 'workflow_run' || inputs.suite == 'regression') && format('Preview regression {0}', github.event.workflow_run.head_sha || inputs.expected_sha) || format('Manual Preview {0}', inputs.suite) }}"
+run-name: "${{ (github.event_name == 'workflow_run' || inputs.suite == 'regression') && format('Preview regression {0}', github.event.workflow_run.head_sha || inputs.expected_sha) || (github.event_name == 'schedule' || inputs.suite == 'live-mailchimp') && 'Live Mailchimp' || format('Manual Preview {0}', inputs.suite) }}"
 concurrency:
   group: bouncing-forward-preview-fixtures
   cancel-in-progress: false
 on:
+  schedule:
+    - cron: "23 3 * * *"
   workflow_run:
     workflows: ["Code Check"]
     types: [completed]
@@ -20,8 +22,8 @@ on:
         required: false
         type: string
       expected_sha:
-        description: "Full 40-character commit SHA the Preview must serve"
-        required: true
+        description: "Full Preview commit SHA (unused by live-mailchimp)"
+        required: false
         type: string
       suite:
         description: "Which projects to run"
@@ -33,11 +35,12 @@ on:
           - proofs
           - full
           - regression
+          - live-mailchimp
 permissions:
   contents: read
 jobs:
   preview-tests:
-    if: github.event_name == 'workflow_dispatch' && inputs.suite != 'regression'
+    if: github.event_name == 'workflow_dispatch' && inputs.suite != 'regression' && inputs.suite != 'live-mailchimp'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -99,13 +102,14 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
   regression:
-    name: Verified Preview regression
+    name: "${{ (github.event_name == 'schedule' || inputs.suite == 'live-mailchimp') && 'Verified live Mailchimp' || 'Verified Preview regression' }}"
     if: >-
+      (github.event_name == 'schedule' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'workflow_run' &&
        github.event.workflow_run.event == 'pull_request' &&
        github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_repository.full_name == github.repository) ||
-      (github.event_name == 'workflow_dispatch' && inputs.suite == 'regression' &&
+      (github.event_name == 'workflow_dispatch' && (inputs.suite == 'regression' || inputs.suite == 'live-mailchimp') &&
        (github.ref == 'refs/heads/main' ||
         (github.ref == 'refs/heads/claude/ci1-pre-merge-checks' &&
          vars.CI1_REVIEWED_SHA == github.sha)))
@@ -127,6 +131,7 @@ jobs:
         run: node tests/e2e/tools/ci-preview.mjs
         env:
           GH_TOKEN: ${{ github.token }}
+          LIVE_MAILCHIMP: ${{ (github.event_name == 'schedule' || inputs.suite == 'live-mailchimp') }}
           EXPECTED_SHA: ${{ github.event.workflow_run.head_sha || inputs.expected_sha }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
@@ -139,6 +144,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
       - name: Install the pinned Stripe test CLI
+        if: (github.event_name == 'schedule' || inputs.suite == 'live-mailchimp')
         run: |
           dir="$(mktemp -d)"
           curl --fail --silent --show-error --location --retry 3 https://github.com/stripe/stripe-cli/releases/download/v1.55.17/stripe_1.55.17_linux_x86_64.tar.gz -o "$dir/stripe.tar.gz"
@@ -150,7 +156,8 @@ jobs:
         env:
           PLAYWRIGHT_TARGET: preview
           PLAYWRIGHT_BASE_URL: ${{ steps.preview.outputs.url }}
-          PLAYWRIGHT_EXPECTED_SHA: ${{ github.event.workflow_run.head_sha || inputs.expected_sha }}
+          LIVE_MAILCHIMP: ${{ (github.event_name == 'schedule' || inputs.suite == 'live-mailchimp') }}
+          PLAYWRIGHT_EXPECTED_SHA: ${{ steps.preview.outputs.sha }}
           VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
           E2E_FREE_USER_EMAIL: ${{ secrets.E2E_FREE_USER_EMAIL }}
           E2E_FREE_USER_PASSWORD: ${{ secrets.E2E_FREE_USER_PASSWORD }}
@@ -161,14 +168,14 @@ jobs:
           E2E_STRIPE_SECRET_KEY: ${{ secrets.E2E_STRIPE_SECRET_KEY }}
           E2E_STRIPE_WEBHOOK_SECRET: ${{ secrets.E2E_STRIPE_WEBHOOK_SECRET }}
           E2E_OWNER_MAILBOX: ${{ secrets.E2E_OWNER_MAILBOX }}
-          E2E_MAILCHIMP_API_KEY: ${{ secrets.E2E_MAILCHIMP_API_KEY }}
-          E2E_MAILCHIMP_AUDIENCE_ID: ${{ secrets.E2E_MAILCHIMP_AUDIENCE_ID }}
-          E2E_MAILCHIMP_SERVER_PREFIX: ${{ secrets.E2E_MAILCHIMP_SERVER_PREFIX }}
+          E2E_MAILCHIMP_API_KEY: ${{ (github.event_name == 'schedule' || inputs.suite == 'live-mailchimp') && secrets.E2E_MAILCHIMP_API_KEY || '' }}
+          E2E_MAILCHIMP_AUDIENCE_ID: ${{ (github.event_name == 'schedule' || inputs.suite == 'live-mailchimp') && secrets.E2E_MAILCHIMP_AUDIENCE_ID || '' }}
+          E2E_MAILCHIMP_SERVER_PREFIX: ${{ (github.event_name == 'schedule' || inputs.suite == 'live-mailchimp') && secrets.E2E_MAILCHIMP_SERVER_PREFIX || '' }}
   report-regression:
     needs: regression
     if: >-
       always() && needs.regression.result != 'skipped' &&
-      (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch')
+      (github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.suite == 'regression'))
     runs-on: ubuntu-latest
     permissions:
       statuses: write
