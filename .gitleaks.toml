@@ -1,0 +1,17 @@
+# Gitleaks configuration (CI: .github/workflows/code-check.yml, "No secrets in history").
+# Every default rule applies. The allowlist names only exact strings that are
+# not secrets but that the generic-api-key rule mistakes for keys:
+# - "bf-e2e-count-visits": the NAME of a browser localStorage flag (the Preview
+#   e2e opt-in for counting visits), not a credential.
+# - "3f9c2a7e1b4d8f6a0c5e9b2d7a4f1c8e": a deliberately too-short fake secret in
+#   tests/unit/webinar-report.test.mjs, used to prove weak settings are refused.
+# Add a string here only when it is provably not a secret, with a comment.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Exact non-secret strings (see the comments above)"
+regexes = [
+  '''^bf-e2e-count-visits$''',
+  '''^3f9c2a7e1b4d8f6a0c5e9b2d7a4f1c8e$''',
+]
