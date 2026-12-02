@@ -138,6 +138,13 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
+      - name: Install the pinned Stripe test CLI
+        run: |
+          dir="$(mktemp -d)"
+          curl --fail --silent --show-error --location --retry 3 https://github.com/stripe/stripe-cli/releases/download/v1.55.17/stripe_1.55.17_linux_x86_64.tar.gz -o "$dir/stripe.tar.gz"
+          echo "70a049329a4e470948678403106b9dcef944702cb92dbe38ae3cda7d876c0bcd  $dir/stripe.tar.gz" | sha256sum --check --status
+          tar -xzf "$dir/stripe.tar.gz" -C "$dir" stripe
+          echo "$dir" >> "$GITHUB_PATH"
       - name: Test critical journeys on the verified commit
         run: node tests/e2e/tools/pr-regression.mjs
         env:

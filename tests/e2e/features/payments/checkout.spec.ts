@@ -354,6 +354,8 @@ test(
     expect(s.line_items?.data[0].price?.type).toBe("one_time");
     expect(s.line_items?.data[0].price?.unit_amount).toBe(999);
     expect(s.metadata?.app).toBe(APP_MARKER);
+    expect(s.metadata?.supabase_user_id).toBe(b.id);
+    expect(s.client_reference_id).toBe(b.id);
     expect(new URL(s.success_url ?? "").origin).toBe(target.origin);
     expect(new URL(s.success_url ?? "").pathname).toBe("/account");
     expect(s.cancel_url).toBe(`${target.origin}/premium?checkout=cancelled`);

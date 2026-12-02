@@ -9,7 +9,7 @@ const required = [
   "FM-002",
   "PG-005",
   "PG-006",
-  "PY-001",
+  "CI-DELIVERY",
   "PY-011",
   "CI-FULFILMENT",
 ];
@@ -63,6 +63,11 @@ function visit(suite) {
       for (const attempt of t.results ?? []) {
         if (!attempt.error) continue;
         const message = attempt.error.message ?? "";
+        const deliveryCode =
+          /\bCI_STRIPE_(?:TRIGGER_(?:FAILED|CHECKOUT_SESSION|PAYMENT_METHOD|PAYMENT_PAGE(?:_CONFIRM)?)(?:_[1-5]\d\d)?|DELIVERY_TIMEOUT)\b/.exec(
+            message,
+          );
+        if (deliveryCode) console.log("Check:", deliveryCode[0]);
         const checkoutCode =
           /\bCI_CHECKOUT_(?:HTTP_[1-5]\d\d|REQUEST_MISSING|NOT_JSON|ALREADY_OWNED|INTERNAL_URL|OTHER_HOST|UNEXPECTED_STRIPE_PATH|NAVIGATION)\b/.exec(
             message,
@@ -131,7 +136,7 @@ function visit(suite) {
       for (const t of spec.tests.filter(
         (t) =>
           t.projectName ===
-          (id.replace(/^@/, "") === "CI-FULFILMENT"
+          (["@CI-FULFILMENT", "@CI-DELIVERY"].includes(id)
             ? "ci-fulfilment"
             : "desktop"),
       )) {

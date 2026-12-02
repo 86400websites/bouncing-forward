@@ -44,7 +44,7 @@ const previewProjects = [
         {
           name: "ci-fulfilment",
           testMatch: /harness\/candidate-fulfilment\.setup\.ts/,
-          dependencies: ["preflight"],
+          dependencies: ["preflight", "auth-free"],
           use: desktop,
         },
       ]
