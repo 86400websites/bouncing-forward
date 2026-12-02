@@ -76,14 +76,41 @@ export async function startCheckout(
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
     "Go all the way.",
   );
-  await page.getByRole("button", { name: BUY }).first().click();
-  await page.waitForURL(STRIPE_CHECKOUT, { timeout: 30_000 });
-  const id = sessionIdFromUrl(page.url());
-  if (!id)
-    throw new Error(
-      "[launch-gate] No test-mode checkout session id in the Stripe URL.",
-    );
+  const [response] = await Promise.all([
+    page
+      .waitForResponse(
+        (r) =>
+          r.url() === target.origin + "/api/checkout" &&
+          r.request().method() === "POST",
+        { timeout: 30_000 },
+      )
+      .catch(() => {
+        throw new Error("CI_CHECKOUT_REQUEST_MISSING");
+      }),
+    page.getByRole("button", { name: BUY }).first().click(),
+  ]);
+  if (response.status() !== 200) {
+    throw new Error("CI_CHECKOUT_HTTP_" + response.status());
+  }
+  const result = await response.json().catch(() => null);
+  if (typeof result?.url !== "string" || !STRIPE_CHECKOUT.test(result.url)) {
+    throw new Error("CI_CHECKOUT_RESPONSE_URL");
+  }
+  const id = sessionIdFromUrl(result.url);
+  if (!id) throw new Error("CI_CHECKOUT_RESPONSE_URL");
   recordFixture({ kind: "stripe-session", ref: id, createdBy });
+  await page
+    .waitForURL(
+      (url) =>
+        STRIPE_CHECKOUT.test(url.href) && sessionIdFromUrl(url.href) === id,
+      {
+        waitUntil: "commit",
+        timeout: 30_000,
+      },
+    )
+    .catch(() => {
+      throw new Error("CI_CHECKOUT_NAVIGATION");
+    });
   await assertSessionReturnsToTarget(target, id);
   return id;
 }

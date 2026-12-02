@@ -63,6 +63,11 @@ function visit(suite) {
       for (const attempt of t.results ?? []) {
         if (!attempt.error) continue;
         const message = attempt.error.message ?? "";
+        const checkoutCode =
+          /\bCI_CHECKOUT_(?:HTTP_[1-5]\d\d|REQUEST_MISSING|RESPONSE_URL|NAVIGATION)\b/.exec(
+            message,
+          );
+        if (checkoutCode) console.log("Check:", checkoutCode[0]);
         for (const [pattern, label] of [
           [/WebSocket.*not supported|native WebSocket/i, "CI_NODE_WEBSOCKET"],
           [/Invalid API key|invalid API key/i, "CI_SUPABASE_API_KEY"],

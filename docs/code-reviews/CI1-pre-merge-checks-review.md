@@ -13,3 +13,20 @@ Reviewed head `c5f559e1653466b30af9095a464395a4183e59c3`
 **Merge remains pending.** The hosted regression must pass for this exact commit, including the real Stripe sandbox checkout and candidate webhook proof. Run `node tests/e2e/tools/close-ci.mjs 57` immediately before merging. On this repository’s GitHub Free setup, the owner enforces that final step.
 
 **APPROVE**
+
+## Independent review of the Node 22 runner
+
+Merge base `de9d7d031bcb4437844755a043f11a57c89e769d`
+
+Reviewed head `3094ad80fd831ce6ba5259a59fd8182c90d20509`
+
+**No findings.** The hosted TEST regression can start on the reviewed commit. Keep the existing Stripe sandbox webhook and its branch in place.
+
+- Verified the merge base, head, and 28 changed files. Rechecked all five files changed since the prior approved commit.
+- Confirmed Code Check, Preview tests, and the morning check select Node 22 for the test commands. Both locked Supabase packages require Node 22 or newer.
+- Confirmed failure diagnostics print predefined labels, known filenames, and numeric source lines. Raw error messages and test reports stay on the runner. The existing credential guards, cleanup checks, and merge-verification rules still apply.
+- `git diff --check` and the regression runner’s syntax check passed. All 15 unit tests passed locally on Node 24.15.0, with zero skips.
+
+**Merge remains pending.** The hosted Node 22 run must pass checkout, candidate webhook fulfilment, cleanup, and the other required journeys on this head. Run `node tests/e2e/tools/close-ci.mjs 57` immediately before merging.
+
+**APPROVE**
