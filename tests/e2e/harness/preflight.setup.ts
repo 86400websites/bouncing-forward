@@ -27,7 +27,8 @@ import {
  * The bypass secret is sent only when the Preview actually answers 401/403
  * without it, only to that origin, and never across redirects.
  * When VERCEL_TOKEN + VERCEL_PROJECT_ID are present the Vercel API is used as
- * an additional cross-check; it is optional.
+ * an additional cross-check; it is optional. It runs first, before anything
+ * secret is sent, and records whether the address is a branch alias.
  *
  * Writes a sanitised run record (names, hosts, SHAs, refs — never values) to
  * the gitignored qa-evidence/ folder.
@@ -84,6 +85,48 @@ setup(
       checkedAt: new Date().toISOString(),
       ...summary,
     };
+
+    // 0) Optional cross-check through Vercel's API when a token is provided.
+    //    It runs before any request that could carry a secret (W2 review,
+    //    2 December 2026): the bypass below then goes only to an address
+    //    whose project, environment, state and commit Vercel's own record
+    //    has already matched. A branch alias resolves to the deployment it
+    //    points at now and can move later; aliasInUse records that, so a line
+    //    that needs an address that cannot move can refuse it.
+    if (target.mode === "preview" && target.vercel) {
+      const { token, projectId, teamId } = target.vercel;
+      const teamQuery = teamId ? `?teamId=${encodeURIComponent(teamId)}` : "";
+      const meta = await request.get(
+        `https://api.vercel.com/v13/deployments/${encodeURIComponent(target.host)}${teamQuery}`,
+        { headers: { Authorization: `Bearer ${token}` }, maxRedirects: 0 },
+      );
+      expect(
+        meta.ok(),
+        `Vercel API could not resolve "${target.host}" (HTTP ${meta.status()}). Check VERCEL_TOKEN scope and VERCEL_TEAM_ID.`,
+      ).toBe(true);
+      const deployment = (await meta.json()) as VercelDeployment;
+      const servedSha =
+        deployment.meta?.githubCommitSha ?? deployment.gitSource?.sha ?? "";
+      expect(deployment.projectId, "Vercel API: different project.").toBe(
+        projectId,
+      );
+      expect(deployment.target ?? null, "Vercel API: production.").not.toBe(
+        "production",
+      );
+      expect(deployment.readyState, "Vercel API: not READY.").toBe("READY");
+      expect(servedSha.toLowerCase(), "Vercel API: commit mismatch.").toBe(
+        target.expectedSha?.toLowerCase(),
+      );
+      record.vercelApi = {
+        id: deployment.id ?? null,
+        url: deployment.url ?? null,
+        project: deployment.name ?? null,
+        branch:
+          deployment.meta?.githubCommitRef ?? deployment.gitSource?.ref ?? null,
+        aliasInUse: Boolean(deployment.url && deployment.url !== target.host),
+        checkedBeforeBypass: true,
+      };
+    }
 
     // 1) Protection state (ENVIRONMENT-PARITY.md C3 / P10). No bypass yet.
     const plain = await request.get(`${target.origin}/`, {
@@ -273,41 +316,6 @@ setup(
       expect(health.stripeMode, "Production Stripe key is not live.").toBe(
         "live",
       );
-    }
-
-    // 3) Optional cross-check through Vercel's API when a token is provided.
-    if (target.mode === "preview" && target.vercel) {
-      const { token, projectId, teamId } = target.vercel;
-      const teamQuery = teamId ? `?teamId=${encodeURIComponent(teamId)}` : "";
-      const meta = await request.get(
-        `https://api.vercel.com/v13/deployments/${encodeURIComponent(target.host)}${teamQuery}`,
-        { headers: { Authorization: `Bearer ${token}` }, maxRedirects: 0 },
-      );
-      expect(
-        meta.ok(),
-        `Vercel API could not resolve "${target.host}" (HTTP ${meta.status()}). Check VERCEL_TOKEN scope and VERCEL_TEAM_ID.`,
-      ).toBe(true);
-      const deployment = (await meta.json()) as VercelDeployment;
-      const servedSha =
-        deployment.meta?.githubCommitSha ?? deployment.gitSource?.sha ?? "";
-      expect(deployment.projectId, "Vercel API: different project.").toBe(
-        projectId,
-      );
-      expect(deployment.target ?? null, "Vercel API: production.").not.toBe(
-        "production",
-      );
-      expect(deployment.readyState, "Vercel API: not READY.").toBe("READY");
-      expect(servedSha.toLowerCase(), "Vercel API: commit mismatch.").toBe(
-        target.expectedSha?.toLowerCase(),
-      );
-      record.vercelApi = {
-        id: deployment.id ?? null,
-        url: deployment.url ?? null,
-        project: deployment.name ?? null,
-        branch:
-          deployment.meta?.githubCommitRef ?? deployment.gitSource?.ref ?? null,
-        aliasInUse: Boolean(deployment.url && deployment.url !== target.host),
-      };
     }
 
     writeRecord(record);

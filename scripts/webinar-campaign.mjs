@@ -177,6 +177,21 @@ export const TEMPLATE_FILES = Object.freeze({
   "07": "07-last-day.html",
 });
 
+/**
+ * The BF pages each email must link to, as its approved template does:
+ * launch-check fails a draft without a clickable link to each (check
+ * warns), so a button that points anywhere else cannot go out unnoticed.
+ */
+export const EMAIL_DESTINATIONS = Object.freeze({
+  "01": Object.freeze(["join", "calendar"]),
+  "02": Object.freeze(["join", "calendar"]),
+  "03": Object.freeze(["join"]),
+  "04": Object.freeze(["join"]),
+  "05": Object.freeze(["replay"]),
+  "06": Object.freeze(["replay"]),
+  "07": Object.freeze(["replay"]),
+});
+
 /** Every placeholder a template may use (docs/content/webinar-emails/README.md). */
 export const EMAIL_PLACEHOLDERS = Object.freeze([
   "HEADLINE",
@@ -1917,18 +1932,24 @@ function expectedLinks(definition, draft, path) {
 
 /**
  * The expectations for one email's links. `joinPath` and `calendarPath` are
- * JOIN_PATH and CALENDAR_PATH from src/lib/webinar-campaign/calendar.ts.
- * Emails link only to www.bouncing-forward.com pages and Mailchimp's
- * merge-tag links: never the meeting, never the replay host (the BF replay
- * page links out to it), never a Preview.
+ * JOIN_PATH and CALENDAR_PATH from src/lib/webinar-campaign/calendar.ts,
+ * `replayPath` REPLAY_PATH from public-routes.ts (needed for an email that
+ * must link to the replay page). Emails link only to www.bouncing-forward.com
+ * pages and Mailchimp's merge-tag links: never the meeting, never the replay
+ * host (the BF replay page links out to it), never a Preview. `required`
+ * lists the destinations the draft's email must link to (EMAIL_DESTINATIONS).
  */
 export function contentContext(
   definition,
   draft,
-  { strict = false, joinPath, calendarPath },
+  { strict = false, joinPath, calendarPath, replayPath = null },
 ) {
   if (typeof joinPath !== "string" || typeof calendarPath !== "string") {
     throw new TypeError("contentContext needs joinPath and calendarPath");
+  }
+  const required = EMAIL_DESTINATIONS[draft.emailId] ?? [];
+  if (required.includes("replay") && typeof replayPath !== "string") {
+    throw new TypeError("contentContext needs replayPath for this email");
   }
   return {
     strict,
@@ -1940,6 +1961,13 @@ export function contentContext(
     calendarUrls: expectedLinks(definition, draft, calendarPath),
     joinHint: linkHint(definition, draft, joinPath),
     calendarHint: linkHint(definition, draft, calendarPath),
+    replayUrls: new Set(
+      typeof replayPath === "string"
+        ? [`${EMAIL_LINK_ORIGIN}${replayPath}`]
+        : [],
+    ),
+    replayHint: replayPath,
+    required,
   };
 }
 
@@ -2008,9 +2036,44 @@ function classifyLink(raw, context) {
 }
 
 /**
+ * The destination ("join", "calendar" or "replay") a clickable link reaches
+ * exactly as expected for this email, or null.
+ */
+function destinationOf(raw, context) {
+  const href = raw.trim();
+  if (!href || linkProblem(href, context) !== null) return null;
+  let url;
+  try {
+    url = new URL(href.startsWith("//") ? `https:${href}` : href);
+  } catch {
+    return null;
+  }
+  if (url.hash) return null;
+  const exact = `${url.origin}${url.pathname}${url.search}`;
+  if (context.joinUrls.has(exact)) return "join";
+  if (context.calendarUrls.has(exact)) return "calendar";
+  if (context.replayUrls?.has(exact)) return "replay";
+  return null;
+}
+
+/** The finding for an email without a link to one of its destinations. */
+function missingDestination(destination, context) {
+  switch (destination) {
+    case "join":
+      return `no link to the stable BF join link (${context.joinHint}): its join button must point there`;
+    case "calendar":
+      return `no link to the BF calendar file (${context.calendarHint}): its calendar link must point there`;
+    default:
+      return `no link to the BF replay page (${context.replayHint}): its replay link must point there`;
+  }
+}
+
+/**
  * Scans one draft body (Mailchimp's html and plain_text) and returns
- * findings `{ level: "problem" | "warning" | "info", message }`. Messages
- * name hosts at most, never a full address.
+ * findings `{ level: "problem" | "warning" | "info", message }`. A body with
+ * words must carry a clickable link to each destination its email needs
+ * (context.required): a problem when strict (launch-check), else a warning.
+ * Messages name hosts at most, never a full address.
  */
 export function scanDraftContent(content, context) {
   const findings = [];
@@ -2050,6 +2113,19 @@ export function scanDraftContent(content, context) {
     !FNAME_TAG.test(everything)
   ) {
     add("problem", MESSAGES.greeting);
+  }
+  if (words) {
+    const reached = new Set(
+      anchorHrefs(html).map((href) => destinationOf(href, context)),
+    );
+    for (const destination of context.required ?? []) {
+      if (!reached.has(destination)) {
+        add(
+          context.strict ? "problem" : "warning",
+          missingDestination(destination, context),
+        );
+      }
+    }
   }
   return findings;
 }
@@ -4401,6 +4477,10 @@ async function modeCheck(ctx, strict) {
       "calendar.ts no longer exports JOIN_PATH and CALENDAR_PATH",
     );
   }
+  const replayPath = mods.routes().REPLAY_PATH;
+  if (typeof replayPath !== "string") {
+    throw new UsageError("public-routes.ts no longer exports REPLAY_PATH");
+  }
   const scheduled = [];
   // Every planned draft found once, with its status (followUpFindings).
   const states = [];
@@ -4510,6 +4590,7 @@ async function modeCheck(ctx, strict) {
         strict,
         joinPath: calendar.JOIN_PATH,
         calendarPath: calendar.CALENDAR_PATH,
+        replayPath,
       }),
     );
     if (scan.length === 0) {
@@ -5496,7 +5577,10 @@ const SEEDED_FAULTY_BODY = [
   '<p><a href="https://www.youtube.com/watch?v=replay">Watch the replay</a></p>',
 ].join("");
 
-/** A body that passes every check (the launch rehearsal). */
+/**
+ * A body that passes every check (the launch rehearsal): it links to every
+ * destination an email may need (EMAIL_DESTINATIONS).
+ */
 function rehearsalBody(definition, draft) {
   const query =
     definition.sessions.length > 1
@@ -5505,6 +5589,7 @@ function rehearsalBody(definition, draft) {
   return [
     "<p>*|IF:FNAME|*Hello *|FNAME|*,*|ELSE:|*Hello,*|END:IF|*</p>",
     `<p><a href="${EMAIL_LINK_ORIGIN}/conversation/join${query}">Join the conversation</a></p>`,
+    `<p><a href="${EMAIL_LINK_ORIGIN}/conversation/calendar.ics${query}">Add to calendar</a></p>`,
     `<p><a href="${EMAIL_LINK_ORIGIN}/conversation/replay">The replay page</a></p>`,
     '<p><a href="*|UNSUB|*">Unsubscribe</a></p>',
   ].join("");
@@ -6018,6 +6103,43 @@ async function launchScenario(ctx, expect) {
       hasFinding(filled, "warning", "02", "preview text field is filled") &&
       placeholder.code === 1 &&
       hasFinding(placeholder, "problem", "02", "empty that field"),
+  );
+
+  // Each email needs its own destination (Codex W1 #3): a "Join now" button
+  // pointing only at the privacy page, a 02 without its calendar link, a 05
+  // whose replay link points at the landing page.
+  const hello = "<p>*|IF:FNAME|*Hello *|FNAME|*,*|ELSE:|*Hello,*|END:IF|*</p>";
+  const elsewhere = {
+    "04": `${hello}<p><a href="${EMAIL_LINK_ORIGIN}/privacy">Join now</a></p>`,
+    "02": rehearsalBody(definition, draftFor("02")).replace(
+      `<p><a href="${EMAIL_LINK_ORIGIN}/conversation/calendar.ics">Add to calendar</a></p>`,
+      "",
+    ),
+    "05": `${hello}<p><a href="${EMAIL_LINK_ORIGIN}${LANDING_PATH}">Watch the replay</a></p>`,
+  };
+  const destinations = {};
+  for (const [emailId, body] of Object.entries(elsewhere)) {
+    const campaign = campaignFor(emailId);
+    fake.setContent(campaign.id, body);
+    destinations[emailId] = {
+      strict: await step("launch-check"),
+      loose: await step("check"),
+    };
+    fake.setContent(campaign.id, rehearsalBody(definition, draftFor(emailId)));
+  }
+  const needs = {
+    "04": "no link to the stable BF join link",
+    "02": "no link to the BF calendar file",
+    "05": "no link to the BF replay page",
+  };
+  expect(
+    "an email without its own destination fails launch-check and is a warning in check: a Join now button pointing only at the privacy page, a 02 without its calendar link, a 05 whose replay link points elsewhere",
+    Object.entries(needs).every(
+      ([emailId, part]) =>
+        destinations[emailId].strict.code === 1 &&
+        hasFinding(destinations[emailId].strict, "problem", emailId, part) &&
+        hasFinding(destinations[emailId].loose, "warning", emailId, part),
+    ),
   );
 
   const replayDraft = campaignFor("05");

@@ -54,8 +54,9 @@ import {
  *
  * WB-017 is TEST-DB: it opens the eight links for real, adding eight visits
  * to the TEST store, which WB-023's "start again" clears later in this
- * folder. WB-018 answers every arrival request inside the browser, so it
- * writes nothing and runs at 390 px too. WB-019 only reads: its accepted
+ * folder when the period holds nothing but this run's rows. WB-018 answers
+ * every arrival request inside the browser, so it writes nothing and runs
+ * at 390 px too. WB-019 only reads: its accepted
  * sign-up is the run's one live sign-up, WB-004's.
  *
  * The first line that signs in to /report (normally WB-017) keeps its

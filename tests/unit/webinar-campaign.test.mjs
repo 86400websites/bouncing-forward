@@ -1573,43 +1573,75 @@ test("WB-010 restore: unsubscribed → excluded first, then subscribed, then tag
   assert.equal(mc.store.get(HASH).status, "subscribed");
 });
 
-test("WB-010 archived contact refusing tags: excluded right after the restore, or put back", async () => {
-  const refusePreMark = (m, p, n) =>
+test("WB-010 (Codex W1 #2) a contact whose exclusion write is refused is not restored: it stays archived or unsubscribed and the answer is try again", async () => {
+  const logs = [];
+  const sink = {
+    log() {},
+    info() {},
+    warn: (...parts) => logs.push(["warn", parts.join(" ")]),
+    error: (...parts) => logs.push(["error", parts.join(" ")]),
+  };
+  const refused = (status) => (m, p, n) =>
     m === "POST" && p.endsWith("/tags") && n === 1
-      ? Response.json({ title: "Invalid Resource" }, { status: 400 })
+      ? Response.json({ title: "Invalid Resource" }, { status })
       : null;
+  // Codex's case: the exclusion write is rejected, and every later write
+  // (the exclusion again, the compensating unsubscribe) would fail too. No
+  // restore is attempted, so nothing can be left subscribed without it.
+  const everythingAfterFails = (status) => (m, p, n, init) =>
+    refused(status)(m, p, n, init) ??
+    (m === "GET" ? null : new Response(null, { status: 503 }));
+  for (const status of ["archived", "unsubscribed", "transactional"]) {
+    for (const answer of [400, 404, 503]) {
+      for (const [name, fail] of [
+        ["refused", refused(answer)],
+        ["everything after fails", everythingAfterFails(answer)],
+      ]) {
+        const label = `${status}, exclusion answered ${answer}, ${name}`;
+        const mc = fakeMailchimp({
+          members: { [HASH]: { status, tags: [] } },
+          fail,
+        });
+        assert.deepEqual(
+          await audienceWith(mc, { console: sink })(),
+          { kind: "upstream" },
+          label,
+        );
+        assert.deepEqual(writesOf(mc.calls), ["webinar active"], label);
+        assert.equal(
+          mc.store.get(HASH).status,
+          status,
+          `${label}: not restored`,
+        );
+        assert.deepEqual(mc.store.get(HASH).tags, [], label);
+      }
+    }
+  }
+  assert.ok(
+    logs.every(([level]) => level !== "error"),
+    `no contact left unprotected: ${JSON.stringify(logs)}`,
+  );
+
+  // Once Mailchimp accepts the exclusion, a retry restores the contact.
   const mc = fakeMailchimp({
     members: { [HASH]: { status: "archived", tags: [] } },
-    fail: refusePreMark,
+    fail: refused(400),
   });
-  const outcome = await audienceWith(mc)();
-  assert.equal(outcome.kind, "emailable");
+  assert.equal((await audienceWith(mc)()).kind, "upstream");
+  assert.deepEqual(await audienceWith(mc)(), {
+    kind: "emailable",
+    created: false,
+    restored: true,
+    excluded: true,
+  });
+  assert.equal(mc.store.get(HASH).status, "subscribed");
   assert.deepEqual(
-    mc.store.get(HASH).tags.sort(),
+    mc.store.get(HASH).tags.slice().sort(),
     ["webinar", REQUEST.eventTag].sort(),
   );
-
-  // The exclusion write after the restore fails: the contact goes back to unsubscribed.
-  const both = (m, p, n) =>
-    m === "POST" && p.endsWith("/tags") && n <= 2
-      ? new Response(null, { status: n === 1 ? 400 : 503 })
-      : null;
-  const mc2 = fakeMailchimp({
-    members: { [HASH]: { status: "archived", tags: [] } },
-    fail: both,
-  });
-  assert.equal((await audienceWith(mc2)()).kind, "upstream");
-  assert.equal(
-    mc2.store.get(HASH).status,
-    "unsubscribed",
-    "never left subscribed without the exclusion",
-  );
-  const retry = await audienceWith(mc2)();
-  assert.equal(retry.kind, "emailable");
-  assert.ok(mc2.store.get(HASH).tags.includes("webinar"));
 });
 
-test("WB-010 a refused restore takes back the exclusion it added; suppressed states are never written", async () => {
+test("WB-010 a restore refused for compliance or deletion takes back the exclusion it added; any other refusal keeps it on the contact, which stays unsubscribed (Codex W1 #1); suppressed states are never written", async () => {
   const compliance = (m) =>
     m === "PUT"
       ? Response.json(
@@ -1627,6 +1659,60 @@ test("WB-010 a refused restore takes back the exclusion it added; suppressed sta
     !mc.store.get(HASH).tags.includes("webinar"),
     "exclusion removed again",
   );
+  const forgotten = fakeMailchimp({
+    members: { [HASH]: { status: "archived", tags: [] } },
+    fail: (m) =>
+      m === "PUT"
+        ? Response.json(
+            { title: "Forgotten Email Not Subscribed", detail: "forgotten" },
+            { status: 400 },
+          )
+        : null,
+  });
+  assert.deepEqual(await audienceWith(forgotten)(), {
+    kind: "not_emailable",
+    reason: "forgotten",
+  });
+  assert.deepEqual(writesOf(forgotten.calls), [
+    "webinar active",
+    "PUT subscribed",
+    "webinar inactive",
+  ]);
+  assert.deepEqual(forgotten.store.get(HASH).tags, []);
+  // Every other refusal keeps the exclusion, with no fresh read and no
+  // take-back: a parallel sign-up that does restore the contact may rely on
+  // it, and on a contact that is not subscribed it changes nothing.
+  for (const [name, answer, expected] of [
+    ["a temporary restriction", RESTRICTED, { kind: "provider_limited" }],
+    [
+      "an answer that is not subscribed",
+      () => Response.json({ status: "pending" }),
+      { kind: "not_emailable", reason: "not_subscribed" },
+    ],
+    [
+      "an address Mailchimp calls fake",
+      () =>
+        Response.json(
+          { title: "Invalid Resource", detail: "x looks fake or invalid" },
+          { status: 400 },
+        ),
+      { kind: "invalid_email" },
+    ],
+  ]) {
+    const kept = fakeMailchimp({
+      members: { [HASH]: { status: "unsubscribed", tags: [] } },
+      fail: (m) => (m === "PUT" ? answer() : null),
+    });
+    assert.deepEqual(await audienceWith(kept)(), expected, name);
+    assert.deepEqual(
+      writesOf(kept.calls),
+      ["webinar active", "PUT subscribed"],
+      name,
+    );
+    assert.equal(kept.calls.filter((c) => c.method === "GET").length, 1, name);
+    assert.equal(kept.store.get(HASH).status, "unsubscribed", name);
+    assert.deepEqual(kept.store.get(HASH).tags, ["webinar"], name);
+  }
   for (const status of ["cleaned", "pending"]) {
     const quiet = fakeMailchimp({ members: { [HASH]: { status, tags: [] } } });
     const result = await audienceWith(quiet)();
@@ -1791,6 +1877,47 @@ test("WB-010 an archived contact gets the exclusion again after the restore, eve
       mc.store.get(HASH).tags.slice().sort(),
       ["webinar", REQUEST.eventTag].sort(),
       `${label}: retry`,
+    );
+  }
+
+  // The recorded residual: only when Mailchimp drops an exclusion it had
+  // accepted on the archived record AND answers neither the re-mark nor the
+  // compensating unsubscribe can the contact stay subscribed without it. It
+  // never gets the trigger, and the operator gets one error line that names
+  // no contact.
+  const logs = [];
+  const sink = {
+    log() {},
+    info() {},
+    warn: (...parts) => logs.push(["warn", parts.join(" ")]),
+    error: (...parts) => logs.push(["error", parts.join(" ")]),
+  };
+  mc = fakeMailchimp({
+    members: { [HASH]: { status: "archived", tags: [] } },
+    fail: unarchiveDropsTags((method, path, n) =>
+      (method === "POST" && path.endsWith("/tags") && n === 2) ||
+      (method === "PUT" && n === 2)
+        ? new Response(null, { status: 503 })
+        : null,
+    ),
+  });
+  assert.deepEqual(await audienceWith(mc, { console: sink })(), {
+    kind: "upstream",
+  });
+  assert.deepEqual(writes(mc.calls), [
+    "webinar active",
+    "PUT subscribed",
+    "webinar active",
+    "PUT unsubscribed",
+  ]);
+  assert.ok(!mc.store.get(HASH).tags.includes(REQUEST.eventTag), "no journey");
+  const errors = logs.filter(([level]) => level === "error");
+  assert.equal(errors.length, 1, JSON.stringify(logs));
+  assert.match(errors[0][1], /may be subscribed without the exclusion tag/);
+  for (const [, line] of logs) {
+    assert.ok(
+      !line.toLowerCase().includes("ann@") && !line.includes(HASH),
+      `no address or member id in a log line: ${line}`,
     );
   }
 });
@@ -2034,19 +2161,14 @@ test("WB-010 a restore whose outcome is unknown is read again before the 502: th
     throw timeoutError();
   };
 
-  // Archived, the pre-mark refused (tolerated), the restore applied but its
-  // answer lost after the budget ran out: the member is read again and the
-  // exclusion goes on before the 502. The retry then starts the journey.
+  // Archived, the pre-mark accepted but dropped by the unarchive, the
+  // restore applied but its answer lost after the budget ran out: the member
+  // is read again and the exclusion goes on before the 502. The retry then
+  // starts the journey.
   const clock = handClock();
-  const lost = fakeMailchimp({
-    members: { [HASH]: { status: "archived", tags: [] } },
-    fail: (method, path, n) => {
-      if (method === "POST" && path.endsWith("/tags") && n === 1) {
-        return Response.json({ title: "Resource Not Found" }, { status: 404 });
-      }
-      return method === "PUT" && n === 1 ? lostAnswer(clock) : null;
-    },
-  });
+  const lost = archivedDroppingTags((method, path, n) =>
+    method === "PUT" && n === 1 ? lostAnswer(clock) : null,
+  );
   assert.deepEqual(await audienceWith(lost, { now: clock.now })(), {
     kind: "upstream",
   });
@@ -2227,16 +2349,17 @@ test("WB-009/WB-010 two sign-ups for one address at once: a refused one never ta
   );
   assert.equal(
     mc.calls.filter((c) => c.who === "B" && c.method === "GET").length,
-    2,
-    "B read the member again before deciding",
+    1,
+    "a restriction is no reason to read again or take anything back",
   );
   assert.ok(
     !mc.calls.some((c) => c.body?.tags?.some((t) => t.status === "inactive")),
     "nobody took the exclusion off",
   );
 
-  // On its own, a refused restore still takes back the exclusion it added
-  // (A9), after a fresh read shows the contact still not subscribed.
+  // On its own, a restore refused for compliance still takes back the
+  // exclusion it added (WB-010), after a fresh read shows the contact still
+  // not subscribed.
   const alone = fakeMailchimp({
     members: { [HASH]: { status: "unsubscribed", tags: [] } },
     fail: (method) =>
@@ -2262,17 +2385,26 @@ test("WB-009/WB-010 two sign-ups for one address at once: a refused one never ta
   const unread = fakeMailchimp({
     members: { [HASH]: { status: "unsubscribed", tags: [] } },
     fail: (method, path, n) => {
-      if (method === "PUT") return RESTRICTED();
+      if (method === "PUT") {
+        return Response.json(
+          { title: "Member In Compliance State", detail: "compliance state" },
+          { status: 400 },
+        );
+      }
       return method === "GET" && n === 2
         ? new Response("down", { status: 500 })
         : null;
     },
   });
-  assert.deepEqual(await audienceWith(unread)(), { kind: "provider_limited" });
+  assert.deepEqual(await audienceWith(unread)(), {
+    kind: "not_emailable",
+    reason: "compliance",
+  });
   assert.deepEqual(writesOf(unread.calls), [
     "webinar active",
     "PUT subscribed",
   ]);
+  assert.equal(unread.calls.filter((c) => c.method === "GET").length, 2);
   assert.deepEqual(unread.store.get(HASH).tags, ["webinar"]);
   // An exclusion the contact had before is never this sign-up's to take back.
   const before = fakeMailchimp({
@@ -2288,12 +2420,13 @@ test("WB-009/WB-010 two sign-ups for one address at once: a refused one never ta
   assert.deepEqual(before.store.get(HASH).tags, ["webinar"]);
 });
 
-// Finding #10's residual, left open for the lead: when Mailchimp refuses one
-// of two parallel sign-ups for a never-archived contact and that request's
-// fresh read and un-mark both land BEFORE the other request's restoring PUT,
-// the contact ends subscribed without `webinar`. It needs Mailchimp to
-// refuse one request and then accept the other for the same address.
-// Un-skipped, this test fails today: the final tags are only the seat tag.
+// Finding #10's residual: when Mailchimp refuses one of two parallel
+// sign-ups for a never-archived contact and that request's fresh read and
+// un-mark both land BEFORE the other request's restoring PUT, the trigger
+// call re-adds the exclusion. Only a refusal for compliance or deletion
+// still takes the exclusion back (Codex W1 #1), so that refusal is used
+// here, although Mailchimp would refuse the other request for the same
+// reason.
 test("finding #10 residual: a refused sign-up whose re-read and un-mark land before a parallel restore's PUT no longer leaves the contact subscribed without the exclusion (the trigger call re-adds it)", async () => {
   const mc = fakeMailchimp({
     members: { [HASH]: { status: "unsubscribed", tags: [] } },
@@ -2308,20 +2441,163 @@ test("finding #10 residual: a refused sign-up whose re-read and un-mark land bef
       "A PUT",
     ]),
     fail: (method, path, n, init, who) =>
-      who === "B" && method === "PUT" ? RESTRICTED() : null,
+      who === "B" && method === "PUT"
+        ? Response.json(
+            { title: "Member In Compliance State", detail: "compliance state" },
+            { status: 400 },
+          )
+        : null,
   });
   const [a, b] = await Promise.all([
     audienceWith(mc)(),
     audienceWith(mc, { fetch: mc.as("B") })(),
   ]);
   assert.equal(a.kind, "emailable");
-  assert.deepEqual(b, { kind: "provider_limited" });
+  assert.deepEqual(b, { kind: "not_emailable", reason: "compliance" });
+  assert.ok(
+    mc.calls.some(
+      (c) =>
+        c.who === "B" && c.body?.tags?.some((t) => t.status === "inactive"),
+    ),
+    "B's take-back did land before A's restore",
+  );
   const member = mc.store.get(HASH);
   assert.equal(member.status, "subscribed");
   assert.ok(
     member.tags.includes("webinar"),
     `never subscribed without the exclusion: ${JSON.stringify(member.tags)}`,
   );
+});
+
+// Codex W1 #1: one sign-up reads the contact as not subscribed and decides to
+// take the exclusion back; before that removal lands, a parallel sign-up
+// restores the contact and writes both tags; the removal then lands last.
+// The gate lets B read the contact (no exclusion yet) before A's first tag
+// write, holds A's restore until B's PUT has been answered (and B, under the
+// old code, has read the contact again: still not subscribed), and holds any
+// take-back from B until A's final tag write has been applied. Under the old
+// code the contact ended subscribed with only the seat tag. A refusal that
+// is not about the contact itself no longer takes anything back, so nothing
+// lands last.
+test("Codex W1 #1: a take-back can never land after a parallel restore's final tag write: a sign-up refused for a restriction or a not-subscribed answer keeps the exclusion", async () => {
+  for (const [name, answer, expected] of [
+    ["a temporary restriction", RESTRICTED, { kind: "provider_limited" }],
+    [
+      "an answer that is not subscribed",
+      () => Response.json({ status: "pending" }),
+      { kind: "not_emailable", reason: "not_subscribed" },
+    ],
+  ]) {
+    let readB;
+    const bRead = new Promise((resolve) => (readB = resolve));
+    let answeredB;
+    const bAnswered = new Promise((resolve) => (answeredB = resolve));
+    let taggedA;
+    const aTagged = new Promise((resolve) => (taggedA = resolve));
+    let aTagCalls = 0;
+    let aTagWrites = 0;
+    let bReads = 0;
+    const mc = fakeMailchimp({
+      members: { [HASH]: { status: "unsubscribed", tags: [] } },
+      gate: async (call) => {
+        if (call.who === "A" && call.path.endsWith("/tags")) {
+          aTagCalls += 1;
+          if (aTagCalls === 1) await bRead;
+        }
+        if (call.who === "A" && call.method === "PUT") {
+          await bAnswered;
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        if (
+          call.who === "B" &&
+          call.body?.tags?.some((t) => t.status === "inactive")
+        ) {
+          await aTagged;
+        }
+      },
+      fail: (method, path, n, init, who) => {
+        if (who === "B" && method === "GET") {
+          bReads += 1;
+          if (bReads === 1) {
+            return (applied) => {
+              readB();
+              return applied;
+            };
+          }
+        }
+        if (who === "B" && method === "PUT") {
+          answeredB();
+          return answer();
+        }
+        if (who === "A" && method === "POST" && path.endsWith("/tags")) {
+          aTagWrites += 1;
+          if (aTagWrites === 2) {
+            return (applied) => {
+              taggedA();
+              return applied;
+            };
+          }
+        }
+        return null;
+      },
+    });
+    const [a, b] = await Promise.all([
+      audienceWith(mc)(),
+      audienceWith(mc, { fetch: mc.as("B") })(),
+    ]);
+    assert.deepEqual(
+      a,
+      { kind: "emailable", created: false, restored: true, excluded: true },
+      name,
+    );
+    assert.deepEqual(b, expected, name);
+    const member = mc.store.get(HASH);
+    assert.equal(member.status, "subscribed", name);
+    assert.deepEqual(
+      member.tags.slice().sort(),
+      ["webinar", REQUEST.eventTag].sort(),
+      `${name}: subscribed, and still excluded from broad mail`,
+    );
+    assert.ok(
+      !mc.calls.some((c) => c.body?.tags?.some((t) => t.status === "inactive")),
+      `${name}: nobody took the exclusion off`,
+    );
+    assert.deepEqual(
+      writesOf(mc.calls.filter((c) => c.who === "B")),
+      ["webinar active", "PUT subscribed"],
+      `${name}: B wrote nothing after its refusal`,
+    );
+  }
+
+  // Both sign-ups refused for compliance: the contact keeps no exclusion
+  // from either attempt (WB-010), whichever take-back lands last.
+  const both = fakeMailchimp({
+    members: { [HASH]: { status: "unsubscribed", tags: [] } },
+    gate: interleave([
+      "A GET",
+      "B GET",
+      "A POST tags",
+      "B POST tags",
+      "A PUT",
+      "B PUT",
+    ]),
+    fail: (method) =>
+      method === "PUT"
+        ? Response.json(
+            { title: "Member In Compliance State", detail: "compliance state" },
+            { status: 400 },
+          )
+        : null,
+  });
+  const refusals = await Promise.all([
+    audienceWith(both)(),
+    audienceWith(both, { fetch: both.as("B") })(),
+  ]);
+  for (const refusal of refusals) {
+    assert.deepEqual(refusal, { kind: "not_emailable", reason: "compliance" });
+  }
+  assert.equal(both.store.get(HASH).status, "unsubscribed");
+  assert.deepEqual(both.store.get(HASH).tags, []);
 });
 
 // ── the API handler ────────────────────────────────────────────────────────
@@ -3812,10 +4088,14 @@ test("ops: check is read-only and flags a [PENDING placeholder, a zoom.us link, 
   );
 });
 
-/** A body that passes every check (one session). */
+/**
+ * A body that passes every check (one session): it links to every
+ * destination an email may need (ops.EMAIL_DESTINATIONS).
+ */
 const FINISHED_BODY = [
   "<p>*|IF:FNAME|*Hello *|FNAME|*,*|ELSE:|*Hello,*|END:IF|*</p>",
   `<p><a href="${SITE}/conversation/join">Join the conversation</a></p>`,
+  `<p><a href="${SITE}/conversation/calendar.ics">Add to calendar</a></p>`,
   `<p><a href="${SITE}/conversation/replay">Watch the replay</a></p>`,
   '<p><a href="*|UNSUB|*">Unsubscribe</a></p>',
 ].join("");
@@ -3905,6 +4185,42 @@ test("ops: launch-check passes a finished campaign and fails on any problem", as
           ),
         ),
       "without the *|FNAME|* merge tag",
+    ],
+    [
+      "a Join now button pointing only at the privacy page (Codex W1 #3)",
+      (r) =>
+        r.fake.setContent(
+          r.draft("04").id,
+          [
+            "<p>*|IF:FNAME|*Hello *|FNAME|*,*|ELSE:|*Hello,*|END:IF|*</p>",
+            `<p><a href="${SITE}/privacy">Join now</a></p>`,
+          ].join(""),
+        ),
+      "no link to the stable BF join link (/conversation/join)",
+    ],
+    [
+      "a 02 without its calendar link",
+      (r) =>
+        r.fake.setContent(
+          r.draft("02").id,
+          FINISHED_BODY.replace(
+            `<p><a href="${SITE}/conversation/calendar.ics">Add to calendar</a></p>`,
+            "",
+          ),
+        ),
+      "no link to the BF calendar file (/conversation/calendar.ics)",
+    ],
+    [
+      "a 05 whose replay link points at the landing page",
+      (r) =>
+        r.fake.setContent(
+          r.draft("05").id,
+          FINISHED_BODY.replace(
+            `${SITE}/conversation/replay`,
+            `${SITE}/conversation`,
+          ),
+        ),
+      "no link to the BF replay page (/conversation/replay)",
     ],
     [
       "a missing reply-to",
@@ -4156,8 +4472,12 @@ test("ops: launch-check with two sessions: each reminder carries its own session
         (email.sessionId === sessionId || email.sessionId === null),
     ).sendAt;
   const join = `${SITE}/conversation/join`;
+  const calendarFile = `${SITE}/conversation/calendar.ics`;
   const bodyFor = (sessionId) =>
-    FINISHED_BODY.replace(join, `${join}?session=${sessionId}`);
+    FINISHED_BODY.replace(join, `${join}?session=${sessionId}`).replace(
+      calendarFile,
+      `${calendarFile}?session=${sessionId}`,
+    );
   const { drafts } = ops.campaignLayout(def, { names: NAMES });
   assert.equal(drafts.length, 11);
   for (const draft of drafts) {
@@ -5737,6 +6057,116 @@ test("emails: the STATUS line under each template's header never reaches a rende
   );
 });
 
+test("ops (Codex W1 #3): the strict draft check needs each email's own destination, as its approved template links to it; a Join now button pointing only at the privacy page fails", async () => {
+  // The table follows the approved templates' clickable links.
+  const kinds = {
+    JOIN_URL: "join",
+    CALENDAR_URL: "calendar",
+    REPLAY_PAGE_URL: "replay",
+  };
+  const source = new URL("docs/content/webinar-emails/", ROOT);
+  for (const [emailId, name] of Object.entries(ops.TEMPLATE_FILES)) {
+    const html = readFileSync(new URL(name, source), "utf8");
+    const linked = new Set(
+      [...html.matchAll(/<a\b[^>]*\shref="\{\{([A-Z_]+)\}\}"/g)]
+        .map((match) => kinds[match[1]])
+        .filter(Boolean),
+    );
+    assert.deepEqual(
+      [...linked].sort(),
+      [...ops.EMAIL_DESTINATIONS[emailId]].sort(),
+      name,
+    );
+  }
+
+  const calendar = OPS_MODS.calendar();
+  const paths = {
+    joinPath: calendar.JOIN_PATH,
+    calendarPath: calendar.CALENDAR_PATH,
+    replayPath: OPS_MODS.routes().REPLAY_PATH,
+  };
+  const scan = (emailId, html, strict = true) =>
+    ops.scanDraftContent(
+      { html, plainText: "" },
+      ops.contentContext(
+        OPS_DEF,
+        { emailId, sessionId: null },
+        { strict, ...paths },
+      ),
+    );
+  const missing = (findings) =>
+    findings.filter((finding) => finding.message.startsWith("no link to"));
+
+  // Every email rendered from its approved template passes as it is.
+  const { run, pages, read } = await renderEmails(EMAIL_OFFER_ENV);
+  assert.equal(run.code, 0, run.text);
+  assert.equal(pages.length, 7);
+  for (const page of pages) {
+    assert.deepEqual(missing(scan(page.slice(0, 2), read(page))), [], page);
+  }
+
+  // Codex's example: launch-check fails it, check warns.
+  const hello = "<p>*|IF:FNAME|*Hello *|FNAME|*,*|ELSE:|*Hello,*|END:IF|*</p>";
+  const privacyOnly = `${hello}<p><a href="${SITE}/privacy">Join now</a></p>`;
+  const noJoin =
+    "no link to the stable BF join link (/conversation/join): its join button must point there";
+  for (const emailId of ["02", "03", "04"]) {
+    assert.ok(
+      missing(scan(emailId, privacyOnly)).some(
+        (finding) => finding.level === "problem" && finding.message === noJoin,
+      ),
+      emailId,
+    );
+  }
+  assert.deepEqual(missing(scan("04", privacyOnly, false)), [
+    { level: "warning", message: noJoin },
+  ]);
+  // The address only written out, a join link with a fragment or for
+  // another session, or one inside a Mailchimp merge tag does not count.
+  for (const body of [
+    `${hello}<p><a href="${SITE}/privacy">Join now</a> ${SITE}/conversation/join</p>`,
+    `${hello}<p><a href="${SITE}/conversation/join#now">Join now</a></p>`,
+    `${hello}<p><a href="${SITE}/conversation/join?session=pm">Join now</a></p>`,
+    `${hello}<p><a href="*|ARCHIVE|*">Join now</a></p>`,
+  ]) {
+    assert.ok(
+      missing(scan("04", body)).some((finding) => finding.message === noJoin),
+      body,
+    );
+  }
+  // 02 needs the calendar file too; 05, 06 and 07 the replay page.
+  const joinOnly = `${hello}<p><a href="${SITE}/conversation/join">Join now</a></p>`;
+  assert.deepEqual(scan("04", joinOnly), []);
+  assert.deepEqual(
+    missing(scan("02", joinOnly)).map((finding) => finding.message),
+    [
+      "no link to the BF calendar file (/conversation/calendar.ics): its calendar link must point there",
+    ],
+  );
+  for (const emailId of ["05", "06", "07"]) {
+    assert.deepEqual(
+      missing(scan(emailId, joinOnly)).map((finding) => finding.message),
+      [
+        "no link to the BF replay page (/conversation/replay): its replay link must point there",
+      ],
+      emailId,
+    );
+    assert.deepEqual(
+      missing(
+        scan(
+          emailId,
+          `${hello}<p><a href="${SITE}/conversation/replay">Watch</a></p>`,
+        ),
+      ),
+      [],
+      emailId,
+    );
+  }
+  // A draft nobody has filled in yet is reported as empty, not as missing
+  // links.
+  assert.deepEqual(missing(scan("04", "")), []);
+});
+
 test("emails: the footer is #65717a (WCAG AA on white), never the launch email's fainter #7a858d", async () => {
   /** The colours from the footer's name line to the end of its cell. */
   const footerColours = (html, label) => {
@@ -6439,8 +6869,10 @@ test("WB-010 suppressed or refused contacts get an honest 200 that cannot be ema
     !forgotten.api.mailchimp.calls.some((c) => c.path.endsWith("/tags")),
     "no tag, so no journey, for a forgotten address",
   );
-  // Mailchimp keeps the contact unsubscribed: the exclusion added for the
-  // restore is taken back and the answer says so.
+  // Mailchimp keeps the contact unsubscribed: the answer says so. The
+  // exclusion added for the restore stays on the unsubscribed contact,
+  // where it changes nothing (Codex W1 #1: a parallel restore may rely on
+  // it); only a compliance or deletion refusal takes it back.
   const stays = await outcome(
     fakeMailchimp({
       members: { [HASH]: { status: "unsubscribed", tags: [] } },
@@ -6449,10 +6881,28 @@ test("WB-010 suppressed or refused contacts get an honest 200 that cannot be ema
     }),
   );
   assert.deepEqual(stays.flags, [true, true, false, false]);
-  assert.ok(!stays.api.mailchimp.store.get(HASH).tags.includes("webinar"));
+  assert.equal(stays.api.mailchimp.store.get(HASH).status, "unsubscribed");
+  assert.deepEqual(stays.api.mailchimp.store.get(HASH).tags, ["webinar"]);
   assert.ok(
     !stays.api.mailchimp.store.get(HASH).tags.includes(REQUEST.eventTag),
   );
+  const blocked = await outcome(
+    fakeMailchimp({
+      members: { [HASH]: { status: "unsubscribed", tags: [] } },
+      fail: (m) =>
+        m === "PUT"
+          ? Response.json(
+              {
+                title: "Member In Compliance State",
+                detail: "compliance state",
+              },
+              { status: 400 },
+            )
+          : null,
+    }),
+  );
+  assert.deepEqual(blocked.flags, [true, true, false, false]);
+  assert.deepEqual(blocked.api.mailchimp.store.get(HASH).tags, []);
   // A transactional contact who signs up is restored, excluded and tagged.
   const restored = await outcome(
     fakeMailchimp({

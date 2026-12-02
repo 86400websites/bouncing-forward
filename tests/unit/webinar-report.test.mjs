@@ -6645,6 +6645,249 @@ test("§11 more than 1,000 records: one aggregated summary (never a row list) wi
   );
 });
 
+// ── §12 the e2e guards (independent review, 2 December 2026) ────────────────
+
+const guards = loader()("../tests/e2e/features/webinar-report/guards.ts");
+
+const PREVIEW_HOST = "bouncing-forward-abc123def-86400-s-projects.vercel.app";
+const GATE_ALIAS =
+  "bouncing-forward-git-claude-t1-gate-suite-86400-s-projects.vercel.app";
+const EXPECTED_SHA = "a".repeat(40);
+const E2E_ROWS = [
+  "linkedin",
+  "instagram",
+  "facebook",
+  "whatsapp",
+  "newsletter",
+  "meta_ads",
+  "linkedin_ads",
+  "other",
+];
+
+function previewTarget(host = PREVIEW_HOST) {
+  return {
+    mode: "preview",
+    origin: `https://${host}`,
+    host,
+    expectedSha: EXPECTED_SHA,
+  };
+}
+
+/** qa-evidence/preflight.json as the preflight writes it for `target`. */
+function preflightFor(target, vercelApi) {
+  const record = {
+    mode: target.mode,
+    origin: target.origin,
+    expectedSha: target.expectedSha,
+  };
+  return vercelApi === undefined ? record : { ...record, vercelApi };
+}
+
+test("§12 report password: sent only to the deployment's own address, after the preflight read Vercel's record before any secret", () => {
+  const target = previewTarget();
+  const own = {
+    url: PREVIEW_HOST,
+    aliasInUse: false,
+    checkedBeforeBypass: true,
+  };
+  const allowed = (record, t = target) =>
+    assert.equal(guards.reportPasswordRefusal(record, t), null);
+  const refused = (record, t = target) => {
+    const why = guards.reportPasswordRefusal(record, t);
+    assert.equal(typeof why, "string", "refused");
+    return why;
+  };
+
+  allowed(preflightFor(target, own));
+  allowed(preflightFor(target, { ...own, url: PREVIEW_HOST.toUpperCase() }));
+  allowed({
+    ...preflightFor(target, own),
+    expectedSha: EXPECTED_SHA.toUpperCase(),
+  });
+  const local = {
+    mode: "local",
+    origin: "http://localhost:3000",
+    host: "localhost",
+    expectedSha: null,
+  };
+  allowed(preflightFor(local), local);
+
+  assert.match(
+    refused(preflightFor(target, own), {
+      ...target,
+      mode: "production-morning",
+    }),
+    /never sent to Production/,
+  );
+  // No lookup: VERCEL_TOKEN / VERCEL_PROJECT_ID were not set.
+  assert.match(
+    refused(preflightFor(target)),
+    /VERCEL_TOKEN and VERCEL_PROJECT_ID/,
+  );
+  // A lookup that did not come before the bypass (an older preflight).
+  for (const late of [
+    { url: PREVIEW_HOST, aliasInUse: false },
+    { ...own, checkedBeforeBypass: false },
+  ]) {
+    assert.match(
+      refused(preflightFor(target, late)),
+      /before any secret was sent/,
+    );
+  }
+  // The gate's branch alias: Vercel resolves it, but it can be moved.
+  const alias = previewTarget(GATE_ALIAS);
+  for (const aliasInUse of [true, false]) {
+    const why = refused(preflightFor(alias, { ...own, aliasInUse }), alias);
+    assert.ok(why.startsWith(`${GATE_ALIAS} is an alias`), why);
+    assert.ok(
+      why.includes(
+        `Set PLAYWRIGHT_BASE_URL to the deployment's own address, https://${PREVIEW_HOST}, and run again.`,
+      ),
+      why,
+    );
+  }
+  // An alias flag on the deployment's own address is still refused.
+  assert.match(
+    refused(preflightFor(target, { ...own, aliasInUse: true })),
+    /is an alias/,
+  );
+  for (const url of [null, "", "  "]) {
+    assert.match(
+      refused(preflightFor(target, { ...own, url })),
+      /names no deployment address/,
+    );
+  }
+  // A record written for another target (a stale file, e.g. with --no-deps).
+  for (const stale of [
+    { origin: `https://${GATE_ALIAS}` },
+    { expectedSha: "b".repeat(40) },
+    { expectedSha: null },
+    { mode: "local" },
+  ]) {
+    assert.match(
+      refused({ ...preflightFor(target, own), ...stale }),
+      /written for another target/,
+    );
+  }
+});
+
+test("§12 start again: a real reset only for a period whose every row this run stored", () => {
+  const rows = (counts = {}) =>
+    Object.fromEntries(E2E_ROWS.map((key) => [key, counts[key] ?? 0]));
+  const refusal = (marker, shown, stored) =>
+    guards.resetOwnershipRefusal({ marker, visits: rows(shown) }, stored);
+
+  // An empty period with nothing stored: the reset deletes nothing.
+  assert.equal(guards.EMPTY_PERIOD_MARKER, "0.0.0.0");
+  assert.equal(refusal(guards.EMPTY_PERIOD_MARKER, {}, {}), null);
+  // WB-017's eight visits and the stale case's one: all this run's.
+  const ours = Object.fromEntries(
+    E2E_ROWS.map((key) => [key, key === "other" ? 2 : 1]),
+  );
+  assert.equal(refusal("4821.9.0.0", ours, ours), null);
+
+  // A sign-up record: never this run's (its test addresses are not counted).
+  assert.match(refusal("4821.9.1.0", ours, ours), /holds 1 sign-up record/);
+  assert.match(refusal("4821.9.1.1", ours, ours), /someone else's/);
+  // One visit more than this run stored: another rehearsal's.
+  assert.match(
+    refusal("4822.10.0.0", { ...ours, whatsapp: 2 }, ours),
+    /holds 10 visit\(s\), and this worker saw 9 stored/,
+  );
+  // Rows left from an earlier run, or a worker that lost its count.
+  assert.match(
+    refusal("77.8.0.0", { ...ours, other: 1 }, {}),
+    /holds 8 visit\(s\), and this worker saw 0 stored/,
+  );
+  // The same total in other rows.
+  assert.match(
+    refusal("4821.9.0.0", { ...ours, linkedin: 2, instagram: 0 }, ours),
+    /"instagram" row shows 0 visit\(s\), and this worker stored 1/,
+  );
+  // A stored key the report has no row for.
+  assert.match(
+    refusal("5.1.0.0", {}, { "?": 1 }),
+    /"\?" row shows 0 visit\(s\), and this worker stored 1/,
+  );
+  for (const marker of [
+    "",
+    "1.2.3",
+    "1.2.3.4.5",
+    "a.b.c.d",
+    " 1.2.3.4",
+    "1.2.3.4\n",
+    "-1.0.0.0",
+    "12345678901234567890.0.0.0",
+  ]) {
+    assert.match(
+      refusal(marker, {}, {}),
+      /not four whole numbers/,
+      JSON.stringify(marker),
+    );
+  }
+  assert.deepEqual(guards.markerCounts("4821.9.1.0"), {
+    visits: 9,
+    people: 1,
+    registered: 0,
+  });
+});
+
+test("§12 static: the preflight reads Vercel's record before its first request to the target; the password and every real reset go through the guards", () => {
+  const preflight = codeOnly("../tests/e2e/harness/preflight.setup.ts");
+  const lookup = preflight.indexOf("https://api.vercel.com/v13/deployments/");
+  const firstToTarget = preflight.indexOf("`${target.origin}");
+  const bypass = preflight.indexOf('"x-vercel-protection-bypass"');
+  assert.ok(lookup > 0 && firstToTarget > 0 && bypass > 0);
+  assert.ok(lookup < firstToTarget, "the lookup comes first");
+  assert.ok(lookup < bypass, "before the bypass");
+  assert.equal(preflight.split("api.vercel.com").length - 1, 1, "one lookup");
+  assert.ok(preflight.includes("checkedBeforeBypass: true"));
+
+  const shared = codeOnly("../tests/e2e/features/webinar-report/shared.ts");
+  assert.ok(
+    shared.includes("reportPasswordRefusal(preflightRecord(), target)"),
+    "reportPassword uses the guard",
+  );
+  const signIn = shared.slice(
+    shared.indexOf("async function signInThroughForm("),
+  );
+  assert.ok(
+    signIn.indexOf("expectOnTarget(page, target, what)") <
+      signIn.indexOf("fillQuietly("),
+    "the page is checked before the password is typed",
+  );
+
+  const spec = codeOnly("../tests/e2e/features/webinar-report/report.spec.ts");
+  const resets = [...spec.matchAll(/await submitReset\(\)/g)].map(
+    (m) => m.index,
+  );
+  assert.equal(resets.length, 2, "the stale case and the reset");
+  for (const at of resets) {
+    const step = spec.lastIndexOf("test.step(", at);
+    assert.ok(
+      spec.slice(step, at).includes("if (!periodIsOurs("),
+      "a real reset only for a period this run stored",
+    );
+  }
+  const submit = spec.slice(spec.indexOf("const submitReset = async"));
+  assert.ok(
+    submit.indexOf("expectOnTarget(page, target,") <
+      submit.indexOf("fillQuietly("),
+    "the start-again page is checked before the password is typed",
+  );
+  assert.equal(
+    spec.split("RESET_PATH, fields").length - 1,
+    1,
+    "the first page's own marker is sent once, by the repeat",
+  );
+  const repeat = spec.indexOf("RESET_PATH, fields");
+  assert.ok(
+    spec.lastIndexOf("if (!resetDone)", repeat) >
+      spec.lastIndexOf("test.step(", repeat),
+    "the repeat only after this run's own reset",
+  );
+});
+
 // ── Static checks ───────────────────────────────────────────────────────────
 
 test("static: browser modules stay browser-safe and import no server module; the hook runs at exactly two places", () => {
