@@ -32,12 +32,14 @@ import {
   expectNoCounts,
   expectNoindex,
   expectNoNumbers,
+  expectOnTarget,
   expectPlainRefusal,
   expectPrivateAnswer,
   expectRedirectToReport,
   expectSeeOther,
   expectSignInOnly,
   expectVisitStored,
+  forgetVisitsStored,
   formatCount,
   isArrivalPost,
   newDeviceContext,
@@ -60,8 +62,11 @@ import {
   signInForm,
   signOutForm,
   submitAndFollow,
+  visitsByRow,
+  visitsStoredHere,
   type ReportNumbers,
 } from "./shared";
+import { EMPTY_PERIOD_MARKER, resetOwnershipRefusal } from "./guards";
 
 /**
  * Section H (sprint W2) — the private report: honest when something is
@@ -79,7 +84,9 @@ import {
  *
  * WB-023 is TEST-DB: it really clears this webinar's numbers in the TEST
  * store (WB-017's visits from earlier in the run included), after the
- * Preview's store is confirmed to be the TEST project.
+ * Preview's store is confirmed to be the TEST project — but only when every
+ * row in the period is one this run stored (guards.ts). Otherwise its real
+ * resets are not sent, the line says why, and nothing is deleted.
  */
 
 /** The run's test member (WB-004's), when this run can read it back. */
@@ -221,7 +228,7 @@ test(
     annotation: {
       type: "note",
       description:
-        "TEST-DB: the reset really clears this webinar's numbers in the TEST store, once the Preview's store is confirmed to be the TEST project. That another webinar's rows stay is the TEST proof (docs/test-reports/2026-12-01-w2-test-sql-proof.md, #33–34); that the reset makes no Mailchimp request is unit-proven (§10 reset ok: one store call). When this run has a test member (WB-004's), it is read back before and after the reset.",
+        "TEST-DB: the reset really clears this webinar's numbers in the TEST store, once the Preview's store is confirmed to be the TEST project — and only when every row in the period is one this run stored (no sign-up record, and row by row exactly the visits this worker saw stored). Otherwise its real resets (the stale case, the reset and the repeat) are not sent, the line says why, and nothing is deleted. The refusals carry an empty period's marker (0.0.0.0), so even a build that failed to refuse could not delete a row. That another webinar's rows stay is the TEST proof (docs/test-reports/2026-12-01-w2-test-sql-proof.md, #33–34); that the reset makes no Mailchimp request is unit-proven (§10 reset ok: one store call). When this run has a test member (WB-004's), it is read back before and after the reset.",
     },
   },
   async ({ page, api, browser, target }, testInfo) => {
@@ -278,15 +285,19 @@ test(
       expect(marker, "the period shown").toMatch(/^\d+\.\d+\.\d+\.\d+$/);
       return { campaign, marker };
     };
+    // The form that posts to this site's own /report/reset.
+    const resetForm = () => main.locator(`form[action="${RESET_PATH}"]`);
     const confirmBox = () =>
-      main.getByRole("checkbox", {
+      resetForm().getByRole("checkbox", {
         name: reportCopy("startAgain.confirm"),
         exact: true,
       });
     const passwordBox = () =>
-      main.getByLabel(reportCopy("startAgain.password"), { exact: true });
+      resetForm().getByLabel(reportCopy("startAgain.password"), {
+        exact: true,
+      });
     const deleteButton = () =>
-      main.getByRole("button", {
+      resetForm().getByRole("button", {
         name: reportCopy("startAgain.submit"),
         exact: true,
       });
@@ -301,10 +312,38 @@ test(
       marker: period.marker,
       confirm: "yes",
     };
+    // The refusals carry an empty period's marker, never the one shown: the
+    // server refuses each before it reads the marker, and 0.0.0.0 only ever
+    // matches an empty period, so even a build that failed to refuse could
+    // not delete a row (TEST proof #30, #35).
+    const refusal = { ...fields, marker: EMPTY_PERIOD_MARKER };
+
+    /**
+     * A real reset deletes the whole period, so one is sent (the stale case,
+     * the reset itself, the repeat) only while every row of the period shown
+     * is one this run stored. The first "no" is noted, and from then on no
+     * real reset is sent.
+     */
+    let notOurs: string | null = null;
+    const periodIsOurs = (shown: ReportNumbers, marker: string): boolean => {
+      if (notOurs === null) {
+        notOurs = resetOwnershipRefusal(
+          { marker, visits: visitsByRow(shown) },
+          visitsStoredHere(),
+        );
+        if (notOurs !== null) {
+          testInfo.annotations.push({
+            type: "note",
+            description: `Real resets not sent, so nothing was deleted: ${notOurs}. A reset clears the whole period, so it is sent only when every row in it is one this run stored (this worker's count also starts again after any failed test). If the rows are left from an earlier run and nobody else uses this Preview's report, clear them with “Start again” on its /report, then run again. The refusals still ran.`,
+          });
+        }
+      }
+      return notOurs === null;
+    };
 
     await test.step("without a session: refused before anything is read", async () => {
       expectSeeOther(
-        await postReportForm(api, RESET_PATH, fields),
+        await postReportForm(api, RESET_PATH, refusal),
         `${REPORT_PATH}?m=expired`,
         "a reset without a session",
       );
@@ -317,7 +356,7 @@ test(
 
     await test.step("from another site's page: refused", async () => {
       await expectPlainRefusal(
-        await postReportForm(session, RESET_PATH, fields, {
+        await postReportForm(session, RESET_PATH, refusal, {
           origin: FOREIGN_ORIGIN,
         }),
         403,
@@ -325,7 +364,7 @@ test(
         "a reset from another site's page",
       );
       await expectPlainRefusal(
-        await postReportForm(session, RESET_PATH, fields, { origin: null }),
+        await postReportForm(session, RESET_PATH, refusal, { origin: null }),
         403,
         "responses.forbidden",
         "a reset with no Origin",
@@ -356,9 +395,9 @@ test(
       ).toBe(true);
 
       const unticked = {
-        password: fields.password,
-        campaign: fields.campaign,
-        marker: fields.marker,
+        password: refusal.password,
+        campaign: refusal.campaign,
+        marker: refusal.marker,
       };
       expectSeeOther(
         await postReportForm(session, RESET_PATH, unticked),
@@ -373,7 +412,7 @@ test(
     await test.step("with a wrong password: refused", async () => {
       expectSeeOther(
         await postReportForm(session, RESET_PATH, {
-          ...fields,
+          ...refusal,
           password: WRONG_PASSWORD,
         }),
         `${START_AGAIN_PATH}?m=wrong`,
@@ -385,6 +424,7 @@ test(
     });
 
     const submitReset = async () => {
+      expectOnTarget(page, target, "the start-again form");
       await confirmBox().check();
       await fillQuietly(passwordBox(), password, "report password");
       return submitAndFollow(page, target, RESET_PATH, () =>
@@ -398,7 +438,10 @@ test(
       await test.step("a page opened before a new visit: refused as stale, nothing deleted", async () => {
         await page.goto(REPORT_PATH);
         const shown = await readReportNumbers(page);
-        await openStartAgain(shown);
+        const opened = await openStartAgain(shown);
+        // A real reset, refused only because a visit arrives after the page
+        // opened: sent only for a period that is all this run's.
+        if (!periodIsOurs(shown, opened.marker)) return;
         const visitor = await newDeviceContext(browser, target, false);
         try {
           await optInToCounting(visitor);
@@ -430,13 +473,18 @@ test(
       });
     }
 
+    let resetDone = false;
     await test.step("with everything right: this webinar's numbers are cleared", async () => {
       await page.goto(REPORT_PATH);
       const shown = await readReportNumbers(page);
-      await openStartAgain(shown);
+      const opened = await openStartAgain(shown);
+      if (!periodIsOurs(shown, opened.marker)) return;
       const memberBefore = await runMember(target);
       const landed = await submitReset();
+      // The period held only this run's rows, and now holds none of them.
+      if (landed === `${REPORT_PATH}?m=reset-done`) forgetVisitsStored();
       expect(landed, "where a reset lands").toBe(`${REPORT_PATH}?m=reset-done`);
+      resetDone = true;
       await expect(notice("notices.resetDone")).toBeVisible();
       const cleared = await readReportNumbers(page);
       for (const key of SOURCE_KEYS) {
@@ -471,6 +519,9 @@ test(
     });
 
     await test.step("the same page again (someone already cleared it): refused as stale", async () => {
+      // It re-sends the first page's real reset: only after this run cleared
+      // its own period above (otherwise the note above says why not).
+      if (!resetDone) return;
       // The period shown before the reset no longer exists.
       if (first.total.visits + first.total.registrations === 0) {
         testInfo.annotations.push({

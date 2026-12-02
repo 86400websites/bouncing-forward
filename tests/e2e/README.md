@@ -28,7 +28,12 @@ requires: environment `preview`, the commit equal to `PLAYWRIGHT_EXPECTED_SHA`,
 a production address that is ours (project identity), the TEST Supabase
 project for both the public and the privileged client, and a test-mode Stripe
 key. `VERCEL_TOKEN` + `VERCEL_PROJECT_ID` (+ `VERCEL_TEAM_ID`) are an optional
-extra cross-check through Vercel's API — set both or neither.
+extra cross-check through Vercel's API — set both or neither. When they are
+set, the preflight reads Vercel's record of the deployment first, before
+anything secret is sent. The webinar-report lines that send
+`E2E_REPORT_PASSWORD` need that record and the deployment's own address in
+`PLAYWRIGHT_BASE_URL`: a branch alias (such as the gate address below) can be
+moved to another deployment, so they refuse it and name the address to use.
 
 ## Variables (names only)
 

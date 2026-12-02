@@ -31,6 +31,7 @@ import {
   deploymentFacts,
   providerHalfUnavailable,
 } from "../webinar-campaign/shared";
+import { reportPasswordRefusal } from "./guards";
 
 /**
  * Shared pieces of the webinar-report specs: docs/FEATURE-LIST.md section H,
@@ -69,9 +70,12 @@ import {
  * The report password is the harness variable E2E_REPORT_PASSWORD (the
  * Preview's BF_REPORT_PASSWORD), typed through fillQuietly and never
  * printed. It is sent only to a Preview whose project, environment and
- * commit the preflight also confirmed through Vercel's own API
- * (VERCEL_TOKEN / VERCEL_PROJECT_ID; W2 sprint, step 9). A session made once
- * is kept in this worker's memory — never on disk — and reused by the later
+ * commit the preflight also confirmed through Vercel's own API, before any
+ * secret was sent (VERCEL_TOKEN / VERCEL_PROJECT_ID; W2 sprint, step 9), and
+ * only when PLAYWRIGHT_BASE_URL is that deployment's own address, never a
+ * branch alias that can be moved (guards.ts); the page it is typed into must
+ * be on that address. A session made once is kept in this worker's memory —
+ * never on disk — and reused by the later
  * lines, because every password attempt counts against the report's
  * per-address window (10 per 15 minutes): WB-021's limit probe uses the rest
  * of it, so it runs last.
@@ -80,7 +84,9 @@ import {
  * page counts it only with the Preview opt-in localStorage
  * "bf-e2e-count-visits" = "1" (optInToCounting). Real visits are sent only
  * by the TEST-DB lines; every other spec holds or fails the page's arrival
- * requests inside the browser, so nothing reaches the store.
+ * requests inside the browser, so nothing reaches the store. Each stored
+ * visit is noted in this worker's memory (expectVisitStored), so WB-023 can
+ * tell whether every row of a period is the run's own before it resets it.
  *
  * Shared audience: no spec here makes a live sign-up — the run's one live
  * sign-up stays WB-004's. Every sign-up request carries an address the
@@ -945,13 +951,56 @@ export async function newDeviceContext(
   return context;
 }
 
+/**
+ * The visits this worker saw stored — each 204 from the arrival address, by
+ * the key the page sent — since its last "start again". Memory only. WB-023
+ * sends a real reset only while a period holds exactly these
+ * (resetOwnershipRefusal, guards.ts). Playwright starts a new worker after a
+ * failed test, which empties it; WB-023 then leaves the period alone.
+ */
+const visitsStored = new Map<string, number>();
+
+/** The visits this worker saw stored, by key. */
+export function visitsStoredHere(): Record<string, number> {
+  return Object.fromEntries(visitsStored);
+}
+
+/** After a reset that cleared the period: none of those visits remain. */
+export function forgetVisitsStored(): void {
+  visitsStored.clear();
+}
+
+/** The key an arrival POST carried, or "?" when its body cannot be read. */
+function keySent(request: Request): string {
+  try {
+    const body = request.postDataJSON() as { source?: unknown } | null;
+    return typeof body?.source === "string" ? body.source : "?";
+  } catch {
+    return "?";
+  }
+}
+
+/** Visits per report row, as the report shows them. */
+export function visitsByRow(numbers: ReportNumbers): Record<string, number> {
+  return Object.fromEntries(
+    [...numbers.rows].map(([key, counts]): [string, number] => [
+      key,
+      counts.visits,
+    ]),
+  );
+}
+
 /** A real visit's answer: 204 (stored), or a plain failure naming the answer. */
 export async function expectVisitStored(
   response: PageResponse,
   label: string,
 ): Promise<void> {
   const status = response.status();
-  if (status === 204) return;
+  if (status === 204) {
+    const key = keySent(response.request());
+    visitsStored.set(key, (visitsStored.get(key) ?? 0) + 1);
+    return;
+  }
   let code = "";
   try {
     const body = (await response.json()) as { code?: unknown };
@@ -1020,7 +1069,8 @@ export const LIMITED_MESSAGE =
 /**
  * The report password, after the checks that must pass before it is sent
  * anywhere: the variable is set, and on a Preview the preflight confirmed
- * the deployment through Vercel's own API. Never printed.
+ * the deployment through Vercel's own API before any secret was sent, at
+ * the deployment's own address (reportPasswordRefusal). Never printed.
  */
 export function reportPassword(target: ResolvedTarget, what: string): string {
   const password = (process.env[REPORT_PASSWORD_VARIABLE] ?? "").trim();
@@ -1035,12 +1085,23 @@ export function reportPassword(target: ResolvedTarget, what: string): string {
       `[launch-gate] ${what} needs ${REPORT_PASSWORD_VARIABLE}: store the Preview's BF_REPORT_PASSWORD under that name (.env.e2e.local or the workflow's secrets). It is never printed.`,
     );
   }
-  if (target.mode === "preview" && !preflightRecord().vercelApi) {
-    throw new Error(
-      `[launch-gate] ${what}: the report password is sent only to a Preview whose project, environment and commit the preflight also confirmed through Vercel's own API (W2 sprint, step 9). Set VERCEL_TOKEN and VERCEL_PROJECT_ID (and VERCEL_TEAM_ID for a team project) for the run.`,
-    );
+  if (target.mode !== "local") {
+    const refusal = reportPasswordRefusal(preflightRecord(), target);
+    if (refusal) throw new Error(`[launch-gate] ${what}: ${refusal}`);
   }
   return password;
+}
+
+/** Checked before the report password is typed into the page. */
+export function expectOnTarget(
+  page: Page,
+  target: ResolvedTarget,
+  what: string,
+): void {
+  expect(
+    new URL(page.url()).origin,
+    `${what}: the page the password goes into is on the run's address`,
+  ).toBe(target.origin);
 }
 
 type StoredCookie = Parameters<BrowserContext["addCookies"]>[0][number];
@@ -1056,6 +1117,7 @@ export async function signInThroughForm(
   what: string,
 ): Promise<string> {
   await page.goto(REPORT_PATH);
+  expectOnTarget(page, target, what);
   const form = signInForm(page);
   await expect(form, `${what}: /report asks for its password`).toHaveCount(1);
   await fillQuietly(
