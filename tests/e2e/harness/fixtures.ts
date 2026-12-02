@@ -46,7 +46,12 @@ export const BYPASS_COOKIE = "_vercel_jwt";
 const BYPASS_HEADER = "x-vercel-protection-bypass";
 
 export function assertSameOriginPath(path: string): void {
-  if (!path.startsWith("/") || path.startsWith("//")) {
+  const base = "https://same-origin.invalid";
+  if (
+    !path.startsWith("/") ||
+    path.startsWith("//") ||
+    new URL(path, base).origin !== base
+  ) {
     throw new Error(
       `[launch-gate] api fixture accepts same-origin paths only (got "${path}").`,
     );
@@ -84,7 +89,10 @@ export async function hasBypassCookie(
   origin: string,
 ): Promise<boolean> {
   const cookies = await context.cookies(origin);
-  return cookies.some((c) => c.name === BYPASS_COOKIE);
+  const host = new URL(origin).hostname;
+  return cookies.some(
+    (c) => c.name === BYPASS_COOKIE && c.domain === host && c.secure,
+  );
 }
 
 async function requestHasBypassCookie(
@@ -94,11 +102,6 @@ async function requestHasBypassCookie(
   return state.cookies.some((c) => c.name === BYPASS_COOKIE);
 }
 
-/**
- * Admits a browser context to the target: cookie hand-off first; when the
- * Preview issues no cookie, the header is attached per same-origin request
- * and any redirect to another origin is refused while it is attached.
- */
 /**
  * Vercel's Preview toolbar injects a floating widget of its own
  * (`vercel-live-feedback`) which can sit over the page and swallow clicks —
@@ -134,33 +137,9 @@ export async function admitContext(
     await handOffBypass(context.request, target);
   }
   if (await hasBypassCookie(context, target.origin)) return;
-  // Fallback for a Preview that did not issue the cookie: attach the
-  // header per same-origin request. Redirect hops inherit it, so any
-  // same-origin redirect to another site is refused here.
-  const secret = target.bypassSecret;
-  console.warn(
-    "[launch-gate] No bypass cookie was issued; attaching the header per same-origin request and refusing cross-site redirects.",
+  throw new Error(
+    "[launch-gate] Protected browser tests require a secure bypass cookie scoped to the verified Preview host.",
   );
-  await context.route(`${target.origin}/**`, async (route) => {
-    await route.continue({
-      headers: {
-        ...route.request().headers(),
-        [BYPASS_HEADER]: secret,
-      },
-    });
-  });
-  context.on("response", (response) => {
-    const status = response.status();
-    const location = response.headers()["location"] ?? "";
-    if (status >= 300 && status < 400 && location) {
-      const to = new URL(location, response.url());
-      if (to.origin !== target.origin) {
-        throw new Error(
-          `[launch-gate] Refusing to follow a redirect from ${target.origin} to ${to.origin} while the bypass header is attached.`,
-        );
-      }
-    }
-  });
 }
 
 /**
