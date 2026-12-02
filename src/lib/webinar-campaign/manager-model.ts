@@ -139,7 +139,9 @@ export const WORD_LIMITS: {
     eyebrow: 200,
     headline: 90,
     subheadline: 240,
-    host: 200,
+    // A person's name. It also fills email 07's subject ("One last note from
+    // {host}"), which Mailchimp's guard caps at 150 characters.
+    host: 80,
     hostLine: 200,
     getHeading: 200,
     coverHeading: 200,
@@ -207,6 +209,8 @@ export const DRAFT_PROBLEM_TEXT = {
     "Use the meeting’s shared joining link: https://zoom.us/j/ followed by the meeting number.",
   replayHost:
     "The replay link must be an https link on YouTube, Vimeo or Zoom.",
+  replayIsJoinLink:
+    "That’s a Zoom joining link, not the recording. Paste the recording’s share link (Zoom → Recordings → Share), or a YouTube or Vimeo link.",
   offerPair:
     "Enter both the offer’s end date and its end time, or leave both empty.",
   offerDate: "Enter the offer’s end date as YYYY-MM-DD, for example {example}.",
@@ -242,6 +246,10 @@ export const DRAFT_PROBLEM_TEXT = {
     "Email {email} must go out after email {previous}: choose a later time, or an earlier one for email {previous}.",
   sendBeforePlanned:
     "Email {email} must go out before email {next} (planned for {when}): choose an earlier time, or set a later time for email {next} too.",
+  plannedAfterOfferEnd:
+    "Email {email}’s planned time ({when}) is after the offer ends ({end}): choose a time for email {email} before the offer ends.",
+  plannedNotAfterPrevious:
+    "Email {email}’s planned time ({when}) isn’t after email {previous}’s ({previousWhen}): choose a later time for email {email}.",
   listNotList: "This must be a list of items.",
   listEmpty: "Add at least one item.",
   listTooMany: "Keep this list to {max} items or fewer.",
@@ -644,15 +652,47 @@ function readZoomUrl(c: Collector, value: unknown): string | null {
   return url;
 }
 
-/** The replay link ("" while not ready), normalised as W1 reads it. */
-function readReplayUrl(c: Collector, value: unknown): string | null {
+/** A meeting's joining path on Zoom: /j/, /w/, /s/, /wc/ or a personal /my/ room. */
+const MEETING_JOIN_PATH = /^\/(?:j|w|s|wc|my)\//i;
+
+/**
+ * A link that joins a meeting (a meeting host with a joining path): it may
+ * carry the passcode, so it must never become the replay link, which the
+ * public replay page prints.
+ */
+function isMeetingJoinLink(url: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  const host = parsed.hostname.toLowerCase();
+  return (
+    CAMPAIGN.meetingHosts.some(
+      (allowed) => host === allowed || host.endsWith(`.${allowed}`),
+    ) && MEETING_JOIN_PATH.test(parsed.pathname)
+  );
+}
+
+/**
+ * The replay link ("" while not ready), normalised as W1 reads it; never a
+ * meeting's joining link (the Zoom link itself, or any /j/-style link).
+ */
+function readReplayUrl(
+  c: Collector,
+  value: unknown,
+  zoomUrl: string | null,
+): string | null {
   const field = "replayUrl";
   const raw = readPlain(c, value, field);
   if (raw === null || raw === "") return raw;
-  return (
-    parseAllowedHttpsUrl(raw, CAMPAIGN.replayHosts) ??
-    add(c, field, TEXT.replayHost)
-  );
+  const url = parseAllowedHttpsUrl(raw, CAMPAIGN.replayHosts);
+  if (url === null) return add(c, field, TEXT.replayHost);
+  if (isMeetingJoinLink(url) || (zoomUrl !== null && url === zoomUrl)) {
+    return add(c, field, TEXT.replayIsJoinLink);
+  }
+  return url;
 }
 
 type OfferFields = { endsDate: string; endsTime: string; code: string };
@@ -782,7 +822,9 @@ type LaterSends = Pick<ManagerDraft, "email05At" | "email06At" | "email07At">;
  * - 05 after the webinar ends; 06 and 07 only while an offer is set;
  * - each before the offer ends;
  * - each after the email before it, and before the next one while that one
- *   keeps its planned time (05, then 06, then 07).
+ *   keeps its planned time (05, then 06, then 07);
+ * - with an offer end, an email left empty is held to the same deadline and
+ *   order at its planned time, so an early offer end asks for a time here.
  * An email left empty goes at its planned time (timing.ts emailPlan): 05 at
  * 09:00 the day after the start, 06 at 09:00 four days after it, 07 at 09:00
  * on the offer's last open day. These are the schedule's own rules
@@ -856,6 +898,46 @@ function readLaterSends(
     return null;
   };
 
+  /**
+   * The first rule a PLANNED time breaks once an offer end is set (review,
+   * 2 Dec): an offer that ends early can put a planned 05, 06 or 07 after
+   * it, or a planned 07 before a planned 06; Schedule would then refuse the
+   * whole run. So the field asks for a time now. A planned email next to a
+   * set one is checked by `broken` on the set one.
+   */
+  const plannedBroken = (email: LaterEmail): string | null => {
+    const { planned } = emails[email];
+    if (planned === null || offerEnd === null) return null;
+    if (planned >= offerEnd) {
+      return fill(TEXT.plannedAfterOfferEnd, {
+        email,
+        when: wallLabel(planned),
+        end: wallLabel(offerEnd),
+      });
+    }
+    const index = order.indexOf(email);
+    const previous = index > 0 ? order[index - 1] : null;
+    if (previous !== null) {
+      const earlier = emails[previous];
+      // An earlier planned email already past the deadline has its own
+      // message; fixing it settles this one, so it is not named twice.
+      if (
+        earlier.time.kind === "planned" &&
+        earlier.planned !== null &&
+        earlier.planned < offerEnd &&
+        planned <= earlier.planned
+      ) {
+        return fill(TEXT.plannedNotAfterPrevious, {
+          email,
+          when: wallLabel(planned),
+          previous,
+          previousWhen: wallLabel(earlier.planned),
+        });
+      }
+    }
+    return null;
+  };
+
   const before = c.problems.length;
   for (const email of order) {
     const { field, time } = emails[email];
@@ -863,6 +945,9 @@ function readLaterSends(
       add(c, field, time.message);
     } else if (time.kind === "set") {
       const message = broken(email, time.at);
+      if (message !== null) add(c, field, message);
+    } else {
+      const message = plannedBroken(email);
       if (message !== null) add(c, field, message);
     }
   }
@@ -1119,7 +1204,7 @@ export function validateDraft(draft: unknown, now: Date): DraftValidation {
   const time = readStartTime(c, draft.time);
   const durationMinutes = readDuration(c, draft.durationMinutes);
   const zoomUrl = readZoomUrl(c, draft.zoomUrl);
-  const replayUrl = readReplayUrl(c, draft.replayUrl);
+  const replayUrl = readReplayUrl(c, draft.replayUrl, zoomUrl);
   const offer = readOffer(c, draft);
   const email02At = readEmail02(c, draft.email02At, date, time);
   const offerSet = [draft.offerEndsDate, draft.offerEndsTime].some(

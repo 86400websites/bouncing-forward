@@ -8,6 +8,7 @@ import {
   SECONDARY_CTA_CLASS,
 } from "@/app/conversation/form-parts";
 import {
+  hasNoLiveWebinar,
   loadCampaignContext,
   type CampaignContext,
 } from "@/lib/webinar-campaign/event-source";
@@ -82,6 +83,9 @@ export default async function StartAgainPage({
     fetch,
     now: () => new Date(),
   });
+  // W3: manager mode with no live webinar has nothing to start again
+  // (/report says so); its context's id is event.ts's, for shapes only.
+  if (hasNoLiveWebinar(context)) redirect(REPORT_PATH);
   const state = await loadReport(
     reportDeps(context),
     requestHeaders.get("cookie"),

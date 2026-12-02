@@ -338,6 +338,9 @@ export const MANAGER_COPY = {
     body: "Visits and registrations for the live webinar.",
     link: "Open the webinar report →",
     manageLink: "Manage the webinar →",
+    noLiveHeading: "No webinar is live right now.",
+    noLiveBody:
+      "The report shows the live webinar’s numbers, so there’s nothing to show until you publish one in the manager. An earlier webinar’s numbers can be cleared there too.",
   },
   errors: {
     signedOut:

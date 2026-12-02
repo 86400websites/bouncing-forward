@@ -1876,9 +1876,13 @@ sends an email itself; Mailchimp sends each scheduled campaign at its time.
    registrations open. If another webinar was live, this one replaces it at
    once, so only publish after the last emails of the previous webinar have
    gone out.
-8. **Section 5, Prepare the emails**, read the table, then **Schedule the
+8. **Section 5, Prepare the emails**, read the answer, then **Schedule the
    emails.** 02, 03 and 04 are scheduled; 05 waits for the replay link; 06 and
-   07 wait for 05.
+   07 wait for 05. Then **Check Mailchimp**: the table's last column shows
+   each email's state ("Scheduled for …"). Prepare and Schedule answer in
+   lines; only Check Mailchimp fills that column. Mailchimp's own screens show
+   the account's time zone (New York): 05 at 11:00 SAST appears there as
+   4:00 AM. That is the same moment: never retype a time in Mailchimp.
 9. **Share the tracked links** (section 21.2) and watch `/report`.
 10. **After the webinar:** paste the replay link in Details → **Save draft** →
     **Publish** → **Prepare the emails** (it refreshes only the unsent drafts;
@@ -1971,6 +1975,10 @@ switch arrive together. The site's own moments (registration closing at
 | "Publish this webinar first" / "Publish your saved changes" | The emails use the published words: publish, then prepare                                                              |
 | "Draft with older words: prepare the emails again"          | Click **Prepare the emails**                                                                                           |
 | An email "would not go after" another                       | The order 02 → 07 broke (often a late replay): choose later times for 06 and 07 in Details, publish, prepare, schedule |
+| "Choose a later time for 06 in Details…" after Schedule     | The replay came late, so 05 went at the next quarter hour; set later times for 06 (and 07), publish, schedule again    |
+| "That's a Zoom joining link, not the recording."            | You pasted the meeting link into Replay link: paste the recording's share link (Zoom → Recordings → Share)             |
+| `/report` says "No webinar is live right now."              | Nothing is published (or the page is switched off): publish a webinar in the manager                                   |
+| Mailchimp shows other times (for example 4:00 AM)           | Mailchimp shows New York time; the moments are right. Never change a time in Mailchimp itself                          |
 | Sign-ups not reaching Email 01                              | The flow is off, or its trigger tag is not the one shown in the Email 01 box                                           |
 
 ### 22.10 Words awaiting your approval

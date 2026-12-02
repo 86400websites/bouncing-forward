@@ -3053,6 +3053,382 @@ test("§3e status: one row per email with its subject, audience, planned time (t
   );
 });
 
+// ── The owner's Friday plan, after the webinar ────────────────────────────
+
+/** The owner's Friday plan (SAST): 02 Thu 18:00; 05, 06 and 07 Fri 11:00, 13:00 and 15:00. */
+const FRIDAY_OWN = Object.freeze({
+  email02At: "2026-12-03T18:00",
+  email05At: "2026-12-04T11:00",
+  email06At: "2026-12-04T13:00",
+  email07At: "2026-12-04T15:00",
+});
+/** Friday 4 December 2026 at a SAST time ("HH:MM" or "HH:MM:SS"). */
+const friday = (time) => at(`2026-12-04T${time}+02:00`);
+/** A Friday time as reports show it: SAST, then IST. */
+const fri = (sast, ist) => `Friday 4 December 2026 ${sast} SAST (${ist} IST)`;
+/** The deps of a run on Friday at `time` (status reads its clock from them). */
+const fridayDeps = (fake, time, extra = {}) =>
+  deps(fake, { ...FRIDAY_OWN, now: () => friday(time), ...extra });
+/** The line for a 06 or 07 held because its time is not after 05's new time. */
+const heldAfter05 = (id, time, time05) =>
+  `${id} ${id === "06" ? "Your questions answered" : "Last day"}: not scheduled: its time (${time}) is not after 05's new time (${time05}): choose a later time for ${id} in Details, publish, then schedule again`;
+
+/**
+ * The Friday plan, prepared and scheduled on Thursday at 12:00 SAST (02–04
+ * scheduled, 05–07 held for the replay link); then the webinar ran and
+ * 02–04 went out.
+ */
+async function fridayAfterWebinar() {
+  const fake = await preparedFake();
+  const thursday = await mm.schedule(
+    MC_EVENT,
+    LIVE,
+    deps(fake, FRIDAY_OWN),
+    at("2026-12-03T10:00:00Z"),
+  );
+  assert.equal(thursday.outcome, "done", allText(thursday));
+  const ids = campaignIds(fake);
+  for (const id of ["02", "03", "04"]) fake.base.markSent(ids[id]);
+  return { fake, ids };
+}
+
+/** As fridayAfterWebinar, with the replay link saved by 09:30: 05, 06 and 07 scheduled then. */
+async function fridayAllScheduled() {
+  const { fake, ids } = await fridayAfterWebinar();
+  const report = await mm.schedule(
+    MC_EVENT,
+    LIVE_REPLAY,
+    deps(fake, FRIDAY_OWN),
+    friday("09:30"),
+  );
+  assert.equal(report.outcome, "done", allText(report));
+  assert.deepEqual(
+    ["05", "06", "07"].map((id) => fake.titled(id)[0].sendTime),
+    [
+      "2026-12-04T09:00:00+00:00",
+      "2026-12-04T11:00:00+00:00",
+      "2026-12-04T13:00:00+00:00",
+    ],
+  );
+  return { fake, ids };
+}
+
+test("§3e Friday 10:15, unschedule 05 alone (06 and 07 at 13:00 and 15:00): only 05 changes, with a warning that 06 and 07 would go without it; status then lists each as a problem", async () => {
+  const { fake, ids } = await fridayAllScheduled();
+  const un = await runOp(fake, () =>
+    mm.unschedule(MC_EVENT, LIVE_REPLAY, fridayDeps(fake, "10:15"), ["05"]),
+  );
+  assert.equal(un.report.outcome, "done", allText(un.report));
+  assert.deepEqual(
+    un.writes.map((write) => write.path),
+    [`/campaigns/${ids["05"]}/actions/unschedule`],
+  );
+  assert.deepEqual(
+    ["05", "06", "07"].map((id) => fake.titled(id)[0].status),
+    ["save", "schedule", "schedule"],
+    "unschedule still changes only the emails chosen",
+  );
+  assert.deepEqual(levels(un.report, "warn"), [
+    "06 and 07 are still scheduled and would go without 05: unschedule them too, or schedule 05 again",
+  ]);
+  const status = await runOp(fake, () =>
+    mm.status(MC_EVENT, LIVE_REPLAY, fridayDeps(fake, "10:15")),
+  );
+  assert.equal(status.report.outcome, "done", allText(status.report));
+  assert.equal(status.writes.length, 0);
+  assert.deepEqual(levels(status.report, "problem"), [
+    "06 Your questions answered: it follows up on 05's replay and offer, so 05 must go out before it: schedule 05 first (it needs the replay link), or unschedule it",
+    "07 Last day: it follows up on 05's replay and offer, so 05 must go out before it: schedule 05 first (it needs the replay link), or unschedule it",
+  ]);
+  assert.deepEqual(levels(status.report, "warn"), []);
+  // 05 (already a draft) with 06: 07 is left, and named alone.
+  const more = await runOp(fake, () =>
+    mm.unschedule(MC_EVENT, LIVE_REPLAY, fridayDeps(fake, "10:20"), [
+      "05",
+      "06",
+    ]),
+  );
+  assert.deepEqual(
+    more.writes.map((write) => write.path),
+    [`/campaigns/${ids["06"]}/actions/unschedule`],
+  );
+  assert.deepEqual(levels(more.report, "warn"), [
+    "07 is still scheduled and would go without 05: unschedule it too, or schedule 05 again",
+  ]);
+  // Nothing after 05 left scheduled: no warning, and status is quiet.
+  const last = await runOp(fake, () =>
+    mm.unschedule(MC_EVENT, LIVE_REPLAY, fridayDeps(fake, "10:25"), [
+      "05",
+      "07",
+    ]),
+  );
+  assert.equal(last.writes.length, 1);
+  assert.deepEqual(levels(last.report, "warn"), []);
+  const quiet = await runOp(fake, () =>
+    mm.status(MC_EVENT, LIVE_REPLAY, fridayDeps(fake, "10:25")),
+  );
+  assert.deepEqual(
+    [...levels(quiet.report, "problem"), ...levels(quiet.report, "warn")],
+    [],
+  );
+  // 06 alone while 05 stays scheduled: 07 does not wait for 06.
+  const other = await fridayAllScheduled();
+  const only06 = await runOp(other.fake, () =>
+    mm.unschedule(MC_EVENT, LIVE_REPLAY, fridayDeps(other.fake, "10:15"), [
+      "06",
+    ]),
+  );
+  assert.equal(only06.writes.length, 1);
+  assert.deepEqual(levels(only06.report, "warn"), []);
+});
+
+test("§3e status flags 05 still scheduled after the replay link was cleared and republished, and an email scheduled to go before an earlier one", async () => {
+  const { fake, ids } = await fridayAllScheduled();
+  const cleared = await runOp(fake, () =>
+    mm.status(MC_EVENT, LIVE, fridayDeps(fake, "09:45")),
+  );
+  assert.equal(cleared.report.outcome, "done", allText(cleared.report));
+  assert.equal(cleared.writes.length, 0);
+  assert.deepEqual(levels(cleared.report, "problem"), [
+    "05 Replay and offer: the replay link is not saved, yet it is scheduled: unschedule it until the replay works",
+  ]);
+  // 07 moved in Mailchimp to 12:00, before 06 (13:00).
+  fake.base.schedule(ids["07"], friday("12:00"));
+  const order = await runOp(fake, () =>
+    mm.status(MC_EVENT, LIVE_REPLAY, fridayDeps(fake, "09:45")),
+  );
+  assert.deepEqual(levels(order.report, "problem"), [
+    `07 Last day: 07 Last day (${fri("12:00", "15:30")}) would not go after 06 Your questions answered (${fri("13:00", "16:30")}): keep the order 02, 03, 04, 05, 06, 07`,
+  ]);
+});
+
+test("§3e Friday, the replay saved late (12:40, 12:50, 12:56, 14:50): 05 goes at its new time; a 06 or 07 not yet scheduled whose time is not after it is held with what to do, the rest still go; a rerun and status say the same; a later 06 time then goes", async () => {
+  const cases = [
+    // [now, 05's new time as shown and as sent, the emails that also go]
+    ["12:40", fri("13:00", "16:30"), "2026-12-04T11:00:00+00:00", ["07"]],
+    ["12:50", fri("13:15", "16:45"), "2026-12-04T11:15:00+00:00", ["07"]],
+    ["12:56", fri("13:15", "16:45"), "2026-12-04T11:15:00+00:00", ["07"]],
+    ["14:50", fri("15:15", "18:45"), "2026-12-04T13:15:00+00:00", []],
+  ];
+  const ownTime = { "06": fri("13:00", "16:30"), "07": fri("15:00", "18:30") };
+  for (const [time, shown05, sent05, goes] of cases) {
+    const { fake, ids } = await fridayAfterWebinar();
+    const { report, writes } = await runOp(fake, () =>
+      mm.schedule(MC_EVENT, LIVE_REPLAY, deps(fake, FRIDAY_OWN), friday(time)),
+    );
+    assert.equal(report.outcome, "done", `${time}: ${allText(report)}`);
+    assert.deepEqual(
+      writes.map((write) => [write.path, write.body.schedule_time]),
+      [
+        [`/campaigns/${ids["05"]}/actions/schedule`, sent05],
+        ...goes.map((id) => [
+          `/campaigns/${ids[id]}/actions/schedule`,
+          "2026-12-04T13:00:00+00:00",
+        ]),
+      ],
+      time,
+    );
+    const held = ["06", "07"].filter((id) => !goes.includes(id));
+    assert.deepEqual(levels(report, "problem"), [], time);
+    assert.deepEqual(
+      levels(report, "warn"),
+      held.map((id) => heldAfter05(id, ownTime[id], shown05)),
+      time,
+    );
+    assert.deepEqual(
+      held.map((id) => fake.titled(id)[0].status),
+      held.map(() => "save"),
+      `${time}: held means left a draft`,
+    );
+  }
+  // 12:40, then again at 12:45: nothing changes, with the same words.
+  const { fake, ids } = await fridayAfterWebinar();
+  const first = await mm.schedule(
+    MC_EVENT,
+    LIVE_REPLAY,
+    deps(fake, FRIDAY_OWN),
+    friday("12:40"),
+  );
+  assert.equal(first.outcome, "done", allText(first));
+  const line06 = heldAfter05("06", ownTime["06"], fri("13:00", "16:30"));
+  const again = await runOp(fake, () =>
+    mm.schedule(MC_EVENT, LIVE_REPLAY, deps(fake, FRIDAY_OWN), friday("12:45")),
+  );
+  assert.equal(again.report.outcome, "done", allText(again.report));
+  assert.equal(again.writes.length, 0);
+  assert.deepEqual(levels(again.report, "warn"), [line06]);
+  const status = await runOp(fake, () =>
+    mm.status(MC_EVENT, LIVE_REPLAY, fridayDeps(fake, "12:45")),
+  );
+  assert.equal(status.report.outcome, "done", allText(status.report));
+  assert.deepEqual(levels(status.report, "problem"), []);
+  assert.deepEqual(levels(status.report, "warn"), [line06]);
+  // As the words say: 14:00 for 06 in Details, publish, schedule again.
+  const later = await runOp(fake, () =>
+    mm.schedule(
+      MC_EVENT,
+      LIVE_REPLAY,
+      deps(fake, { ...FRIDAY_OWN, email06At: "2026-12-04T14:00" }),
+      friday("12:50"),
+    ),
+  );
+  assert.equal(later.report.outcome, "done", allText(later.report));
+  assert.deepEqual(
+    later.writes.map((write) => [write.path, write.body.schedule_time]),
+    [[`/campaigns/${ids["06"]}/actions/schedule`, "2026-12-04T12:00:00+00:00"]],
+  );
+  assert.deepEqual(levels(later.report, "warn"), []);
+});
+
+test("§3e Friday, 05 unscheduled at 10:15 and scheduled again at 12:50: 06 is still scheduled before 05's new time, so the run is refused, saying to unschedule 06 and choose a later time; doing that lets 05 and 06 go in order", async () => {
+  const { fake, ids } = await fridayAllScheduled();
+  const un05 = await mm.unschedule(
+    MC_EVENT,
+    LIVE_REPLAY,
+    fridayDeps(fake, "10:15"),
+    ["05"],
+  );
+  assert.equal(un05.outcome, "done", allText(un05));
+  const refused = await refusedSchedule(
+    fake,
+    LIVE_REPLAY,
+    friday("12:50"),
+    /unschedule it, choose a later time for 06 in Details, publish, then schedule again/,
+    "06 scheduled before 05's new time",
+    FRIDAY_OWN,
+  );
+  assert.deepEqual(levels(refused, "problem"), [
+    `06 Your questions answered: it follows up on 05's replay and offer, so 05 must go out before it, but 05's time is ${fri("13:15", "16:45")}: unschedule it, choose a later time for 06 in Details, publish, then schedule again`,
+    `06 Your questions answered: 06 Your questions answered (${fri("13:00", "16:30")}) would not go after 05 Replay and offer (${fri("13:15", "16:45")}): keep the order 02, 03, 04, 05, 06, 07`,
+  ]);
+  assert.doesNotMatch(allText(refused), /schedule 05 first/);
+  assert.equal(fake.titled("05")[0].status, "save", "05 is not scheduled");
+  // As the words say: unschedule 06, choose 14:00 for it, schedule again.
+  const un06 = await runOp(fake, () =>
+    mm.unschedule(MC_EVENT, LIVE_REPLAY, fridayDeps(fake, "12:52"), ["06"]),
+  );
+  assert.equal(un06.writes.length, 1);
+  const again = await runOp(fake, () =>
+    mm.schedule(
+      MC_EVENT,
+      LIVE_REPLAY,
+      deps(fake, { ...FRIDAY_OWN, email06At: "2026-12-04T14:00" }),
+      friday("12:55"),
+    ),
+  );
+  assert.equal(again.report.outcome, "done", allText(again.report));
+  assert.deepEqual(
+    again.writes.map((write) => [write.path, write.body.schedule_time]),
+    [
+      [`/campaigns/${ids["05"]}/actions/schedule`, "2026-12-04T11:15:00+00:00"],
+      [`/campaigns/${ids["06"]}/actions/schedule`, "2026-12-04T12:00:00+00:00"],
+    ],
+  );
+  assert.deepEqual(levels(again.report, "warn"), []);
+  assert.equal(fake.titled("07")[0].sendTime, "2026-12-04T13:00:00+00:00");
+});
+
+test("§3e schedule names a later time in Details when 06's or 07's own time has passed while the offer is open, and not once it has ended", async () => {
+  const { fake, ids } = await fridayAllScheduled();
+  await mm.unschedule(MC_EVENT, LIVE_REPLAY, fridayDeps(fake, "10:15"), [
+    "06",
+    "07",
+  ]);
+  fake.base.markSent(ids["05"]);
+  const passed = await runOp(fake, () =>
+    mm.schedule(MC_EVENT, LIVE_REPLAY, deps(fake, FRIDAY_OWN), friday("15:30")),
+  );
+  assert.equal(passed.report.outcome, "done", allText(passed.report));
+  assert.equal(passed.writes.length, 0);
+  assert.deepEqual(levels(passed.report, "warn"), [
+    `06 Your questions answered: not scheduled: its time (${fri("13:00", "16:30")}) has passed or is less than 5 minutes away, so it will not go out; to send it, choose a later time for email 06 (before the offer ends) in Details, publish, then schedule again`,
+    `07 Last day: not scheduled: its time (${fri("15:00", "18:30")}) has passed or is less than 5 minutes away, so it will not go out; to send it, choose a later time for email 07 (before the offer ends) in Details, publish, then schedule again`,
+  ]);
+  const later = await runOp(fake, () =>
+    mm.schedule(
+      MC_EVENT,
+      LIVE_REPLAY,
+      deps(fake, {
+        ...FRIDAY_OWN,
+        email06At: "2026-12-04T16:00",
+        email07At: "2026-12-04T17:00",
+      }),
+      friday("15:30"),
+    ),
+  );
+  assert.equal(later.report.outcome, "done", allText(later.report));
+  assert.deepEqual(
+    later.writes.map((write) => write.body.schedule_time),
+    ["2026-12-04T14:00:00+00:00", "2026-12-04T15:00:00+00:00"],
+  );
+  // The offer ended on Wednesday 9 December at 23:59: no time can work.
+  const closed = await fridayAllScheduled();
+  await mm.unschedule(MC_EVENT, LIVE_REPLAY, fridayDeps(closed.fake, "10:15"), [
+    "06",
+    "07",
+  ]);
+  closed.fake.base.markSent(closed.ids["05"]);
+  const thursday = await runOp(closed.fake, () =>
+    mm.schedule(
+      MC_EVENT,
+      LIVE_REPLAY,
+      deps(closed.fake, FRIDAY_OWN),
+      at("2026-12-10T08:00:00Z"), // Thu 10 Dec, 10:00 SAST
+    ),
+  );
+  assert.equal(thursday.report.outcome, "done", allText(thursday.report));
+  assert.equal(thursday.writes.length, 0);
+  assert.equal(levels(thursday.report, "warn").length, 2);
+  assert.doesNotMatch(allText(thursday.report), /choose a later time/);
+});
+
+test("§3e schedule at the minute a campaign is due, while Mailchimp still shows it scheduled: going out now (an info line), not a refusal; from 15 minutes on it is a problem again; status agrees", async () => {
+  const fake = await preparedFake();
+  const ids = campaignIds(fake);
+  const thursday = await mm.schedule(
+    MC_EVENT,
+    LIVE,
+    deps(fake, FRIDAY_OWN),
+    at("2026-12-03T10:00:00Z"),
+  );
+  assert.equal(thursday.outcome, "done", allText(thursday));
+  fake.base.markSent(ids["02"]);
+  // 03 is due at 07:00; Mailchimp still reports it as scheduled.
+  for (const time of ["07:00", "07:00:30", "07:14:59"]) {
+    const { report, writes } = await runOp(fake, () =>
+      mm.schedule(MC_EVENT, LIVE, deps(fake, FRIDAY_OWN), friday(time)),
+    );
+    assert.equal(report.outcome, "done", `${time}: ${allText(report)}`);
+    assert.equal(writes.length, 0, time);
+    assert.deepEqual(levels(report, "problem"), [], time);
+    assert.deepEqual(levels(report, "warn"), [], time);
+    assert.ok(
+      levels(report, "info").includes(
+        `03 Starting in one hour: going out now (scheduled for ${fri("07:00", "10:30")})`,
+      ),
+      `${time}: ${allText(report)}`,
+    );
+    const status = await runOp(fake, () =>
+      mm.status(MC_EVENT, LIVE, fridayDeps(fake, time)),
+    );
+    assert.deepEqual(levels(status.report, "problem"), [], time);
+  }
+  const passed = `03 Starting in one hour: it is scheduled for ${fri("07:00", "10:30")}, which has passed`;
+  const refused = await refusedSchedule(
+    fake,
+    LIVE,
+    friday("07:15"),
+    /03 Starting in one hour: it is scheduled for .*, which has passed/,
+    "15 minutes on",
+    FRIDAY_OWN,
+  );
+  assert.deepEqual(levels(refused, "problem"), [passed]);
+  const status = await runOp(fake, () =>
+    mm.status(MC_EVENT, LIVE, fridayDeps(fake, "07:15")),
+  );
+  assert.deepEqual(levels(status.report, "problem"), [passed]);
+});
+
 // ── Failures, deadlines and secrets ────────────────────────────────────────
 
 test("§3e a Mailchimp that never answers: the run fails within its deadline", async () => {

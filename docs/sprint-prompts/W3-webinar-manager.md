@@ -52,3 +52,21 @@ As W1 and W2: never open, print, copy or edit live env files; names only. No `NE
 ## Status (2 December 2026)
 
 Built; SQL 004 proven on TEST; the owner's send times for 05–07 added for the compressed test; independent review, Preview and the owner's approval of the manager's own words (PROPOSED in `docs/content/page-copy/webinar-manager.md`) pending. Production: 003 and 004, the settings and `BF_WEBINAR_MANAGER=on` are the owner's steps (`docs/WEBINAR-CAMPAIGN.md` §22.2).
+
+## Builder's review round (2 December 2026, before the independent review)
+
+Three read-only reviews of `5c9bf6a..5f9b76c` (security and access; Mailchimp and send times; public-site regressions and runtime) found nothing blocking. Classic mode was compared byte for byte with the base on every public route; the exact Friday plan schedules at the right UTC times and a rerun writes nothing. Fixed in the follow-up commit, each with a regression test:
+
+- **Clear the previous numbers** now clears only the webinar the page offers (`previousOf` the shown webinar, which must be a listed one); before, a form naming a made-up later "shown" id could clear the live webinar's numbers.
+- **The replay link** refuses a meeting's joining link (the Zoom link itself, or any `/j/`, `/w/`, `/s/`, `/wc/` or `/my/` link): the public replay page prints the replay link, and a joining link may carry the passcode.
+- **Planned send times** of 05, 06 and 07 are held to the offer's end and to their order on save, not only the times the owner types; an early offer end now asks for a time instead of Schedule refusing the whole run later.
+- **The host's name** is limited to 80 characters (it fills email 07's subject, which Mailchimp's guard caps at 150).
+- **`/report` with no live webinar** (manager mode, switched off or nothing published) says so and reads nothing; "start again" goes back to `/report` and the reset is refused. Before, it showed and could reset event.ts's webinar under a headline the owner could not tell apart.
+- **The public seat form** takes the preview note as a prop, so `/conversation`'s script no longer carries the manager's words (about 5 KB).
+- **Mailchimp order safety:** unschedule and "Check Mailchimp" warn when a later email would go without an earlier one; a late replay schedules 05 and holds a 06/07 whose time it would overtake, with a "choose a later time" line, instead of refusing everything; a campaign due this minute is treated as going out, not as a refusal.
+
+Recorded, not changed:
+
+- **No password retype** for clearing numbers on the manager (W2's "Start again" keeps its retype). The manager's other actions (publish, scheduling mass email, switching off) carry the same weight under the same 8-hour session, so the report password is effectively an admin credential: keep it distinct per environment and private. **Owner decision, 2 December 2026: keep it a tick, no password retype.**
+- **The start-time lock** is enforced by the app on each save; a save and a "Prepare" racing in two tabs could still slip a time change through. Prepare and Schedule then refuse on the changed tags rather than send wrongly. A database-side guard (`webinar_manager_save` refusing a time change once `prepared_at` is set) is the follow-up if wanted.
+- **Several server instances:** a publish clears its own instance's cache at once; the public pages follow within 30 seconds (the words the page shows the owner). New instances have no stale copy if the store is down at their first read.

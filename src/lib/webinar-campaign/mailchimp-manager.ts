@@ -63,10 +63,17 @@ import {
  *   (timing.ts emailPlan, with the owner's own times for 02, 05, 06 and 07
  *   when set) under the tool's hard rules; 05 waits for the replay link,
  *   06 and 07 wait for 05; an email whose time has passed is reported and
- *   left unscheduled, except 05, which goes at the next quarter hour when
- *   the replay came late (as long as the order holds).
- * - unschedule: back to drafts, for the emails named.
- * - status: read-only; one row per email for the page's table.
+ *   left unscheduled (with the hint to choose a later time, while one can
+ *   still work), except 05, which goes at the next quarter hour when the
+ *   replay came late: a 06 or 07 not yet scheduled whose time is not after
+ *   05's new time is then held, with what to do, and one already scheduled
+ *   at or before it refuses the run (the order would break). A campaign
+ *   Mailchimp still reports as scheduled for a time that passed less than
+ *   15 minutes ago is going out now.
+ * - unschedule: back to drafts, for the emails named; a warning when 06 or
+ *   07 is left scheduled after 05 was unscheduled.
+ * - status: read-only; one row per email for the page's table, and the
+ *   schedule's order and window checks over what Mailchimp holds.
  *
  * Content check: the HTML sent to Mailchimp is the rendered email with one
  * HTML comment before </body> holding the SHA-256 of the rendered email
@@ -234,6 +241,11 @@ const DAY_MS = 24 * HOUR_MS;
 export const SCHEDULE_LEAD_MS = 5 * MINUTE_MS;
 /** 05 after a late replay: the first quarter hour at least this far ahead. */
 export const LATE_REPLAY_LEAD_MS = 15 * MINUTE_MS;
+/**
+ * A campaign Mailchimp still reports as scheduled for a time that passed
+ * less than this long ago is going out now (it may not show "sending" yet).
+ */
+export const GOING_OUT_MS = 15 * MINUTE_MS;
 
 const FINGERPRINT_LABEL = "bf-webinar-manager content";
 const FINGERPRINT = /<!--\s*bf-webinar-manager content ([0-9a-f]{64})\s*-->/g;
@@ -2273,16 +2285,62 @@ type Slot = {
 const SEND_ORDER: readonly CampaignEmailId[] = CAMPAIGN_EMAIL_IDS;
 
 /**
+ * True when Mailchimp still reports the campaign as scheduled for a time
+ * that passed less than 15 minutes ago: it is going out now.
+ */
+function goingOutNow(copy: CampaignInfo, now: Date): boolean {
+  if (copy.status !== "schedule" || !copy.sendTime) return false;
+  const passed = now.getTime() - copy.sendTime.getTime();
+  return passed >= 0 && passed < GOING_OUT_MS;
+}
+
+/**
+ * The timeline slot of a campaign Mailchimp holds as scheduled, sending or
+ * sent (one going out now counts as sending); null without a send time.
+ */
+function liveSlot(
+  id: CampaignEmailId,
+  copy: CampaignInfo,
+  now: Date,
+): Slot | null {
+  if (!LIVE_STATUSES.has(copy.status) || !copy.sendTime) return null;
+  return {
+    id,
+    at: copy.sendTime,
+    source: goingOutNow(copy, now)
+      ? "sending"
+      : (copy.status as Slot["source"]),
+    campaignId: copy.id,
+  };
+}
+
+/**
+ * The line for a 06 or 07 that is not scheduled because its time is not
+ * after 05's (`moved`: 05 goes later than planned, as after a late replay).
+ */
+function notAfter05Line(
+  id: CampaignEmailId,
+  at: Date,
+  at05: Date,
+  moved: boolean,
+  definition: CampaignDefinition,
+): string {
+  return `${label(id)}: not scheduled: its time (${when(at, definition)}) is not after 05's ${moved ? "new " : ""}time (${when(at05, definition)}): choose a later time for ${id} in Details, publish, then schedule again`;
+}
+
+/**
  * The tool's hard rules for the times the emails go out (orderFindings,
  * windowFindings and followUpFindings): 02 < 03 < 04 < 05 < 06 < 07; 02 on
  * the day before the session (in its zone); 03 in the 3 hours before the
  * start; 04 from 5 minutes before to 30 minutes after it; 05 after the
  * session ends and only with the replay link; 06 and 07 before the offer
  * ends and after 05; new times on the quarter hour; nothing scheduled in the
- * past. A rule an email that has gone (sending or sent) breaks is a warning;
- * 06 or 07 already scheduled without 05 before it is a warning until 24
- * hours before it goes, a problem from then on; every other break is a
- * problem.
+ * past (one going out now counts as sending: liveSlot). A rule an email that
+ * has gone (sending or sent) breaks is a warning; 06 or 07 already scheduled
+ * without 05 before it is a warning until 24 hours before it goes, a problem
+ * from then on; every other break is a problem. When 05 has a time that is
+ * not before a 06 or 07, the words say what to do: choose a later time for
+ * it in Details (and unschedule it first when it is scheduled).
  */
 function slotFindings(
   slots: readonly Slot[],
@@ -2379,9 +2437,22 @@ function slotFindings(
             .map((item) => item.at.getTime()),
         );
         const early = now.getTime() < firstOffer - DAY_MS;
+        // No 05: schedule 05 first, or unschedule this one. 05 at or after
+        // this one: this one needs a later time (unscheduled first when it
+        // is scheduled; nothing to do once it has gone).
+        let advice =
+          ": schedule 05 first (it needs the replay link), or unschedule it";
+        if (slot05) {
+          advice = `, but 05's time is ${fmt(slot05.at)}`;
+          if (slot.source === "new") {
+            advice += `: choose a later time for ${slot.id} in Details, publish, then schedule again`;
+          } else if (slot.source === "schedule") {
+            advice += `: unschedule it, choose a later time for ${slot.id} in Details, publish, then schedule again`;
+          }
+        }
         add(
           slot,
-          `it follows up on 05's replay and offer, so 05 must go out before it: schedule 05 first (it needs the replay link), or unschedule it${
+          `it follows up on 05's replay and offer, so 05 must go out before it${advice}${
             early && slot.source === "schedule"
               ? ` (a warning until ${fmt(new Date(firstOffer - DAY_MS))}, 24 hours before the offer emails, a problem from then on)`
               : ""
@@ -2415,10 +2486,15 @@ function slotFindings(
  * 07 when set; an unreadable one refuses the run): refused unless each is in
  * Mailchimp with the current words. 05 waits for the replay link and 06 and
  * 07 for 05; an email whose time has passed (or is less than 5 minutes away)
- * is reported and left unscheduled, except 05, which then goes at the first
- * quarter hour at least 15 minutes ahead (a late replay), as long as the
- * order holds. Already scheduled at its planned time: fine; at another
- * time: reported (unschedule it first to move it).
+ * is reported and left unscheduled (02, 06 and 07 with the hint to choose a
+ * later time in Details while one can still work), except 05, which then
+ * goes at the first quarter hour at least 15 minutes ahead (a late replay).
+ * While 05 goes later than planned after its time passed, a 06 or 07 not yet
+ * scheduled whose time is not after 05's is held with what to do (the rest
+ * still go); one already scheduled at or before 05's time refuses the run.
+ * Already scheduled at its planned time: fine; at another time: reported
+ * (unschedule it first to move it); still reported as scheduled for a time
+ * that passed less than 15 minutes ago: going out now.
  */
 export async function schedule(
   event: WebinarEvent,
@@ -2548,12 +2624,36 @@ export async function schedule(
       definition.timeZone,
     );
     const later02Possible = lead < sessionDayStarts.getTime();
+    // An email whose time has passed: how to send it, while a later time can
+    // still work (02 on the day before the session; 06 and 07 before the
+    // offer ends).
+    const laterTimeHint = (id: CampaignEmailId): string => {
+      if (id === "02") {
+        return later02Possible
+          ? "; to send it, choose a later time for email 02 (on the day before the session) in Details, publish, then schedule again"
+          : "";
+      }
+      // 05 never gets here: it goes at the next quarter hour instead.
+      return OFFER_EMAIL_IDS.has(id) &&
+        campaign.offer !== null &&
+        lead < campaign.offer.endsAt.getTime()
+        ? `; to send it, choose a later time for email ${id} (before the offer ends) in Details, publish, then schedule again`
+        : "";
+    };
+    // 05 goes later than planned because its time passed (a late replay):
+    // a 06 or 07 not yet scheduled must then follow 05's new time.
+    const planned05 = planned.get("05") ?? null;
+    const late05 = (slot05: Slot) =>
+      planned05 !== null &&
+      planned05.getTime() <= lead &&
+      slot05.at.getTime() > planned05.getTime();
     for (const id of CAMPAIGN_EMAIL_IDS) {
       const copy = states.get(id);
       if (!copy) continue;
       const plannedAt = planned.get(id) ?? null;
       if (LIVE_STATUSES.has(copy.status)) {
-        if (!copy.sendTime) {
+        const live = liveSlot(id, copy, now);
+        if (!live) {
           lines.push(() =>
             steps.warn(
               `${label(id)}: ${statusWords(copy, definition)}, but Mailchimp did not say when, so its time was not checked`,
@@ -2561,16 +2661,15 @@ export async function schedule(
           );
           continue;
         }
-        slots.push({
-          id,
-          at: copy.sendTime,
-          source: copy.status as Slot["source"],
-          campaignId: copy.id,
-        });
-        const sendTime = copy.sendTime;
+        slots.push(live);
+        const sendTime = live.at;
         lines.push(() => {
           if (copy.status !== "schedule") {
             steps.info(`${label(id)}: ${statusWords(copy, definition)}`);
+          } else if (goingOutNow(copy, now)) {
+            steps.info(
+              `${label(id)}: going out now (scheduled for ${fmt(sendTime)})`,
+            );
           } else if (plannedAt && sameMinute(sendTime, plannedAt)) {
             steps.ok(
               `${label(id)}: already scheduled for ${fmt(sendTime)}, as planned`,
@@ -2596,24 +2695,32 @@ export async function schedule(
         );
         continue;
       }
-      if (OFFER_EMAIL_IDS.has(id) && !slots.some((slot) => slot.id === "05")) {
-        lines.push(() =>
-          steps.info(
-            `${label(id)}: held until 05 is scheduled (05 waits for the replay link; planned for ${fmt(plannedAt)})`,
-          ),
-        );
-        continue;
+      if (OFFER_EMAIL_IDS.has(id)) {
+        const slot05 = slots.find((slot) => slot.id === "05");
+        if (!slot05) {
+          lines.push(() =>
+            steps.info(
+              `${label(id)}: held until 05 is scheduled (05 waits for the replay link; planned for ${fmt(plannedAt)})`,
+            ),
+          );
+          continue;
+        }
+        if (late05(slot05) && plannedAt.getTime() <= slot05.at.getTime()) {
+          // Held, so 05 and every email that still fits go out in order.
+          lines.push(() =>
+            steps.warn(
+              notAfter05Line(id, plannedAt, slot05.at, true, definition),
+            ),
+          );
+          continue;
+        }
       }
       let at = plannedAt;
       if (plannedAt.getTime() <= lead) {
         if (id !== "05") {
           lines.push(() =>
             steps.warn(
-              `${label(id)}: not scheduled: its time (${fmt(plannedAt)}) has passed or is less than 5 minutes away, so it will not go out${
-                id === "02" && later02Possible
-                  ? "; to send it, choose a later time for email 02 (on the day before the session) in Details, publish, then schedule again"
-                  : ""
-              }`,
+              `${label(id)}: not scheduled: its time (${fmt(plannedAt)}) has passed or is less than 5 minutes away, so it will not go out${laterTimeHint(id)}`,
             ),
           );
           continue;
@@ -2699,9 +2806,34 @@ export async function schedule(
 // ── unschedule ───────────────────────────────────────────────────────────
 
 /**
+ * When 05 was chosen and is no longer scheduled, sending or sent, while 06
+ * or 07 is still scheduled: the warning that they would go without it; else
+ * null. `found` is what Mailchimp holds after the run.
+ */
+function withoutReplayWarning(
+  chosen: readonly CampaignEmailId[],
+  found: ReadonlyMap<CampaignEmailId, readonly CampaignInfo[]>,
+): string | null {
+  if (!chosen.includes("05")) return null;
+  const live05 = (found.get("05") ?? []).some((copy) =>
+    LIVE_STATUSES.has(copy.status),
+  );
+  if (live05) return null;
+  const still = (["06", "07"] as const).filter((id) =>
+    (found.get(id) ?? []).some((copy) => copy.status === "schedule"),
+  );
+  if (still.length === 0) return null;
+  return still.length === 1
+    ? `${still[0]} is still scheduled and would go without 05: unschedule it too, or schedule 05 again`
+    : `${still.join(" and ")} are still scheduled and would go without 05: unschedule them too, or schedule 05 again`;
+}
+
+/**
  * Turns the named emails ("02"–"07") back into drafts when they are
  * scheduled and have not started sending. Every scheduled campaign under
  * the email's title is unscheduled; sending and sent ones are reported.
+ * When 05 is among them and 06 or 07 stays scheduled, a warning says they
+ * would go without 05 (nothing else is unscheduled).
  */
 export async function unschedule(
   event: WebinarEvent,
@@ -2767,6 +2899,8 @@ export async function unschedule(
       steps.ok(
         "unschedule: nothing was scheduled among the emails chosen; nothing was changed",
       );
+      const warning = withoutReplayWarning(chosen, found);
+      if (warning) steps.warn(warning);
       return "done";
     }
     const after = await readSnapshot(client, audienceId, { segments: false });
@@ -2774,22 +2908,91 @@ export async function unschedule(
       const now = after.campaigns.find((item) => item.id === copy.id);
       return !now || now.status !== "save";
     });
+    const warning = withoutReplayWarning(
+      chosen,
+      campaignsByEmail(definition.id, after),
+    );
     if (failures.length > 0) {
       for (const { id } of failures) {
         steps.problem(
           `after unscheduling: ${label(id)}: Mailchimp does not show it as a draft`,
         );
       }
+      if (warning) steps.warn(warning);
       return "failed";
     }
     steps.ok(
       `unschedule: done - ${targets.length} email(s) are drafts again, confirmed by Mailchimp; ${client.counters.writes} change(s) sent`,
     );
+    if (warning) steps.warn(warning);
     return "done";
   });
 }
 
 // ── status ───────────────────────────────────────────────────────────────
+
+/**
+ * status's checks: the schedule's order and window rules (slotFindings)
+ * over the planned emails Mailchimp holds as scheduled, sending or sent, so
+ * a 06 or 07 left scheduled without 05, an email that would go before an
+ * earlier one, or 05 scheduled without the replay link shows up. For the
+ * rest, the plan: a 06 or 07 draft whose planned time is not after 05's
+ * would not be scheduled, so it is named with what to do.
+ */
+function timelineSteps(
+  steps: Steps,
+  campaign: ResolvedCampaign,
+  expected: ReadonlyMap<CampaignEmailId, Expectation>,
+  found: ReadonlyMap<CampaignEmailId, readonly CampaignInfo[]>,
+  planned: ReadonlyMap<CampaignEmailId, Date>,
+  now: Date,
+): void {
+  const definition = campaign.definition;
+  const slots: Slot[] = [];
+  for (const id of CAMPAIGN_EMAIL_IDS) {
+    // 06 and 07 without an offer: reported on their own above.
+    if (!expected.has(id)) continue;
+    for (const copy of found.get(id) ?? []) {
+      if (!LIVE_STATUSES.has(copy.status)) continue;
+      const slot = liveSlot(id, copy, now);
+      if (slot) slots.push(slot);
+      else {
+        steps.warn(
+          `${label(id)}: ${statusWords(copy, definition)}, but Mailchimp did not say when, so its time was not checked`,
+        );
+      }
+    }
+  }
+  for (const finding of slotFindings(slots, campaign, now)) {
+    const line = `${label(finding.id)}: ${finding.message}`;
+    if (finding.level === "problem") steps.problem(line);
+    else steps.warn(line);
+  }
+  const slot05 = slots.find((slot) => slot.id === "05");
+  if (!slot05) return;
+  const planned05 = planned.get("05") ?? null;
+  for (const id of ["06", "07"] as const) {
+    const copies = found.get(id) ?? [];
+    const plannedAt = planned.get(id) ?? null;
+    if (
+      expected.has(id) &&
+      plannedAt !== null &&
+      copies.length === 1 &&
+      copies[0].status === "save" &&
+      plannedAt.getTime() <= slot05.at.getTime()
+    ) {
+      steps.warn(
+        notAfter05Line(
+          id,
+          plannedAt,
+          slot05.at,
+          planned05 !== null && slot05.at.getTime() > planned05.getTime(),
+          definition,
+        ),
+      );
+    }
+  }
+}
 
 /** What Mailchimp holds for one email (status's rows). */
 type MailchimpState = {
@@ -2803,8 +3006,10 @@ type MailchimpState = {
 /**
  * Read-only: one row per campaign email (02–07) for the page's table — its
  * subject, audience, planned time, what it waits for and what Mailchimp
- * holds — and the findings as steps. Where Mailchimp may not be used (or
- * cannot be read), the rows still show the plan, with status "unknown".
+ * holds — and the findings as steps, the schedule's order and window checks
+ * over what Mailchimp holds included (timelineSteps). Where Mailchimp may
+ * not be used (or cannot be read), the rows still show the plan, with
+ * status "unknown".
  * The answer is a MailchimpStatus (its `emails` are always set), declared
  * as MailchimpReport so every operation's answer has one type.
  */
@@ -2944,6 +3149,9 @@ export async function status(
           }
           steps.info(`${label(id)}: ${statusWords(copy, definition)}`);
         }
+      }
+      if (campaign) {
+        timelineSteps(steps, campaign, expected, found, planned, now);
       }
       read.rows = rows;
       steps.ok("status: read from Mailchimp; nothing was changed");

@@ -16,9 +16,11 @@ import {
 import { SITE_URL } from "@/lib/site";
 import { cn } from "@/lib/utils";
 import {
+  hasNoLiveWebinar,
   loadCampaignContext,
   type CampaignContext,
 } from "@/lib/webinar-campaign/event-source";
+import { readManagerAccess } from "@/lib/webinar-campaign/manager";
 import { MANAGER_COPY } from "@/lib/webinar-campaign/manager-copy";
 import { REPORT_COPY } from "@/lib/webinar-campaign/report-copy";
 import {
@@ -96,6 +98,19 @@ export default async function ReportPage({
     fetch,
     now: () => new Date(),
   });
+  // W3: in manager mode with no live webinar there is no campaign to report
+  // on. Signed in, say so (with the way to the manager) and read nothing;
+  // signed out or switched off, loadReport answers as always, reading nothing.
+  if (
+    hasNoLiveWebinar(context) &&
+    readManagerAccess(
+      context.settings,
+      requestHeaders.get("cookie"),
+      new Date(),
+    ).kind === "signed-in"
+  ) {
+    return <NoLiveWebinar />;
+  }
   const state = await loadReport(
     reportDeps(context),
     requestHeaders.get("cookie"),
@@ -187,6 +202,33 @@ function SwitchedOff() {
         <h1 className="text-2xl leading-tight font-extrabold sm:text-3xl">
           {REPORT_COPY.off.heading}
         </h1>
+      </div>
+    </Shell>
+  );
+}
+
+/** W3, manager mode with no live webinar: no numbers, the way to the manager. */
+function NoLiveWebinar() {
+  return (
+    <Shell>
+      <Eyebrow />
+      <div className="border-border bg-card mt-6 rounded-xl border p-6 sm:p-8">
+        <h1 className="text-2xl leading-tight font-extrabold sm:text-3xl">
+          {MANAGER_COPY.report.noLiveHeading}
+        </h1>
+        <p className="text-muted-foreground mt-3 leading-relaxed">
+          {MANAGER_COPY.report.noLiveBody}
+        </p>
+      </div>
+      <div className="mt-8 flex flex-wrap items-center gap-3">
+        <a href="/report/webinar" className={SECONDARY_CTA_CLASS}>
+          {MANAGER_COPY.report.manageLink}
+        </a>
+        <form method="post" action={LOGOUT_ACTION}>
+          <button type="submit" className={SECONDARY_CTA_CLASS}>
+            {REPORT_COPY.actions.signOut}
+          </button>
+        </form>
       </div>
     </Shell>
   );

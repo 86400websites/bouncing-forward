@@ -95,6 +95,16 @@ export function isManagerMode(env: Env): boolean {
   return typeof value === "string" && value.trim().toLowerCase() === "on";
 }
 
+/**
+ * Manager mode without a live published webinar (switched off, never
+ * published, or not available). Its context carries event.ts's definition
+ * for shapes only, so the report must neither read nor reset by it: /report
+ * says no webinar is live, and "start again" is refused (review, 2 Dec).
+ */
+export function hasNoLiveWebinar(context: CampaignContext): boolean {
+  return context.mode === "manager" && context.config.kind !== "ready";
+}
+
 // ── The contexts ────────────────────────────────────────────────────────
 
 /** W1/W2 exactly: event.ts, CAMPAIGN and the environment as it is. */

@@ -1488,8 +1488,11 @@ test("W3 §3a constants: version 1, one session 'main', the offer at /premium; t
   assert.deepEqual(Object.keys(page).sort(), [...PAGE_WORD_KEYS].sort());
   assert.equal(page.headline, 90);
   assert.equal(page.subheadline, 240);
+  // The host's name also fills email 07's subject ("One last note from
+  // {host}"), capped at 150 characters (review, 2 Dec 2026).
+  assert.equal(page.host, 80);
   for (const key of PAGE_WORD_KEYS) {
-    if (key !== "headline" && key !== "subheadline") {
+    if (key !== "headline" && key !== "subheadline" && key !== "host") {
       assert.equal(page[key], 200, key);
     }
   }
@@ -2539,11 +2542,64 @@ test("W3 §3a emails 05, 06 and 07 at the owner's own times (empty = planned): q
     ),
     [{ field: "offerEndsDate", message: TEXT.offerAfterSession }],
   );
-  // The planned times alone are not checked here (as before): an offer that
-  // ends before 06's planned day is the schedule's to report.
+  // With an offer end, an email left empty is held to the deadline and the
+  // order at its planned time too (review, 2 Dec 2026: otherwise Schedule
+  // refused the whole run, 05 included). An offer ending on Fri 9 Jan puts
+  // 06's planned Sun 11 Jan after it: 06 asks for a time. 07 (planned for
+  // the 9th) is not named as well: setting 06 settles it.
   assert.deepEqual(
     problemsOf(set({ offerEndsDate: "2099-01-09", offerEndsTime: "23:59" })),
+    [
+      {
+        field: "email06At",
+        message: fill(TEXT.plannedAfterOfferEnd, {
+          email: "06",
+          when: "Sun 11 Jan at 09:00",
+          end: "Fri 9 Jan at 23:59",
+        }),
+      },
+    ],
+  );
+  assert.deepEqual(
+    problemsOf(
+      set({
+        offerEndsDate: "2099-01-09",
+        offerEndsTime: "23:59",
+        email06At: "2099-01-08T12:00",
+      }),
+    ),
     [],
+    "06 after 05's planned 09:00 on the 8th and before the end; 07 at its planned 09:00 on the 9th",
+  );
+  // Two planned emails out of order: an offer ending at 23:59 on the 11th
+  // makes the 11th 07's planned day, the same 09:00 as 06's.
+  assert.deepEqual(
+    problemsOf(set({ offerEndsDate: "2099-01-11", offerEndsTime: "23:59" })),
+    [
+      {
+        field: "email07At",
+        message: fill(TEXT.plannedNotAfterPrevious, {
+          email: "07",
+          when: "Sun 11 Jan at 09:00",
+          previous: "06",
+          previousWhen: "Sun 11 Jan at 09:00",
+        }),
+      },
+    ],
+  );
+  // A morning deadline: 07's planned 09:00 on the last open day is too late.
+  assert.deepEqual(
+    problemsOf(set({ offerEndsDate: "2099-01-12", offerEndsTime: "08:00" })),
+    [
+      {
+        field: "email07At",
+        message: fill(TEXT.plannedAfterOfferEnd, {
+          email: "07",
+          when: "Mon 12 Jan at 09:00",
+          end: "Mon 12 Jan at 08:00",
+        }),
+      },
+    ],
   );
 
   // A draft saved before these fields existed reads them as planned ("").
@@ -2557,6 +2613,45 @@ test("W3 §3a emails 05, 06 and 07 at the owner's own times (empty = planned): q
     ["", "", ""],
     "draftFromEvent: the planned times",
   );
+});
+
+test("W3 §3a the replay link is never a meeting's joining link (security review, 2 Dec 2026): the Zoom link itself and any /j/, /w/, /s/, /wc/ or /my/ link are refused; a recording's share link is fine", () => {
+  // The public replay page prints the replay link, and a joining link may
+  // carry the meeting's passcode.
+  for (const replayUrl of [
+    ZOOM,
+    "https://us02web.zoom.us/j/12345678901?pwd=abc",
+    "https://zoom.us/w/12345678901",
+    "https://zoom.us/s/12345678901",
+    "https://zoom.us/wc/join/12345678901",
+    "https://zoom.us/my/heather",
+  ]) {
+    assert.deepEqual(
+      problemsOf(
+        withDraft((d) => {
+          d.replayUrl = replayUrl;
+        }),
+      ),
+      [{ field: "replayUrl", message: TEXT.replayIsJoinLink }],
+      replayUrl,
+    );
+  }
+  for (const replayUrl of [
+    "https://zoom.us/rec/share/AbC123xyz",
+    "https://us02web.zoom.us/rec/play/AbC123xyz",
+    "https://www.youtube.com/watch?v=abc123",
+    "https://vimeo.com/123456",
+  ]) {
+    assert.deepEqual(
+      problemsOf(
+        withDraft((d) => {
+          d.replayUrl = replayUrl;
+        }),
+      ),
+      [],
+      replayUrl,
+    );
+  }
 });
 
 test("W3 §3a W1's own check surfaces: an offer that ends before the webinar ends is named at the offer's end date", () => {
@@ -2577,14 +2672,17 @@ test("W3 §3a W1's own check surfaces: an offer that ends before the webinar end
       `${date} ${time}`,
     );
   }
+  // One minute after the end: W1's check passes. The planned 05 (the next
+  // morning) and 06 now fall after this offer's end, so they ask for times
+  // (review, 2 Dec 2026); 07 is settled by fixing 06.
   assert.deepEqual(
     problemsOf(
       withDraft((d) => {
         d.offerEndsDate = "2099-01-07";
         d.offerEndsTime = "09:01";
       }),
-    ),
-    [],
+    ).map((problem) => problem.field),
+    ["email05At", "email06At"],
   );
 });
 
@@ -4532,6 +4630,89 @@ test("W3 §3c wiring, manager mode: /report and /report/start-again read the pub
   assert.equal(w.counts.load + w.counts.with, 0);
 });
 
+test("W3 §3c wiring, manager mode with NO live webinar (regression, review 2 Dec 2026): /report says so and reads no numbers; start again goes back to /report; the reset is refused; sign-in still works", async () => {
+  // Before the fix, a switched-off manager's context carried event.ts's
+  // campaign "for shapes only", and /report read and could reset THAT
+  // webinar's numbers under a headline the owner could not tell apart.
+  const store = fakeStore({
+    summaries: {
+      [CAMPAIGN.id]: {
+        visits: { instagram: 3 },
+        registrations: { instagram: 2 },
+        people: 2,
+        marker: "17.4.2.2",
+      },
+    },
+  });
+  let cookie;
+  const w = routeWorld({
+    store,
+    mocks: {
+      "next/headers": {
+        headers: async () =>
+          new Headers(cookie === undefined ? {} : { cookie }),
+      },
+      "next/navigation": {
+        redirect: (to) => {
+          throw Object.assign(new Error("NEXT_REDIRECT"), { redirectTo: to });
+        },
+      },
+    },
+  });
+  assert.equal(store.state.current, null, "nothing published: no live webinar");
+  const params = { searchParams: Promise.resolve({}) };
+  const reportPage = w.L("app/report/page.tsx");
+
+  cookie = liveCookie();
+  const html = renderToStaticMarkup(
+    await w.request(() => reportPage.default(params)),
+  );
+  OUTPUTS.push(html);
+  assert.ok(textOf(html).includes(MANAGER_COPY.report.noLiveHeading));
+  assert.ok(textOf(html).includes(MANAGER_COPY.report.noLiveBody));
+  assert.ok(hasTag(html, "a", { href: "/report/webinar" }));
+  assert.ok(hasTag(html, "form", { method: "post", action: "/report/logout" }));
+  assert.ok(!html.includes(EVENT.page.headline), "not event.ts's webinar");
+  assert.equal(store.count("webinar_report_summary"), 0, "no numbers read");
+
+  cookie = undefined;
+  const signedOut = renderToStaticMarkup(
+    await w.request(() => reportPage.default(params)),
+  );
+  assert.ok(
+    hasTag(signedOut, "form", { method: "post", action: "/report/login" }),
+    "the sign-in still shows, so the owner can reach the manager",
+  );
+
+  cookie = liveCookie();
+  const startPage = w.L("app/report/start-again/page.tsx");
+  await assert.rejects(
+    w.request(() => startPage.default(params)),
+    (error) => error.redirectTo === "/report",
+  );
+  const resetRoute = w.L("app/report/reset/route.ts");
+  const refused = await snap(
+    await w.request(() =>
+      resetRoute.POST(
+        formRequest(
+          "/report/reset",
+          form({
+            confirm: "yes",
+            password: PASSWORD,
+            campaign: CAMPAIGN.id,
+            marker: "17.4.2.2",
+          }),
+          { cookie: liveCookie() },
+        ),
+      ),
+    ),
+  );
+  assert.equal(refused.status, 303);
+  assert.equal(refused.location, "/report");
+  assert.equal(store.count("webinar_report_reset"), 0, "nothing reset");
+  assert.ok(store.reports.has(CAMPAIGN.id), "event.ts's numbers untouched");
+});
+
 test("W3 §3c wiring, classic mode: the same entry points answer from the environment as before — other methods and pages synchronously — and never read the store", async () => {
   const noNetwork = () => {
     throw new Error("no network in classic mode");
@@ -6178,6 +6359,52 @@ test("W3 clear (regression): showing an older webinar (?event=) never offers —
   );
 });
 
+test("W3 clear (regression, security review 2 Dec): the server clears only the webinar the page offers — a made-up 'shown' webinar, or any other published one, is refused", async () => {
+  // Found by the security review (fakes only): with one published, live
+  // webinar and nothing later, a request naming a "shown" webinar that does
+  // not exist (any id later than the live one) cleared the live webinar's
+  // numbers, because the action trusted the form's pairing.
+  const store = fakeStore({
+    summaries: { [DRAFT_ID]: PREVIOUS_SUMMARY },
+  });
+  const w = await published(FULL_ENV, { store });
+  for (const working of ["webinar-9999-12-31", "webinar-2099-02-10"]) {
+    assert.deepEqual(
+      await w.run("clearPreviousNumbersAction", {
+        event: DRAFT_ID,
+        working,
+        marker: "17.4.2.2",
+        confirm: "yes",
+      }),
+      refusedWith(M.errors.invalidRequest),
+      working,
+    );
+  }
+  assert.equal(store.count("webinar_report_reset"), 0, "no reset requested");
+  assert.ok(store.reports.has(DRAFT_ID), "the live webinar's numbers stay");
+
+  // With a real newer draft shown, the page offers the live webinar, and
+  // only that one: an older published webinar is refused too.
+  await w.run("startNewWebinarAction", {
+    source: DRAFT_ID,
+    date: "2099-02-03",
+    time: "08:00",
+    zoomUrl: "",
+  });
+  assert.equal((await w.view()).clear.eventId, DRAFT_ID);
+  assert.deepEqual(
+    await w.run("clearPreviousNumbersAction", {
+      event: "webinar-2099-01-01",
+      working: NEXT_ID,
+      marker: "17.4.2.2",
+      confirm: "yes",
+    }),
+    refusedWith(M.errors.invalidRequest),
+    "not the webinar the page offers",
+  );
+  assert.equal(store.count("webinar_report_reset"), 0);
+});
+
 test("W3 §3f switch off: behind a tick; then no current webinar, this instance's site dormant at once; the webinar itself stays", async () => {
   const w = await published(FULL_ENV);
   assert.equal((await w.site()).config.kind, "ready");
@@ -6814,7 +7041,7 @@ test("W3 §3f landing body: /conversation's open state is LandingBody itself (th
   );
   assert.equal(liveHtml, pageHtml, "the live page is exactly the landing body");
   const previewHtml = renderToStaticMarkup(
-    React.createElement(LandingBody, { view, preview: true }),
+    React.createElement(LandingBody, { view, previewNote: SEAT_PREVIEW_NOTE }),
   );
   OUTPUTS.push(liveHtml, previewHtml);
   assert.match(previewHtml, /<button type="submit" disabled=""/);
@@ -6828,6 +7055,22 @@ test("W3 §3f landing body: /conversation's open state is LandingBody itself (th
     "only the form differs",
   );
   assert.equal(SEAT_PREVIEW_NOTE, M.preview.formNote);
+  // The note comes in as a prop: the public form (a client component on
+  // /conversation) never imports the manager's words (review, 2 Dec 2026),
+  // and the preview page hands it the manager's preview note.
+  const seatFormSource = readFileSync(
+    new URL("app/conversation/seat-form.tsx", SRC),
+    "utf8",
+  );
+  assert.doesNotMatch(seatFormSource, /manager-copy/);
+  const previewSource = readFileSync(
+    new URL("app/report/webinar/preview/page.tsx", SRC),
+    "utf8",
+  );
+  assert.match(
+    previewSource,
+    /previewNote=\{MANAGER_COPY\.preview\.formNote\}/,
+  );
 });
 
 // ── §3f the copy mirror ─────────────────────────────────────────────────────

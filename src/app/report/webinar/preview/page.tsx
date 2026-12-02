@@ -88,7 +88,10 @@ export default async function WebinarPreviewPage({
       </section>
 
       {preview.landing ? (
-        <LandingBody view={preview.landing} preview />
+        <LandingBody
+          view={preview.landing}
+          previewNote={MANAGER_COPY.preview.formNote}
+        />
       ) : (
         <Problems
           heading={MANAGER_COPY.preview.pageProblems}

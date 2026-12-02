@@ -1576,8 +1576,9 @@ export function switchOffAction(
 }
 
 /**
- * W2's reset for an earlier webinar: the owner's tick, a webinar that was
- * published and is EARLIER than the one the page shows, and the period
+ * W2's reset for an earlier webinar: the owner's tick, exactly the webinar
+ * the page offers (previousOf the shown one, which must itself be a listed
+ * webinar: the server never trusts the form's own pairing), and the period
  * marker the page showed (a newer visit or sign-up since makes it "stale").
  */
 export function clearPreviousNumbersAction(
@@ -1602,9 +1603,13 @@ export function clearPreviousNumbersAction(
     }
     const list = await readList(store);
     if (list === null) return storeReadFailed();
-    // Only a published webinar, and (checked above) one EARLIER than the
-    // shown one: an older page can never clear a later webinar's numbers.
-    if (!list.some((item) => item.eventId === eventId && item.hasPublished)) {
+    // The shown webinar must be a real one, and the webinar cleared must be
+    // the one the page offers for it: the newest published webinar earlier
+    // than it. So no form value can reach the live or a later webinar.
+    if (
+      !list.some((item) => item.eventId === working) ||
+      previousOf(list, working) !== eventId
+    ) {
       return invalidRequest();
     }
     const result = await resetPeriod(

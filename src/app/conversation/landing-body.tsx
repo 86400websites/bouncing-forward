@@ -15,8 +15,10 @@ import { SeatForm } from "./seat-form";
  * closing call. /conversation renders it while registration is open (with
  * W2's arrival counter beside it, which stays in page.tsx and renders
  * nothing); the Webinar Manager's preview (/report/webinar/preview) renders
- * it from a saved draft with `preview`: the seat form's submit is disabled
- * and says so, and nothing is counted (no arrival counter there).
+ * it from a saved draft with `previewNote`: the seat form's submit is
+ * disabled and shows that note, and nothing is counted (no arrival counter
+ * there). The note is a prop, so the public page never ships the manager's
+ * words in its script.
  *
  * Server component: every word comes from the view (view.ts); only the seat
  * form runs in the browser, with the view's client-safe values.
@@ -26,10 +28,11 @@ export type OpenLandingView = Extract<LandingView, { kind: "open" }>;
 
 export function LandingBody({
   view,
-  preview = false,
+  previewNote,
 }: {
   view: OpenLandingView;
-  preview?: boolean;
+  /** The manager's preview: the note under the seat form's disabled button. */
+  previewNote?: string;
 }) {
   return (
     <>
@@ -49,7 +52,7 @@ export function LandingBody({
           </SlideUp>
           <FadeIn className="lg:col-span-5 lg:col-start-8 lg:row-span-2 lg:row-start-1">
             <div className="lg:sticky lg:top-24">
-              <SeatForm view={view.seat} preview={preview} />
+              <SeatForm view={view.seat} previewNote={previewNote} />
             </div>
           </FadeIn>
           {/* Static, not faded in: below the fold on phones, and too

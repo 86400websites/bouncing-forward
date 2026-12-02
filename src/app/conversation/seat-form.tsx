@@ -11,7 +11,6 @@ import {
 import { cn } from "@/lib/utils";
 import { readTabSource } from "@/lib/webinar-campaign/arrival-tab";
 import { COPY, fill } from "@/lib/webinar-campaign/copy";
-import { SEAT_PREVIEW_NOTE } from "@/lib/webinar-campaign/manager-copy";
 import type { SeatFormView, SessionView } from "@/lib/webinar-campaign/view";
 import {
   AnchorCta,
@@ -44,8 +43,10 @@ import {
  * calendar file) and Google Calendar, whose entry also carries the BF
  * joining link — never a meeting address. W2: the body also carries the
  * tab's source key when one is stored (arrival-tab.ts), and only the key.
- * W3: with `preview` (the Webinar Manager's preview of a draft) the submit
- * button is disabled, a one-line note says so, and nothing is ever sent.
+ * W3: with `previewNote` (the Webinar Manager's preview of a draft) the
+ * submit button is disabled, that one-line note says so, and nothing is ever
+ * sent. The note comes in as a prop, so the public form never imports the
+ * manager's words (which would ship them in /conversation's script).
  */
 
 type Values = {
@@ -131,11 +132,13 @@ function focusId(
 
 export function SeatForm({
   view,
-  preview = false,
+  previewNote,
 }: {
   view: SeatFormView;
-  preview?: boolean;
+  /** The manager's preview: its note, shown under the disabled button. */
+  previewNote?: string;
 }) {
+  const preview = previewNote !== undefined;
   const [values, setValues] = useState<Values>(() => ({
     firstName: "",
     lastName: "",
@@ -403,7 +406,7 @@ export function SeatForm({
             {view.recording}
           </p>
           {preview ? (
-            <PreviewSubmit label={view.submit} />
+            <PreviewSubmit label={view.submit} note={previewNote ?? ""} />
           ) : (
             <SubmitButton
               sending={sending}
@@ -422,7 +425,7 @@ export function SeatForm({
  * The manager's preview: the same button, disabled (so neither a click nor
  * the Enter key can submit), and a one-line note saying so.
  */
-function PreviewSubmit({ label }: { label: string }) {
+function PreviewSubmit({ label, note }: { label: string; note: string }) {
   return (
     <>
       <button
@@ -433,7 +436,7 @@ function PreviewSubmit({ label }: { label: string }) {
         {label}
       </button>
       <p className="text-muted-foreground mt-3 text-sm leading-relaxed">
-        {SEAT_PREVIEW_NOTE}
+        {note}
       </p>
     </>
   );

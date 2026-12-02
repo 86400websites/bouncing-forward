@@ -1,10 +1,12 @@
 import {
+  hasNoLiveWebinar,
   loadCampaignContext,
   type CampaignContext,
 } from "@/lib/webinar-campaign/event-source";
 import {
   handleReportOtherMethod,
   handleReportReset,
+  REPORT_PATH,
   type ReportDeps,
 } from "@/lib/webinar-campaign/report-handlers";
 
@@ -42,6 +44,19 @@ export async function POST(request: Request): Promise<Response> {
     fetch,
     now: () => new Date(),
   });
+  // W3: manager mode with no live webinar has no campaign to reset (its
+  // context carries event.ts's id for shapes only): back to /report, which
+  // says so. Nothing is read or written.
+  if (hasNoLiveWebinar(context)) {
+    return new Response(null, {
+      status: 303,
+      headers: {
+        Location: REPORT_PATH,
+        "Cache-Control": "private, no-store",
+        "X-Robots-Tag": "noindex, nofollow",
+      },
+    });
+  }
   return handleReportReset(request, deps(context));
 }
 

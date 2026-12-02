@@ -1003,6 +1003,14 @@ Mailchimp’s step-by-step lines from
 
 > Manage the webinar →
 
+#### report.noLiveHeading
+
+> No webinar is live right now.
+
+#### report.noLiveBody
+
+> The report shows the live webinar’s numbers, so there’s nothing to show until you publish one in the manager. An earlier webinar’s numbers can be cleared there too.
+
 ### errors
 
 #### errors.signedOut
