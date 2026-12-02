@@ -12,8 +12,9 @@ _Last updated: 2 December 2026 (sprint W3 — webinar manager, built, PR #60; sp
   uses a compressed schedule (02 Thu 3 Dec 18:00; 03 07:00; 04 08:00; 05 11:00;
   06 13:00; 07 15:00 SAST on Fri 4 Dec), so the page also takes the owner's own
   send times for 05, 06 and 07 (03 and 04 stay tied to the start).
-- Built on `claude/w3-webinar-manager`: commit `5f9b76c` on W2's `5c9bf6a`; PR
-  #60 is stacked on W2's PR #58. Sprint record:
+- Built on `claude/w3-webinar-manager`: the manager `5f9b76c` plus three
+  review-fix rounds (`2087f69`, `42d7269`, `1f6b40d`) on W2's `5c9bf6a`; PR #60 is
+  stacked on W2's PR #58. Sprint record:
   `docs/sprint-prompts/W3-webinar-manager.md`; runbook:
   `docs/WEBINAR-CAMPAIGN.md` §22.
 - It ships switched off: with `BF_WEBINAR_MANAGER` unset the site is W1 + W2
@@ -23,10 +24,12 @@ _Last updated: 2 December 2026 (sprint W3 — webinar manager, built, PR #60; sp
   `supabase-dev` MCP on 2 Dec and proven there, **56 PASS / 0 FAIL**
   (`docs/test-reports/2026-12-02-w3-test-sql-proof.md`). **Not applied to
   PROD** (the owner's step, after the review; then Claude verifies read-only).
-- Checks at `5f9b76c` (Windows, Node 24): typecheck, lint, format, unit tests
-  **358/358**, build, the email-templates check, gitleaks over the full
-  history (no leaks). Code Check and the Preview of the head: see
-  `docs/code-reviews/W3-webinar-manager-review.md`.
+- Checks at `1f6b40d` (Windows, Node 24, and Code Check run 46901863202 on
+  Node 20): typecheck, lint, format, unit tests **373/373**, build, the
+  email-templates check, gitleaks over the full history (no leaks). Before
+  that: three builder reviews and a five-lens verification, all findings
+  fixed or recorded (sprint record). Preview of the head and the review
+  target: `docs/code-reviews/W3-webinar-manager-review.md`.
 - PROPOSED, awaiting the owner: the manager's own words
   (`docs/content/page-copy/webinar-manager.md`) and feature lines WB-025…WB-032
   (`docs/test-reports/2026-12-02-w3-feature-lines-proposed.md`).
