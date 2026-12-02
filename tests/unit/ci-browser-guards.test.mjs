@@ -49,12 +49,44 @@ test("login refuses an unexpected document before accessing either credential fi
   const { submitLogin } = harness("auth");
   const page = {
     goto: async (url) => assert.equal(url, origin + "/login"),
-    evaluate: async (check, args) =>
+    waitForFunction: async (check, args) =>
       runInNewContext("(" + check.toString() + ")(args)", {
         args,
         location: new URL("https://other.example.test/login"),
       }),
     locator: () => assert.fail("No credential field may be accessed"),
+  };
+  await assert.rejects(
+    submitLogin(page, { email: "unused", password: "unused" }),
+    /unexpected page/,
+  );
+});
+
+test("login waits for the form, then revalidates the document before entering credentials", async () => {
+  const { submitLogin } = harness("auth");
+  let ready = false;
+  const page = {
+    goto: async () => {},
+    waitForFunction: async (check, expected) => {
+      const probe = (form) =>
+        runInNewContext("(" + check.toString() + ")(expected)", {
+          expected,
+          location: new URL(origin + "/login"),
+          document: { querySelector: () => (form ? { form } : null) },
+        });
+      assert.equal(probe(null), false);
+      assert.equal(probe({}), true);
+      ready = true;
+    },
+    evaluate: async (check, args) => {
+      assert.equal(ready, true);
+      return runInNewContext("(" + check.toString() + ")(args)", {
+        args,
+        location: new URL("https://other.example.test/login"),
+      });
+    },
+    locator: () =>
+      assert.fail("No credential field may be accessed after navigation"),
   };
   await assert.rejects(
     submitLogin(page, { email: "unused", password: "unused" }),

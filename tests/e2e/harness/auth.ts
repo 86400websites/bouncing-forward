@@ -62,6 +62,19 @@ export async function submitLogin(
   await page.goto(
     new URL(premium ? "/login?intent=premium" : "/login", origin).href,
   );
+  // The login form renders inside Suspense. Wait for it on the verified login page
+  // before binding this specific document and form for credential entry.
+  await page.waitForFunction(
+    (origin) => {
+      if (location.origin !== origin || location.pathname !== "/login")
+        throw new Error("Fixture login reached an unexpected page.");
+      return Boolean(
+        document.querySelector<HTMLInputElement>("#current-password")?.form,
+      );
+    },
+    origin,
+    { timeout: 30_000 },
+  );
   // Scope every locator to this verified document. Navigation invalidates the
   // marker, even if the destination happens to use identical field names.
   await page.evaluate(

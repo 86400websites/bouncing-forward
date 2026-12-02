@@ -79,3 +79,19 @@ Reviewed head `17e2af0b40552e7c060f5c93172e27ad170ac448`
 Merge base `de9d7d031bcb4437844755a043f11a57c89e769d` · Reviewed head `39052079d9489e585b409b7a07d67c41decc2c3a`
 
 **APPROVE**
+
+## Independent review of the PR and live Mailchimp suites
+
+**CI1 independent review · PR #57**
+
+**No findings.** The reviewed commit is eligible for both the hosted PR regression and the real Mailchimp check. Keep the existing Stripe sandbox webhook and its branch in place.
+
+- Verified the 34-file pinned range and all 13 files changed since the prior approval. The PR suite checks newsletter behavior, candidate checkout, signed fulfilment, and PDF access. The daily suite verifies real newsletter signup, Stripe sandbox delivery, and premium tagging against the pinned receiver Preview.
+- Confirmed that the receiver commit is already in the merge base. The workflow verifies the branch, Vercel project, deployment, and commit before using fixture credentials. Only the live suite receives Mailchimp credentials.
+- Confirmed that the merge verifier requires the latest trusted live run to have succeeded within 36 hours, including its named job. A newer pending or failed run blocks merge. The focused verdict test, JavaScript syntax checks, and `git diff --check` passed independently.
+
+**Merge remains pending.** The previous newsletter and premium-tag failures still require fresh hosted evidence. Require green Code Check and Preview regression results for this head, a green live Mailchimp run, and a passing `node tests/e2e/tools/close-ci.mjs 57` immediately before merging.
+
+Merge base `de9d7d031bcb4437844755a043f11a57c89e769d` · Reviewed head `ec003c4dbc3d0200bfc34883745a4c0e3f864a38`
+
+**APPROVE**
