@@ -872,19 +872,29 @@ function readLaterSends(
       return fill(TEXT.sendBeforeOfferEnd, { email, end: wallLabel(offerEnd) });
     }
     const index = order.indexOf(email);
-    const previous = index > 0 ? order[index - 1] : null;
-    if (previous !== null) {
+    // The email before it; an earlier PLANNED email at or past the offer's
+    // end is stepped over, as plannedBroken does (that one has its own
+    // message, and following "choose a later time" against its impossible
+    // planned time could never work: verification, 2 Dec 2026).
+    for (let i = index - 1; i >= 0; i -= 1) {
+      const previous = order[i];
       const { time, planned } = emails[previous];
-      if (time.kind === "set" && at <= time.at) {
-        return fill(TEXT.sendAfterChosen, { email, previous });
+      if (time.kind === "set") {
+        if (at <= time.at) {
+          return fill(TEXT.sendAfterChosen, { email, previous });
+        }
+        break;
       }
-      if (time.kind === "planned" && planned !== null && at <= planned) {
+      if (time.kind !== "planned" || planned === null) break;
+      if (offerEnd !== null && planned >= offerEnd) continue;
+      if (at <= planned) {
         return fill(TEXT.sendAfterPlanned, {
           email,
           previous,
           when: wallLabel(planned),
         });
       }
+      break;
     }
     const next = index < order.length - 1 ? order[index + 1] : null;
     if (next !== null && offerEnd !== null) {

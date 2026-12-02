@@ -2348,8 +2348,15 @@ function notAfter05Line(
   const definition = campaign.definition;
   const head = `${label(id)}: not scheduled: its time (${when(at, definition)}) is not after 05's ${moved ? "new " : ""}time (${when(at05, definition)})`;
   const ends = campaign.offer ? campaign.offer.endsAt : null;
+  // The first quarter hour a new time could take: after 05's time AND at
+  // least the scheduling lead from now (verification, 2 Dec: measured from
+  // 05 alone, it still advised a later time once the offer had ended).
   const firstLater =
-    Math.floor(at05.getTime() / QUARTER_MS) * QUARTER_MS + QUARTER_MS;
+    Math.floor(
+      Math.max(at05.getTime(), now.getTime() + SCHEDULE_LEAD_MS) / QUARTER_MS,
+    ) *
+      QUARTER_MS +
+    QUARTER_MS;
   if (ends && firstLater >= ends.getTime()) {
     return ends.getTime() <= now.getTime()
       ? `${head}, and the offer has ended (${when(ends, definition)}), so it will not go out`
@@ -2509,12 +2516,18 @@ function slotFindings(
   for (const after of ordered) {
     if (before !== null && after.at.getTime() <= before.at.getTime()) {
       if (gone(after) && !gone(before)) {
-        // It went out first and nothing can change it now; the earlier one
-        // still goes, and the next email must still follow the earlier one.
+        // It went out first and nothing can change it now; it does not hold
+        // the earlier one back, and the next email must still follow the
+        // earlier one. Only an earlier one Mailchimp already holds as
+        // scheduled is said to "still go" at its time: a new one is
+        // scheduled only if the run is not refused for another reason.
         findings.push({
           level: "warn",
           id: before.id,
-          message: `${label(after.id)} already went out at ${fmt(after.at)}, before ${label(before.id)}; ${before.id} still goes at ${fmt(before.at)}`,
+          message:
+            before.source === "schedule"
+              ? `${label(after.id)} already went out at ${fmt(after.at)}, before ${label(before.id)}; ${before.id} still goes at ${fmt(before.at)}`
+              : `${label(after.id)} already went out at ${fmt(after.at)}, before ${label(before.id)}; that does not hold ${before.id} back`,
         });
         continue;
       }

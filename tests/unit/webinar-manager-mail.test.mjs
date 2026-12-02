@@ -3473,6 +3473,10 @@ test("§3e Friday, the replay saved late (12:50: 05 at 13:15, 06 held, 07 at 15:
 test("§3e Friday, 05 unscheduled alone at 10:15 and 06 gone out at 13:00 without it: 06 no longer holds 05 back (a warning; 05 goes at the next quarter hour, and status agrees); 07 merely scheduled before 05's new time still refuses the run; once 07 has gone too, 05 still goes", async () => {
   const goneBefore05 = (id, time, time05) =>
     `05 Replay and offer: ${id} ${id === "06" ? "Your questions answered" : "Last day"} already went out at ${time}, before 05 Replay and offer; 05 still goes at ${time05}`;
+  // 05 still to be scheduled in this run: the warning claims no time for it
+  // (verification, 2 Dec: a refused run left 05 a draft).
+  const goneNoHold = (id, time) =>
+    `05 Replay and offer: ${id} ${id === "06" ? "Your questions answered" : "Last day"} already went out at ${time}, before 05 Replay and offer; that does not hold 05 back`;
   const followsUp = (id, time05) =>
     `${id} ${id === "06" ? "Your questions answered" : "Last day"}: it follows up on 05's replay and offer, so 05 must go out before it, but 05's time is ${time05} (it has gone out, so nothing can change it now)`;
   /** The Friday plan scheduled at 09:30; 05 unscheduled at 10:15; 06 sent at 13:00. */
@@ -3516,7 +3520,7 @@ test("§3e Friday, 05 unscheduled alone at 10:15 and 06 gone out at 13:00 withou
   assert.deepEqual(levels(report, "problem"), []);
   assert.deepEqual(levels(report, "warn"), [
     followsUp("06", t1345),
-    goneBefore05("06", fri("13:00", "16:30"), t1345),
+    goneNoHold("06", fri("13:00", "16:30")),
   ]);
   const status = await runOp(fake, () =>
     mm.status(MC_EVENT, LIVE_REPLAY, fridayDeps(fake, "13:25")),
@@ -3545,7 +3549,7 @@ test("§3e Friday, 05 unscheduled alone at 10:15 and 06 gone out at 13:00 withou
   ]);
   assert.deepEqual(levels(refused, "warn"), [
     followsUp("06", t1515),
-    goneBefore05("06", fri("13:00", "16:30"), t1515),
+    goneNoHold("06", fri("13:00", "16:30")),
   ]);
   // 07 went out at 15:00 too: at 15:20 neither holds 05 back.
   later.fake.base.markSent(later.ids["07"]);
@@ -3572,8 +3576,8 @@ test("§3e Friday, 05 unscheduled alone at 10:15 and 06 gone out at 13:00 withou
   assert.deepEqual(levels(last.report, "warn"), [
     followsUp("06", t1545),
     followsUp("07", t1545),
-    goneBefore05("06", fri("13:00", "16:30"), t1545),
-    goneBefore05("07", fri("15:00", "18:30"), t1545),
+    goneNoHold("06", fri("13:00", "16:30")),
+    goneNoHold("07", fri("15:00", "18:30")),
   ]);
 });
 
@@ -3704,6 +3708,61 @@ test("§3e 02–04 sent, 05–07 drafts at their planned times, the replay saved
     assert.equal(status.report.outcome, "done", allText(status.report));
     assert.deepEqual(levels(status.report, "problem"), [], iso);
     assert.deepEqual(levels(status.report, "warn"), lines, iso);
+  }
+});
+
+test("§3e the hold line checks the clock (verification, 2 Dec 2026): a 06 held by a late 05 says 'choose a later time' only while a quarter hour still fits before the offer ends — not at Wed 23:50, nor once the offer has ended", async () => {
+  // Friday: the replay saved late, Schedule at 12:50 → 05 at 13:15, 06
+  // (13:00) held, 07 at 15:00; then 05 and 07 go out.
+  const { fake, ids } = await fridayAfterWebinar();
+  const late = await mm.schedule(
+    MC_EVENT,
+    LIVE_REPLAY,
+    deps(fake, FRIDAY_OWN),
+    friday("12:50"),
+  );
+  assert.equal(late.outcome, "done", allText(late));
+  fake.base.markSent(ids["05"]);
+  fake.base.markSent(ids["07"]);
+  const ends =
+    "Wednesday 9 December 2026 23:59 SAST (Thursday 10 December 2026 03:29 IST)";
+  const opening = `06 Your questions answered: not scheduled: its time (${fri("13:00", "16:30")}) is not after 05's new time (${fri("13:15", "16:45")})`;
+  const says = (report, text) =>
+    report.steps.some((step) => step.text === text);
+  for (const [iso, ending] of [
+    // Fri 16:00: 16:15 still fits.
+    [
+      "2026-12-04T14:00:00Z",
+      ": choose a later time for 06 in Details, publish, then schedule again",
+    ],
+    // Wed 23:50: the earliest new time is 00:00, after the 23:59 end.
+    [
+      "2026-12-09T21:50:00Z",
+      `, and no later time fits before the offer ends (${ends}), so it will not go out`,
+    ],
+    // Thu 10 Dec 10:00: the offer has ended.
+    [
+      "2026-12-10T08:00:00Z",
+      `, and the offer has ended (${ends}), so it will not go out`,
+    ],
+  ]) {
+    const now = at(iso);
+    const run = await mm.schedule(
+      MC_EVENT,
+      LIVE_REPLAY,
+      deps(fake, FRIDAY_OWN),
+      now,
+    );
+    assert.ok(says(run, opening + ending), `${iso}\n${allText(run)}`);
+    const status = await mm.status(
+      MC_EVENT,
+      LIVE_REPLAY,
+      deps(fake, { ...FRIDAY_OWN, now: () => now }),
+    );
+    assert.ok(
+      says(status, opening + ending),
+      `${iso} status\n${allText(status)}`,
+    );
   }
 });
 

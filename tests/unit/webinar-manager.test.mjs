@@ -2682,6 +2682,50 @@ test("W3 §3a emails 05, 06 and 07 at the owner's own times (empty = planned): q
     ),
     [],
   );
+  // An offer ending the same evening, 05 left empty and 06 set at 13:00:
+  // 05's planned next morning is past the offer, so 05 asks for a time; 06 is
+  // NOT told to go after that impossible planned 05 (verification, 2 Dec
+  // 2026: "choose a later time" could never work), only to go before 07's
+  // planned 09:00. Following both is accepted.
+  assert.deepEqual(
+    problemsOf(
+      set({
+        offerEndsDate: "2099-01-07",
+        offerEndsTime: "23:59",
+        email06At: "2099-01-07T13:00",
+      }),
+    ),
+    [
+      {
+        field: "email05At",
+        message: fill(TEXT.plannedAfterOfferEnd, {
+          email: "05",
+          when: "Thu 8 Jan at 09:00",
+          end: "Wed 7 Jan at 23:59",
+        }),
+      },
+      {
+        field: "email06At",
+        message: fill(TEXT.sendBeforePlanned, {
+          email: "06",
+          next: "07",
+          when: "Wed 7 Jan at 09:00",
+        }),
+      },
+    ],
+  );
+  assert.deepEqual(
+    problemsOf(
+      set({
+        offerEndsDate: "2099-01-07",
+        offerEndsTime: "23:59",
+        email05At: "2099-01-07T10:00",
+        email06At: "2099-01-07T13:00",
+        email07At: "2099-01-07T15:00",
+      }),
+    ),
+    [],
+  );
 
   // A draft saved before these fields existed reads them as planned ("").
   const older = clone(DRAFT);
