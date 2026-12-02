@@ -1,6 +1,40 @@
 # Bouncing Forward — Project Status
 
-_Last updated: 2 December 2026 (sprint W2 — webinar report, built; sprint W1 — webinar journey, in progress)._
+_Last updated: 2 December 2026 (sprint W3 — webinar manager, built, PR #60; sprint W2 — webinar report, built, PR #58; sprint W1 — webinar journey, PR #56)._
+
+## W3 Webinar Manager — built, not merged (2 Dec)
+
+- Owner decision, 2 Dec (~03:30 IST): a private page to run every webinar
+  without code changes — details, NEW words each time (preview; publishing is
+  the owner's approval), Mailchimp prepare/schedule for emails 02–07, start a
+  new webinar, clear an earlier webinar's numbers — and run Friday's test
+  webinar through it, with W1 + W2 as the backup. Later the same day: the test
+  uses a compressed schedule (02 Thu 3 Dec 18:00; 03 07:00; 04 08:00; 05 11:00;
+  06 13:00; 07 15:00 SAST on Fri 4 Dec), so the page also takes the owner's own
+  send times for 05, 06 and 07 (03 and 04 stay tied to the start).
+- Built on `claude/w3-webinar-manager`: commit `5f9b76c` on W2's `5c9bf6a`; PR
+  #60 is stacked on W2's PR #58. Sprint record:
+  `docs/sprint-prompts/W3-webinar-manager.md`; runbook:
+  `docs/WEBINAR-CAMPAIGN.md` §22.
+- It ships switched off: with `BF_WEBINAR_MANAGER` unset the site is W1 + W2
+  exactly. With it on, every webinar route reads the published webinar from
+  the database and ignores every `BF_WEBINAR_*` setting.
+- Database: `004_webinar_manager` applied to **TEST** through the
+  `supabase-dev` MCP on 2 Dec and proven there, **56 PASS / 0 FAIL**
+  (`docs/test-reports/2026-12-02-w3-test-sql-proof.md`). **Not applied to
+  PROD** (the owner's step, after the review; then Claude verifies read-only).
+- Checks at `5f9b76c` (Windows, Node 24): typecheck, lint, format, unit tests
+  **358/358**, build, the email-templates check, gitleaks over the full
+  history (no leaks). Code Check and the Preview of the head: see
+  `docs/code-reviews/W3-webinar-manager-review.md`.
+- PROPOSED, awaiting the owner: the manager's own words
+  (`docs/content/page-copy/webinar-manager.md`) and feature lines WB-025…WB-032
+  (`docs/test-reports/2026-12-02-w3-feature-lines-proposed.md`).
+- **Owner steps left:** independent review and merge of #56 → #58 → #60;
+  `003` then `004` in the PROD SQL Editor; Production settings (Upstash ×2,
+  `BF_REPORT_PASSWORD`, `BF_REPORT_SECRET`, `BF_REPORT_COLLECT=on`,
+  `BF_WEBINAR_MANAGER=on`) and a redeploy (runbook §22.2); then the test
+  webinar in the manager (§22.4–§22.5).
 
 ## W2 webinar report — built, not merged (2 Dec)
 

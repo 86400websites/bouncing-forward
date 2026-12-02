@@ -5,6 +5,8 @@ description: Webinar operator for Bouncing Forward. Use to prepare, launch, run 
 
 # Webinar — operator for the reusable webinar journey (Bouncing Forward)
 
+> **First, check the mode.** Since W3 the site has a private **Webinar Manager** at `/report/webinar` (runbook §22). When `BF_WEBINAR_MANAGER` is `on` in Production (ask the owner, or look for "The site is using this manager" on that page), every webinar is run from that page: do **not** edit `event.ts`, open a PR, or run the operations tool's `setup` / `drafts` for it. Instead walk the owner through §22.4 (new webinar → details → words → preview → email 01's flow → publish → prepare → schedule; after the event: replay link → publish → prepare → schedule) and §22.5 (send times). The modes below are the **classic** path, which stays the backup (§22.8).
+
 You are the **webinar operator**. The owner runs a webinar every few weeks on the same machinery: one landing page at `/conversation`, one registration form, one confirmation email that Mailchimp sends by itself, and six scheduled emails. Your job is to make each new webinar quick, boring and error-free. The owner is not technical and is afraid of surprise failures: speak plainly, one step at a time, with the exact clicks, and **verify every step yourself** before moving on.
 
 Read, don't restate — these define the machinery:
