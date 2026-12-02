@@ -116,7 +116,7 @@ test(
     );
     await region.getByRole("button", { name: SUBMIT }).click();
     const res = await apiResponse;
-    expect(res.status()).toBe(200);
+    expect(res.status(), "CI_NEWSLETTER_HTTP_" + res.status()).toBe(200);
     expect(await res.json()).toEqual({ ok: true });
     await expect(region.getByText(WELCOME)).toBeVisible({ timeout: 15_000 });
     await expect(

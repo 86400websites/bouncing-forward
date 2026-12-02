@@ -47,3 +47,19 @@ Reviewed head `cb864a32f9d42290b1b2ec2bdf58ddbafc059f66`
 **Merge remains pending.** The hosted run must prove Stripe delivery, candidate fulfilment, and cleanup on this exact commit. Run `node tests/e2e/tools/close-ci.mjs 57` immediately before merging.
 
 **APPROVE**
+
+## Independent review of payment report verification
+
+Merge base `de9d7d031bcb4437844755a043f11a57c89e769d`
+
+Reviewed head `17e2af0b40552e7c060f5c93172e27ad170ac448`
+
+**No findings.** This commit is eligible for the hosted TEST run with the existing Stripe sandbox webhook.
+
+- Confirmed the pinned range contains 30 changed files. Reviewed all three files changed since the previous approval.
+- Independently verified that the runner accepts passing payment tests with either tag format. It rejects missing, duplicate, skipped, failed, retried, and wrong-project results.
+- `git diff --check` and the runner syntax check passed. All 15 previously reviewed unit tests passed independently. The builder reported all 16 tests passed, including the new regression test. I exercised its cases in memory to keep this review read-only.
+
+**Merge remains pending.** Require a successful hosted regression on this exact head and a passing `node tests/e2e/tools/close-ci.mjs 57` immediately before merging.
+
+**APPROVE**

@@ -73,7 +73,11 @@ function visit(suite) {
             message,
           );
         if (checkoutCode) console.log("Check:", checkoutCode[0]);
+        const newsletterCode = /\bCI_NEWSLETTER_HTTP_[1-5]\d\d\b/.exec(message);
+        if (newsletterCode) console.log("Check:", newsletterCode[0]);
         for (const [pattern, label] of [
+          [/did not receive the Mailchimp tag/, "CI_MAILCHIMP_TAG_PENDING"],
+          [/Mailchimp refused the key/, "CI_MAILCHIMP_AUTH"],
           [/WebSocket.*not supported|native WebSocket/i, "CI_NODE_WEBSOCKET"],
           [/Invalid API key|invalid API key/i, "CI_SUPABASE_API_KEY"],
           [/Could not list TEST users/, "CI_SUPABASE_LIST_USERS"],
@@ -97,6 +101,8 @@ function visit(suite) {
           "cleanup.teardown.ts",
           "purchase.spec.ts",
           "checkout.spec.ts",
+          "newsletter.spec.ts",
+          "mailchimp.ts",
           "shared.ts",
         ]) {
           const anchor = "/" + file + ":";
