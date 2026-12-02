@@ -11,6 +11,7 @@ import {
 import { cn } from "@/lib/utils";
 import { readTabSource } from "@/lib/webinar-campaign/arrival-tab";
 import { COPY, fill } from "@/lib/webinar-campaign/copy";
+import { SEAT_PREVIEW_NOTE } from "@/lib/webinar-campaign/manager-copy";
 import type { SeatFormView, SessionView } from "@/lib/webinar-campaign/view";
 import {
   AnchorCta,
@@ -43,6 +44,8 @@ import {
  * calendar file) and Google Calendar, whose entry also carries the BF
  * joining link — never a meeting address. W2: the body also carries the
  * tab's source key when one is stored (arrival-tab.ts), and only the key.
+ * W3: with `preview` (the Webinar Manager's preview of a draft) the submit
+ * button is disabled, a one-line note says so, and nothing is ever sent.
  */
 
 type Values = {
@@ -126,7 +129,13 @@ function focusId(
   return chosen ? sessionInputId(chosen.id) : IDS.session;
 }
 
-export function SeatForm({ view }: { view: SeatFormView }) {
+export function SeatForm({
+  view,
+  preview = false,
+}: {
+  view: SeatFormView;
+  preview?: boolean;
+}) {
   const [values, setValues] = useState<Values>(() => ({
     firstName: "",
     lastName: "",
@@ -171,7 +180,7 @@ export function SeatForm({ view }: { view: SeatFormView }) {
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (inFlight.current) return;
+    if (preview || inFlight.current) return;
     // Read the form before the first await (React clears currentTarget).
     const trap = readHoneypot(event.currentTarget);
     const submitted = values;
@@ -393,15 +402,40 @@ export function SeatForm({ view }: { view: SeatFormView }) {
           <p className="text-muted-foreground mt-2 text-sm leading-relaxed">
             {view.recording}
           </p>
-          <SubmitButton
-            sending={sending}
-            label={view.submit}
-            sendingLabel={COPY.seat.sending}
-          />
+          {preview ? (
+            <PreviewSubmit label={view.submit} />
+          ) : (
+            <SubmitButton
+              sending={sending}
+              label={view.submit}
+              sendingLabel={COPY.seat.sending}
+            />
+          )}
           <StatusMessage message={status} />
         </form>
       )}
     </section>
+  );
+}
+
+/**
+ * The manager's preview: the same button, disabled (so neither a click nor
+ * the Enter key can submit), and a one-line note saying so.
+ */
+function PreviewSubmit({ label }: { label: string }) {
+  return (
+    <>
+      <button
+        type="submit"
+        disabled
+        className="bg-primary text-primary-foreground mt-5 inline-flex min-h-12 w-full items-center justify-center rounded-full px-7 py-3 font-[family-name:var(--font-display)] text-base font-bold opacity-60 disabled:cursor-not-allowed"
+      >
+        {label}
+      </button>
+      <p className="text-muted-foreground mt-3 text-sm leading-relaxed">
+        {SEAT_PREVIEW_NOTE}
+      </p>
+    </>
   );
 }
 

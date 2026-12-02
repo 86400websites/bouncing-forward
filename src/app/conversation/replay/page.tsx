@@ -2,8 +2,12 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { FadeIn, SlideUp } from "@/components/motion/primitives";
 import { ExternalCta, PrimaryCta } from "@/components/site/begin-your-crossing";
-import { readCampaignConfig } from "@/lib/webinar-campaign/config";
 import { COPY } from "@/lib/webinar-campaign/copy";
+import {
+  withCampaignContext,
+  type CampaignContext,
+  type CampaignContextDeps,
+} from "@/lib/webinar-campaign/event-source";
 import {
   buildReplayView,
   replayMetadata,
@@ -15,7 +19,9 @@ import { Unavailable } from "../unavailable";
  * /conversation/replay — the W1 replay page (A1). Hidden from search,
  * outside the sitemap and the navigation.
  *
- * Worked out on every request (A3): no start setting → 404; a wrong
+ * Worked out on every request (A3), from the request's campaign
+ * (event-source.ts: event.ts and the settings, or in manager mode the
+ * Webinar Manager's published webinar): no start setting → 404; a wrong
  * setting → the neutral "not available" page; otherwise "on its way" until
  * a replay address is configured, then a button that opens the recording
  * in a new tab. The offer block appears only while the replay is ready and
@@ -26,13 +32,24 @@ import { Unavailable } from "../unavailable";
 
 export const dynamic = "force-dynamic";
 
-export function generateMetadata(): Metadata {
-  return replayMetadata(readCampaignConfig(process.env));
+function contextDeps(): CampaignContextDeps {
+  return { env: process.env, fetch, now: () => new Date() };
+}
+
+export function generateMetadata(): Metadata | Promise<Metadata> {
+  return withCampaignContext(contextDeps(), (context) =>
+    replayMetadata(context.config),
+  );
 }
 
 export default function ReplayPage() {
-  const view = buildReplayView(readCampaignConfig(process.env), {
+  return withCampaignContext(contextDeps(), renderReplay);
+}
+
+function renderReplay(context: CampaignContext) {
+  const view = buildReplayView(context.config, {
     now: new Date(),
+    event: context.event,
   });
   if (view.kind === "dormant") notFound();
   if (view.kind === "unavailable") return <Unavailable />;

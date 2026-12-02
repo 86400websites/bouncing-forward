@@ -30,11 +30,21 @@ section 21).
 > (section 21.3). Also yours: approve four report lines reworded on
 > 2 December (section 21.10).
 
+> **W3, 2 December 2026: the Webinar Manager is built and switched off.** It
+> is on branch `claude/w3-webinar-manager`, stacked on W2, and not yet
+> merged. With `BF_WEBINAR_MANAGER` unset the site behaves exactly as W1 and
+> W2. Once it is on (section 22.2), you run every webinar from one private
+> page, `/report/webinar`, and sections 5 to 17 become the backup. The test
+> webinar on Friday 4 December is planned to run through it, with the
+> compressed email times in section 22.5.
+
 **How this runbook is laid out.** Sections 1–4 explain how the webinar works.
 Sections 5–15 are the steps for every webinar, in the order you do them.
 Sections 16–20 are reference: the checking tool, the test webinar, privacy,
 known gaps and where things live. Section 21 is the private report (W2): what
 it counts, the tracked links, its settings, reading it and starting again.
+Section 22 is the Webinar Manager (W3): the page that replaces sections 5 to
+17 once it is switched on.
 
 **One webinar, at a glance**
 
@@ -1780,3 +1790,211 @@ change: it updates the copy file and the code together.
   tests: `tests/unit/webinar-report.test.mjs`.
 - Evidence: `docs/test-reports/2026-12-01-w2-test-sql-proof.md` and
   `docs/test-reports/2026-12-02-w2-candidate.md`.
+
+## 22. The Webinar Manager (W3)
+
+One private page, **`/report/webinar`**, where you run each webinar without
+code changes, sprints or redeploys: its details, NEW words each time, a
+preview, publishing (your approval), the Mailchimp emails 02 to 07, starting
+the next webinar, and clearing an earlier webinar's report numbers. Built in
+sprint W3 (`docs/sprint-prompts/W3-webinar-manager.md`), stacked on W2.
+
+### 22.1 Two modes
+
+| Mode                                            | Where the live webinar comes from                                            | How you run it                                                                                                    |
+| ----------------------------------------------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| **Manager** (`BF_WEBINAR_MANAGER` = `on`)       | The webinar you last published on the page, read from the database (SQL 004) | This section. Every `BF_WEBINAR_*` setting in Vercel is ignored                                                   |
+| **Classic** (`BF_WEBINAR_MANAGER` unset or off) | `event.ts` and the `BF_WEBINAR_*` settings, exactly as in sections 5 to 17   | Sections 5 to 17 and the operations tool. This is the backup: switching back is one setting and a redeploy (22.8) |
+
+In manager mode, do not run the operations tool's `setup` or `drafts` for a
+manager webinar: the page prepares and schedules its emails. The page never
+sends an email itself; Mailchimp sends each scheduled campaign at its time.
+
+### 22.2 Switch it on (once, on Production)
+
+1. **Database:** in the PROD project's SQL Editor, apply
+   `supabase/sql/003_webinar_report.up.sql` (if not done yet; section 21.4),
+   then `supabase/sql/004_webinar_manager.up.sql`, each whole file in one run.
+   Then ask Claude to verify both read-only (it runs the README's checks
+   through the read-only production connection).
+2. **Upstash:** the one database (section 6), if not created yet.
+3. **Vercel → Production settings:** `UPSTASH_REDIS_REST_URL` and
+   `UPSTASH_REDIS_REST_TOKEN` (section 6); `BF_REPORT_PASSWORD` and
+   `BF_REPORT_SECRET` (section 21.3); `BF_REPORT_COLLECT` = `on` (to count
+   visits and registrations); and **`BF_WEBINAR_MANAGER` = `on`**. Do not add
+   `BF_MANAGER_MAILCHIMP` to Production: Production may always use Mailchimp.
+4. **Redeploy** Production (a changed setting does nothing until then).
+5. Open `/report`, sign in, then **Manage the webinar →**. The page says
+   "The site is using this manager". Until you publish a webinar there, every
+   webinar address answers "not found".
+
+### 22.3 The page, section by section
+
+1. **Status:** which webinar is live, your webinars (newest first; open an
+   older one to look at it), and **Switch the webinar page off**.
+2. **Details:** the date (it names the webinar, so it never changes), the
+   start time in SAST (locked once Mailchimp is prepared), the length, the
+   Zoom joining link (visitors never see it), the replay link, the offer's
+   end and promo code, and your own times for emails 02, 05, 06 and 07
+   (22.5).
+3. **Words:** every word on the webinar page and in the offer, with a
+   character counter under each box.
+4. **Save, preview and publish:** **Save draft** → **Preview the saved
+   draft** (the page and all seven emails, built from what you saved) → tick
+   "I've checked the preview" → **Publish**. The site shows it within 30
+   seconds. Publishing is your approval of the words.
+5. **Mailchimp:** **Prepare the emails** (creates or updates 02 to 07 as
+   unsent drafts; locks the start time), **Schedule the emails**, **Check
+   Mailchimp** (changes nothing), **Unschedule** chosen emails, and the
+   **Email 01** box (a flow you set up by hand for each webinar, with its
+   HTML download, subject, trigger tag and five steps).
+6. **Start a new webinar:** date, start time and Zoom link; the words are
+   copied from the webinar you are on. **Clear the previous webinar's
+   numbers** sits with it.
+7. **Report:** the link to `/report`.
+
+### 22.4 Every webinar, in order
+
+1. **Zoom:** create the meeting with the settings in section 11 ("Zoom
+   settings for a public joining link"), recording to the cloud (speaker
+   only, as the page and email 01 say).
+2. **Section 6, Start a new webinar:** the date, the start time (SAST) and
+   the Zoom joining link → **Create the new webinar** → **Open it**. (While
+   the manager is still empty, **Get started → Bring in the current
+   webinar** does the same with the date and time taken from the site: paste
+   the Zoom link in its box first, because Production has none yet.)
+3. **Section 2, Details:** the length, the offer's end (and code, if any),
+   and your own email times only if you need them (22.5). **Save draft.**
+4. **Section 3, Words:** the NEW words for this webinar. **Save draft.**
+5. **Preview the saved draft:** read the page and all seven emails, on a
+   phone too. Fix and save until it is right.
+6. **Email 01 in Mailchimp (by hand):** follow the five steps in the Email 01
+   box: a NEW flow, trigger "Tag added" with the tag shown, the downloaded
+   HTML, the subject shown, contacts enter once, **turned on**. Pause the last
+   webinar's flow. It must be on before you publish.
+7. **Section 4, tick and Publish.** The page is live within 30 seconds and
+   registrations open. If another webinar was live, this one replaces it at
+   once, so only publish after the last emails of the previous webinar have
+   gone out.
+8. **Section 5, Prepare the emails**, read the table, then **Schedule the
+   emails.** 02, 03 and 04 are scheduled; 05 waits for the replay link; 06 and
+   07 wait for 05.
+9. **Share the tracked links** (section 21.2) and watch `/report`.
+10. **After the webinar:** paste the replay link in Details → **Save draft** →
+    **Publish** → **Prepare the emails** (it refreshes only the unsent drafts;
+    02 to 04, already scheduled or sent, are left alone) → **Schedule the
+    emails**. 05 goes at its time (or, if that has passed, at the next quarter
+    hour at least 15 minutes ahead), then 06 and 07.
+11. **Afterwards:** keep the report until you no longer need its numbers.
+    When you start the next webinar, **Clear the previous webinar's numbers**
+    (take a screenshot first if you want to keep them).
+
+### 22.5 Email send times
+
+Leave a time empty and the email goes at its planned time:
+
+| Email                       | Planned time (SAST)                                | Your own time allowed?                                           |
+| --------------------------- | -------------------------------------------------- | ---------------------------------------------------------------- |
+| 01 You're in                | Straight away (the flow)                           | —                                                                |
+| 02 See you tomorrow         | 24 hours before the start                          | Yes: on the day before the webinar, before 03                    |
+| 03 We start in one hour     | 1 hour before the start                            | No: its words say "in one hour"                                  |
+| 04 We're live — join now    | At the start                                       | No: its words say "live now"                                     |
+| 05 Your replay is ready     | 09:00 the day after; waits for the replay link     | Yes: after the webinar ends (and, with an offer, before it ends) |
+| 06 Your questions, answered | 09:00 four days after (only with an offer)         | Yes: after 05, before the offer ends                             |
+| 07 One last note            | 09:00 on the offer's last day (only with an offer) | Yes: after 06, before the offer ends                             |
+
+Times are typed as `YYYY-MM-DDTHH:MM` in SAST, on a quarter hour (Mailchimp's
+rule). The page checks every rule when you save and names the field to fix.
+The table in section 5 shows each email's planned time in SAST and IST.
+
+**The test webinar's compressed schedule (owner, 2 December 2026):** where
+the real schedule has a day's gap, the test uses an hour or two.
+
+| Email | Test time (SAST)          | IST   | What to type (or leave empty) |
+| ----- | ------------------------- | ----- | ----------------------------- |
+| 02    | Thursday 3 December 18:00 | 21:30 | `2026-12-03T18:00`            |
+| 03    | Friday 4 December 07:00   | 10:30 | empty (planned)               |
+| 04    | Friday 4 December 08:00   | 11:30 | empty (planned)               |
+| 05    | Friday 4 December 11:00   | 14:30 | `2026-12-04T11:00`            |
+| 06    | Friday 4 December 13:00   | 16:30 | `2026-12-04T13:00`            |
+| 07    | Friday 4 December 15:00   | 18:30 | `2026-12-04T15:00`            |
+
+The replay link must be in, published and the emails prepared and scheduled
+before 10:55 SAST for 05 to go at 11:00. The joining link switches to the
+replay page at 11:00 (two hours after the planned end), so 05 and the
+switch arrive together. The site's own moments (registration closing at
+08:00, the joining link switching at 11:00, the offer ending on Wednesday
+9 December at 23:59) do not move with the emails.
+
+### 22.6 Changing things after publishing
+
+- **Words, links, offer, email times:** change them in Details or Words →
+  Save → Preview → Publish. Then **Prepare the emails** again so the unsent
+  drafts match. An email already scheduled with older words is reported
+  ("unschedule it, prepare again, then schedule"); one already sent cannot
+  change.
+- **The start time:** only until Mailchimp is prepared. After that it is
+  locked: to move the webinar, start a new one (a new date or time is a new
+  webinar with new tags, so Email 01's flow must be set up again).
+- **Two tabs:** if the webinar was saved somewhere else after your page
+  opened, saving or publishing is refused with a note; copy your changes,
+  reload and try again.
+
+### 22.7 The next webinar
+
+1. Wait until the current webinar's last email (07, or 05 without an offer)
+   has gone out.
+2. Section 6: the new date, time and Zoom link → Create → Open it. Its words
+   start as a copy of the last webinar's; the replay link, offer, code and
+   email times start empty.
+3. **Clear the previous webinar's numbers** (screenshot first if wanted).
+4. Then 22.4 from step 3. The old webinar stays in "Your webinars", never
+   deleted.
+
+### 22.8 Switching off, and the backup
+
+- **Switch the webinar page off** (section 1): every webinar address answers
+  "not found" within 30 seconds. Emails already scheduled still go: unschedule
+  them in section 5 if needed.
+- **Back to classic mode:** delete `BF_WEBINAR_MANAGER` in Vercel and
+  redeploy. The site then follows `event.ts` and the `BF_WEBINAR_*` settings
+  again (sections 5 to 17), which must describe the webinar you want live.
+
+### 22.9 Troubleshooting
+
+| You see                                                     | It means / do this                                                                                                     |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| "The webinar manager is switched off."                      | The report's password, secret or database settings are missing or invalid in this deployment (22.2)                    |
+| "We couldn't reach the webinar database just now."          | Refresh in a minute. The public pages keep the last good answer for up to 10 minutes                                   |
+| "The site is still using its backup settings…"              | `BF_WEBINAR_MANAGER` is not `on` in this deployment (or it was not redeployed)                                         |
+| "Mailchimp isn't used from this copy of the site…"          | You are on a Preview: Mailchimp works only on Production                                                               |
+| "Publish this webinar first" / "Publish your saved changes" | The emails use the published words: publish, then prepare                                                              |
+| "Draft with older words: prepare the emails again"          | Click **Prepare the emails**                                                                                           |
+| An email "would not go after" another                       | The order 02 → 07 broke (often a late replay): choose later times for 06 and 07 in Details, publish, prepare, schedule |
+| Sign-ups not reaching Email 01                              | The flow is off, or its trigger tag is not the one shown in the Email 01 box                                           |
+
+### 22.10 Words awaiting your approval
+
+The manager's own words (labels, hints, messages; not the webinar's words,
+which you type and publish yourself) are PROPOSED in
+`docs/content/page-copy/webinar-manager.md`. Tell Claude "approved", or what
+to change.
+
+### 22.11 Where the manager lives
+
+- The page: `src/app/report/webinar/` (`page.tsx`, `actions.ts`,
+  `editor.tsx`, `mailchimp-panel.tsx`, `new-webinar-form.tsx`,
+  `action-form.tsx`, `preview/page.tsx`).
+- The rules, in `src/lib/webinar-campaign/`: `manager.ts` (the page's model
+  and actions), `manager-model.ts` (the draft and its checks),
+  `manager-store.ts` (the only code that talks to 004), `event-source.ts`
+  (where every webinar route gets its webinar), `mailchimp-manager.ts`,
+  `email-render.ts` and `email-templates.ts` (generated from
+  `docs/content/webinar-emails/` by `scripts/generate-email-templates.mjs`),
+  `manager-copy.ts`.
+- The database change: `supabase/sql/004_webinar_manager.up.sql` and
+  `.down.sql`; its checks in `supabase/sql/README.md`; its record in
+  `docs/database-changes/W3-webinar-manager.md`; TEST proof in
+  `docs/test-reports/2026-12-02-w3-test-sql-proof.md`.
+- Unit tests: `tests/unit/webinar-manager.test.mjs` and
+  `tests/unit/webinar-manager-mail.test.mjs`.

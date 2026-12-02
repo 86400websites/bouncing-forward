@@ -15,6 +15,11 @@ import {
 } from "@/app/conversation/form-parts";
 import { SITE_URL } from "@/lib/site";
 import { cn } from "@/lib/utils";
+import {
+  loadCampaignContext,
+  type CampaignContext,
+} from "@/lib/webinar-campaign/event-source";
+import { MANAGER_COPY } from "@/lib/webinar-campaign/manager-copy";
 import { REPORT_COPY } from "@/lib/webinar-campaign/report-copy";
 import {
   loadReport,
@@ -70,8 +75,14 @@ const PASSWORD_MAX_LENGTH = 256;
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-function reportDeps(): ReportDeps {
-  return { env: process.env, now: () => new Date(), fetch };
+/** The report reads the request's campaign (event-source.ts). */
+function reportDeps(context: CampaignContext): ReportDeps {
+  return {
+    env: context.settings,
+    now: () => new Date(),
+    fetch,
+    definition: context.definition,
+  };
 }
 
 export default async function ReportPage({
@@ -80,7 +91,15 @@ export default async function ReportPage({
   searchParams: SearchParams;
 }) {
   const [params, requestHeaders] = await Promise.all([searchParams, headers()]);
-  const state = await loadReport(reportDeps(), requestHeaders.get("cookie"));
+  const context = await loadCampaignContext({
+    env: process.env,
+    fetch,
+    now: () => new Date(),
+  });
+  const state = await loadReport(
+    reportDeps(context),
+    requestHeaders.get("cookie"),
+  );
   const code = typeof params.m === "string" ? params.m : null;
 
   if (state.kind === "off") return <SwitchedOff />;
@@ -239,6 +258,12 @@ function Report({
           {line}
         </p>
       ))}
+      {/* W3: the private Webinar Manager, behind the same sign-in. */}
+      <p className="mt-4">
+        <a href="/report/webinar" className={SECONDARY_CTA_CLASS}>
+          {MANAGER_COPY.report.manageLink}
+        </a>
+      </p>
       {state.kind === "loaded" ? (
         <CountingLine collecting={state.collecting} />
       ) : null}

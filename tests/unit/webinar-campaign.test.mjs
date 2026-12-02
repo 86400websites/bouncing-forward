@@ -2782,14 +2782,15 @@ test("WB-003 the seat form says what the details are used for, then that the ses
   assert.ok(!other.includes(EVENT.page.host) && !/[{}]/.test(other), other);
 
   // seat-form.tsx shows the filled line once, right under the purpose line,
-  // inside the form and before its button.
+  // inside the form and before its button (W3: the manager's preview swaps
+  // in a disabled copy of that button; the order is the same).
   const seatForm = readFileSync(
     new URL("app/conversation/seat-form.tsx", SRC),
     "utf8",
   );
   assert.match(
     seatForm,
-    /<p className="[^"]*">\s*\{COPY\.seat\.purpose\}\s*<\/p>\s*<p className="[^"]*">\s*\{view\.recording\}\s*<\/p>\s*<SubmitButton\b/,
+    /<p className="[^"]*">\s*\{COPY\.seat\.purpose\}\s*<\/p>\s*<p className="[^"]*">\s*\{view\.recording\}\s*<\/p>\s*(?:\{preview \? \(\s*<PreviewSubmit\b[^)]*\/>\s*\) : \(\s*)?<SubmitButton\b/,
   );
   assert.equal(seatForm.split("{view.recording}").length, 2, "shown once");
   assert.doesNotMatch(

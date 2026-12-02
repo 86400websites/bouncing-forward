@@ -141,6 +141,33 @@ facts, nothing verified yet):**
   `BF_REPORT_PASSWORD` and `BF_REPORT_SECRET`, `/report` says it is switched off before any read. Neither state
   changes W1's answers.
 
+**W3 Webinar Manager (added 2 December 2026; design facts plus the TEST database proof):**
+
+- **The switch:** `BF_WEBINAR_MANAGER` set to `on` (trimmed, any case) is manager mode; anything else, or unset,
+  is classic mode, which is W1 and W2 exactly as before (nothing reads 004).
+- **Webinar store:** the same Supabase projects and settings as W2's report store.
+  `src/lib/webinar-campaign/manager-store.ts` calls the eight functions of `004_webinar_manager` through PostgREST
+  with plain `fetch` and `SUPABASE_SECRET_KEY` (role `service_role`), `redirect: "error"`, `cache: "no-store"` and
+  a deadline (the live read 2 s, everything else 5 s). Local and Preview use TEST, Production PROD.
+- **What manager mode changes:** every webinar page and route takes the live webinar from the store (the current
+  webinar's published copy). Every `BF_WEBINAR_*` value in the environment is then ignored, so the two sources
+  never mix. Per server instance a store answer stays fresh for 30 seconds; if the store fails, the last good
+  answer serves for up to 10 minutes; with none usable the webinar pages answer "not available" (routes 503).
+  With no current published webinar they are dormant (404). Manager mode needs the report's settings and the
+  store settings; without them the campaign is invalid, never classic.
+- **The manager page:** `/report/webinar` and its `/report/webinar/preview`, behind W2's report password session
+  (the same sign-in and the same rate-limit windows). Everything it changes goes through server actions that
+  check that session first.
+- **Mailchimp from the page:** prepare, schedule and unschedule write to Mailchimp only where `VERCEL_ENV` is
+  `production` or `BF_MANAGER_MAILCHIMP` is `on`; elsewhere the page says Mailchimp isn't used there and requests
+  nothing, so a Preview never changes the shared live audience (§9) by accident. Nothing on the page sends an
+  email: scheduling hands each campaign to Mailchimp at the time shown.
+- **Schema:** `004_webinar_manager` was applied to TEST through the `supabase-dev` MCP on 2 December 2026 and
+  proven there: 56 PASS, 0 FAIL (`docs/test-reports/2026-12-02-w3-test-sql-proof.md`). PROD is PENDING: the owner
+  applies the same file before switching manager mode on there. Change record:
+  `docs/database-changes/W3-webinar-manager.md`.
+- **Production state:** W3 ships dark: with `BF_WEBINAR_MANAGER` unset the site is W1 and W2 exactly.
+
 ## 4. Environment matrix — names and classes only
 
 Inventory environment reads in application code, build/framework configuration, hosting overrides and
@@ -258,6 +285,24 @@ dashboard values):**
   every new person code, so de-duplication restarts.
 - All PENDING (owner; P12 in the W2 proof record, §12). Production order: 003 on PROD → `BF_REPORT_SECRET` and
   `BF_REPORT_PASSWORD` → `BF_REPORT_COLLECT=on` → redeploy (`docs/WEBINAR-CAMPAIGN.md` §21.3–§21.4).
+
+**W3 Webinar Manager settings (added 2 December 2026; intended assignments from the design, not verified
+dashboard values):**
+
+| Name / purpose                                                                      | Visibility                    | Local           | Preview (a rehearsal only, one branch only)                                             | Production                                                                   |
+| ----------------------------------------------------------------------------------- | ----------------------------- | --------------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `BF_WEBINAR_MANAGER` (manager mode: `on`, any case)                                 | Server configuration          | Unset (classic) | Branch-scoped `on`, for a rehearsal against TEST                                        | `on`, once 004 is on PROD and the report settings are set; then redeploy     |
+| `BF_MANAGER_MAILCHIMP` (the page's Mailchimp writes off Production: `on`, any case) | Server configuration          | Unset           | Unset, so the live audience is never touched; `on` only for an owner-approved rehearsal | Not needed: Production may always use Mailchimp from the page                |
+| `BF_REPORT_PASSWORD`, `BF_REPORT_SECRET` (the page's sign-in; W2 rows)              | Server-only secret, Sensitive | Unset           | Branch-scoped, as W2                                                                    | Required for manager mode                                                    |
+| `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SECRET_KEY` (the webinar store; rows above)   | Public / server-only          | TEST            | TEST (004 applied, 2 Dec 2026)                                                          | PROD (004 PENDING)                                                           |
+| `BF_WEBINAR_*` (W1's classic settings)                                              | as W1                         | as W1           | Ignored in manager mode                                                                 | Ignored in manager mode; kept only as the classic backup, deleted at wrap-up |
+
+- In manager mode the live webinar's start, Zoom link, replay link, offer end and promo code come from its
+  published copy in the store, never from `BF_WEBINAR_*`; the `MAILCHIMP_*`, `UPSTASH_*` and report settings
+  still come from the environment.
+- All PENDING (owner; P12 in the W3 proof record, §12). Production order: 003 and 004 on PROD → the report
+  settings → `BF_WEBINAR_MANAGER=on` → redeploy → publish the webinar on `/report/webinar`. Back to classic: unset
+  `BF_WEBINAR_MANAGER` and redeploy; the classic settings must then describe the webinar you want live.
 
 ## 5. Findings — only when observed
 
@@ -698,6 +743,18 @@ Preview PASS.
 | Preflight · P10 · P11 (W2 Preview)   | PENDING                                      | No Preview of the W2 head yet, so none of the WB-017–WB-024 acceptance specs (`tests/e2e/features/webinar-report/`, being written; none is in `ee4e276`) has run                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | P12 (W2 settings)                    | PENDING (owner)                              | Distinct Preview and Production values for `BF_REPORT_PASSWORD` and `BF_REPORT_SECRET`; `BF_REPORT_COLLECT` only where counting is intended; Production only after 003 is on PROD                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | P14 (proposed) · W2 windows          | PENDING                                      | On a branch-scoped Preview: past the arrival window, 429 with `Retry-After`; past the report window, the "Too many attempts" notice; keys carry `bf:wbn:preview:`. The unit suite already covers both windows against a fake Upstash                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+
+### Proof record — 2 December 2026 (W3 Webinar Manager; no Preview proof yet)
+
+Candidate: branch `claude/w3-webinar-manager` on W2. The database half below ran on TEST; nothing below is a
+Preview PASS.
+
+| ID                                 | State                                        | Evidence / next action                                                                                                                                                                                                                                                                                                                                   |
+| ---------------------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P8 · P8b (004 on TEST)             | **PASS on TEST** (2 Dec 2026) · PROD PENDING | Applied through the `supabase-dev` MCP (TEST ref only). Read-only inventory: both tables RLS on with 0 policies; `service_role` only, with no delete or truncate; all eight functions SECURITY INVOKER with an empty `search_path`. Self-rolling-back proof: 56 PASS, 0 FAIL; 0 webinars afterwards. `docs/test-reports/2026-12-02-w3-test-sql-proof.md` |
+| Preflight · P10 · P11 (W3 Preview) | PENDING                                      | A branch-scoped Preview with `BF_WEBINAR_MANAGER=on` and the report settings, its store origin verified as TEST, then the manager page: sign in, save, preview, publish, start a new webinar; Mailchimp stays off there                                                                                                                                  |
+| P7 (the page's Mailchimp)          | PENDING                                      | First real use on Production for the test webinar (prepare, then schedule at the owner's times); the unit suite covers every operation against a fake Mailchimp                                                                                                                                                                                          |
+| P12 (W3 settings)                  | PENDING (owner)                              | `BF_WEBINAR_MANAGER` only where manager mode is intended; `BF_MANAGER_MAILCHIMP` unset on Preview; Production only after 003 and 004 are on PROD                                                                                                                                                                                                         |
 
 **Full Preview gate:** all applicable Preview proofs pass and are current; unused features have an N/A
 reason. A §9 feature requires the approved MANUAL coverage and completed evidence, not skipped coverage.

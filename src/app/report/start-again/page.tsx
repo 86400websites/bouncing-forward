@@ -7,6 +7,10 @@ import {
   labelClass,
   SECONDARY_CTA_CLASS,
 } from "@/app/conversation/form-parts";
+import {
+  loadCampaignContext,
+  type CampaignContext,
+} from "@/lib/webinar-campaign/event-source";
 import { REPORT_COPY } from "@/lib/webinar-campaign/report-copy";
 import {
   loadReport,
@@ -57,8 +61,14 @@ const PASSWORD_MAX_LENGTH = 256;
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-function reportDeps(): ReportDeps {
-  return { env: process.env, now: () => new Date(), fetch };
+/** The report reads the request's campaign (event-source.ts). */
+function reportDeps(context: CampaignContext): ReportDeps {
+  return {
+    env: context.settings,
+    now: () => new Date(),
+    fetch,
+    definition: context.definition,
+  };
 }
 
 export default async function StartAgainPage({
@@ -67,7 +77,15 @@ export default async function StartAgainPage({
   searchParams: SearchParams;
 }) {
   const [params, requestHeaders] = await Promise.all([searchParams, headers()]);
-  const state = await loadReport(reportDeps(), requestHeaders.get("cookie"));
+  const context = await loadCampaignContext({
+    env: process.env,
+    fetch,
+    now: () => new Date(),
+  });
+  const state = await loadReport(
+    reportDeps(context),
+    requestHeaders.get("cookie"),
+  );
   if (state.kind === "off" || state.kind === "signed-out") {
     redirect(REPORT_PATH);
   }

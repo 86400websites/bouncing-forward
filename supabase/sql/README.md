@@ -4,10 +4,11 @@ Per `TECH-ARCHITECTURE.md` §7 and `WORKFLOW.md` §14: SQL is applied **by hand*
 
 ## Apply order
 
-| #   | Up file                             | Down file                             | What it does                                                                                                     |
-| --- | ----------------------------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| 001 | `001_assessment_submissions.up.sql` | `001_assessment_submissions.down.sql` | Compass & Path Check results table (default-deny RLS) + hardened `submit_assessment()` RPC — the only write path |
-| 003 | `003_webinar_report.up.sql`         | `003_webinar_report.down.sql`         | Webinar report: visits + people tables (default-deny RLS) + five `service_role`-only RPCs, incl. a guarded reset |
+| #   | Up file                             | Down file                             | What it does                                                                                                                        |
+| --- | ----------------------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| 001 | `001_assessment_submissions.up.sql` | `001_assessment_submissions.down.sql` | Compass & Path Check results table (default-deny RLS) + hardened `submit_assessment()` RPC — the only write path                    |
+| 003 | `003_webinar_report.up.sql`         | `003_webinar_report.down.sql`         | Webinar report: visits + people tables (default-deny RLS) + five `service_role`-only RPCs, incl. a guarded reset                    |
+| 004 | `004_webinar_manager.up.sql`        | `004_webinar_manager.down.sql`        | Webinar Manager: webinars + current-webinar tables (default-deny RLS) + eight `service_role`-only RPCs (draft, publish, switch off) |
 
 ## Protocol for every change
 
@@ -117,6 +118,113 @@ where c.oid in ('public.webinar_report_visits'::regclass, 'public.webinar_report
 
 -- Must list the same policies as before 003 (on BF: only "own entitlements readable" on entitlements).
 select tablename, policyname from pg_policies where schemaname = 'public' order by tablename, policyname;
+```
+
+## Verifying 004 after apply
+
+004 is reached only by the server: `src/lib/webinar-campaign/manager-store.ts` calls its functions through PostgREST with `SUPABASE_SECRET_KEY` (role `service_role`), a third trusted use of that key besides the two in the notes below. No browser path and no other role may touch it. The site reads it only in manager mode (`BF_WEBINAR_MANAGER=on`). Change record, deployment order and the full TEST proofs: `docs/database-changes/W3-webinar-manager.md`.
+
+Run in the SQL Editor as `postgres`, **one line at a time**, as for 003. Every line below must FAIL with `permission denied for table …` or `permission denied for function …`. Each is refused before anything is read or written, so the owner may run them on PROD too.
+
+```sql
+-- anon: no table or function access
+begin; set local role anon; select count(*) from public.webinar_manager_events; rollback;
+begin; set local role anon; insert into public.webinar_manager_events (event_id, draft) values ('webinar-2099-01-07', '{"date": "2099-01-07"}'); rollback;
+begin; set local role anon; update public.webinar_manager_events set revision = 1 where event_id = 'webinar-2099-01-07'; rollback;
+begin; set local role anon; delete from public.webinar_manager_events where event_id = 'webinar-2099-01-07'; rollback;
+begin; set local role anon; select count(*) from public.webinar_manager_current; rollback;
+begin; set local role anon; insert into public.webinar_manager_current (singleton) values (true); rollback;
+begin; set local role anon; update public.webinar_manager_current set event_id = null; rollback;
+begin; set local role anon; delete from public.webinar_manager_current; rollback;
+begin; set local role anon; select public.webinar_manager_live(); rollback;
+begin; set local role anon; select public.webinar_manager_get('webinar-2099-01-07'); rollback;
+begin; set local role anon; select public.webinar_manager_list(); rollback;
+begin; set local role anon; select public.webinar_manager_create('webinar-2099-01-07', '{"date": "2099-01-07"}'); rollback;
+begin; set local role anon; select public.webinar_manager_save('webinar-2099-01-07', '{"date": "2099-01-07"}', 1); rollback;
+begin; set local role anon; select public.webinar_manager_publish('webinar-2099-01-07', 1); rollback;
+begin; set local role anon; select public.webinar_manager_mark_prepared('webinar-2099-01-07'); rollback;
+begin; set local role anon; select public.webinar_manager_switch_off(); rollback;
+
+-- authenticated: the same refusals
+begin; set local role authenticated; select count(*) from public.webinar_manager_events; rollback;
+begin; set local role authenticated; insert into public.webinar_manager_events (event_id, draft) values ('webinar-2099-01-07', '{"date": "2099-01-07"}'); rollback;
+begin; set local role authenticated; update public.webinar_manager_events set revision = 1 where event_id = 'webinar-2099-01-07'; rollback;
+begin; set local role authenticated; delete from public.webinar_manager_events where event_id = 'webinar-2099-01-07'; rollback;
+begin; set local role authenticated; select count(*) from public.webinar_manager_current; rollback;
+begin; set local role authenticated; insert into public.webinar_manager_current (singleton) values (true); rollback;
+begin; set local role authenticated; update public.webinar_manager_current set event_id = null; rollback;
+begin; set local role authenticated; delete from public.webinar_manager_current; rollback;
+begin; set local role authenticated; select public.webinar_manager_live(); rollback;
+begin; set local role authenticated; select public.webinar_manager_get('webinar-2099-01-07'); rollback;
+begin; set local role authenticated; select public.webinar_manager_list(); rollback;
+begin; set local role authenticated; select public.webinar_manager_create('webinar-2099-01-07', '{"date": "2099-01-07"}'); rollback;
+begin; set local role authenticated; select public.webinar_manager_save('webinar-2099-01-07', '{"date": "2099-01-07"}', 1); rollback;
+begin; set local role authenticated; select public.webinar_manager_publish('webinar-2099-01-07', 1); rollback;
+begin; set local role authenticated; select public.webinar_manager_mark_prepared('webinar-2099-01-07'); rollback;
+begin; set local role authenticated; select public.webinar_manager_switch_off(); rollback;
+```
+
+Must SUCCEED as `service_role`, on TEST only (it writes, then rolls back; a webinar already live on TEST is untouched):
+
+```sql
+begin;
+set local role service_role;
+select public.webinar_manager_create('webinar-2099-01-07', '{"version": 1, "date": "2099-01-07"}');
+-- → {"result": "created", "revision": 1}
+select public.webinar_manager_create('webinar-2099-01-07', '{"version": 1, "date": "2099-01-07"}');
+-- → {"result": "exists"}
+select public.webinar_manager_save('webinar-2099-01-07', '{"version": 1, "date": "2099-01-07"}', 1);
+-- → {"result": "saved", "revision": 2}
+select public.webinar_manager_save('webinar-2099-01-07', '{"version": 1, "date": "2099-01-07"}', 1);
+-- → {"result": "stale"}
+select public.webinar_manager_publish('webinar-2099-01-07', 1);
+-- → {"result": "stale"}
+select public.webinar_manager_publish('webinar-2099-01-07', 2);
+-- → {"result": "published"}
+select public.webinar_manager_live() ->> 'event_id';
+-- → webinar-2099-01-07
+select public.webinar_manager_mark_prepared('webinar-2099-01-07');
+select public.webinar_manager_get('webinar-2099-01-07') ->> 'prepared_at' is not null;
+-- → true
+select public.webinar_manager_switch_off();
+select public.webinar_manager_live();
+-- → null
+rollback;
+```
+
+Must FAIL as `service_role`, on TEST only (a draft must carry its event id's date):
+
+```sql
+begin; set local role service_role; select public.webinar_manager_create('webinar-2099-01-07', '{"version": 1, "date": "2099-01-08"}'); rollback;
+-- → violates check constraint "webinar_manager_events_draft_check"
+```
+
+Read-only, on TEST and PROD:
+
+```sql
+-- Must return NO rows: a right that anon, authenticated or PUBLIC still holds on a 004 object.
+select r.who, t.obj, p.priv
+from (values ('anon'), ('authenticated'), ('public')) as r (who)
+cross join (values ('public.webinar_manager_events'), ('public.webinar_manager_current')) as t (obj)
+cross join (values ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'), ('TRUNCATE'), ('REFERENCES'), ('TRIGGER'), ('MAINTAIN')) as p (priv)
+where has_table_privilege(r.who::name, t.obj, p.priv)
+union all
+select r.who, f.obj, 'EXECUTE'
+from (values ('anon'), ('authenticated'), ('public')) as r (who)
+cross join (values ('public.webinar_manager_live()'), ('public.webinar_manager_get(text)'), ('public.webinar_manager_list()'),
+                   ('public.webinar_manager_create(text, jsonb)'), ('public.webinar_manager_save(text, jsonb, bigint)'),
+                   ('public.webinar_manager_publish(text, bigint)'), ('public.webinar_manager_mark_prepared(text)'),
+                   ('public.webinar_manager_switch_off()')) as f (obj)
+where has_function_privilege(r.who::name, f.obj, 'EXECUTE');
+
+-- Must show rls_enabled = true and policies = 0 for both tables.
+select c.relname, c.relrowsecurity as rls_enabled,
+       (select count(*) from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname) as policies
+from pg_class c
+where c.oid in ('public.webinar_manager_events'::regclass, 'public.webinar_manager_current'::regclass);
+
+-- Must return exactly one row: singleton = true (switched_off = true until the first publish).
+select singleton, event_id is null as switched_off from public.webinar_manager_current;
 ```
 
 ## Notes
