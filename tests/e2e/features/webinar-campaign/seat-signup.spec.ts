@@ -344,8 +344,12 @@ test(
     ).toBeVisible();
     const sent = capture.body();
     expect(sent, "the form's request was not captured").not.toBeNull();
+    // W2 adds one optional field, `source` (the report's attribution key),
+    // sent only when the tab has one.
     expect(
-      Object.keys(sent ?? {}).sort(),
+      Object.keys(sent ?? {})
+        .filter((key) => key !== "source")
+        .sort(),
       "the form sends only its own fields — never a tag, list or status",
     ).toEqual([
       "bf_trap",

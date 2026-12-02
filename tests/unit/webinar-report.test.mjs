@@ -1848,7 +1848,7 @@ async function submitSeatForm(win) {
   const bodies = [];
   const postSignup = async (body) => {
     bodies.push(body);
-    return { kind: "accepted", emailable: true, alreadyRegistered: false };
+    return { kind: "accepted", emailable: true };
   };
   await withGlobals({ window: win }, async () => {
     let n = 0;
@@ -4207,7 +4207,6 @@ const W1_ANSWER_KEYS = [
   "ok",
   "accepted",
   "emailable",
-  "alreadyRegistered",
   "intent",
   "session",
   "message",
@@ -4268,10 +4267,11 @@ test("§9 handler: recorded at both accepted outcomes, after Mailchimp and befor
     !a.body.includes("instagram"),
     "the answer never echoes the source",
   );
-  // The same person again via LinkedIn: already registered, recorded again,
-  // and the store keeps Instagram.
+  // The same person again via LinkedIn: the same neutral answer as the first
+  // (W1 never reveals an earlier registration), recorded again, and the
+  // store keeps Instagram.
   const again = await on.post({ ...SEAT, source: "linkedin" });
-  assert.equal(JSON.parse(again.body).alreadyRegistered, true);
+  assert.equal(again.body, a.body, "a repeat answers exactly like the first");
   assert.equal(on.db.calls.length, 2);
   assert.equal(on.db.people.size, 1);
   assert.equal([...on.db.people.values()][0].firstSource, "instagram");
@@ -6446,9 +6446,12 @@ test("§11 data oracle end to end: an Instagram and a LinkedIn visit, the same a
     source: "linkedin",
   });
   assert.equal(first.status, 200);
-  assert.equal(JSON.parse(first.body).alreadyRegistered, false);
   assert.equal(second.status, 200);
-  assert.equal(JSON.parse(second.body).alreadyRegistered, true);
+  assert.equal(
+    second.body,
+    first.body,
+    "the repeat answers exactly like the first",
+  );
   assert.equal(db.visits.length, 2);
   assert.equal(db.people.size, 1, "one person, de-duplicated by code");
   const report = reportWorld({ db, upstash });

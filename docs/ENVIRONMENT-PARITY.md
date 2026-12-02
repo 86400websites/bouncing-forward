@@ -111,6 +111,36 @@ facts, nothing verified yet):**
   the merged W1 code is PENDING. The first event planned on it is the owner's test webinar on Friday
   4 December 2026 (08:00 SAST), run on Production only.
 
+**W2 webinar report (added 2 December 2026; design facts plus the TEST database proof):**
+
+- **Report store:** the existing Supabase projects, reached only by the server.
+  `src/lib/webinar-campaign/report-store.ts` calls four PostgREST RPC functions of `003_webinar_report`
+  (`POST <NEXT_PUBLIC_SUPABASE_URL>/rest/v1/rpc/<function>`) with plain `fetch` and `SUPABASE_SECRET_KEY`
+  (role `service_role`), `redirect: "error"`, `cache: "no-store"` and a deadline (writes 1.5 s, reads and reset
+  5 s). Local and Preview use the TEST project and Production the PROD project, exactly as these two settings are
+  already assigned (§4). The store origin must be exactly `https://<20-character ref>.supabase.co`; only off
+  Vercel (`VERCEL_ENV` empty) may it also be `http://localhost:<port>` or `http://127.0.0.1:<port>`, for a local
+  fake store in runtime checks.
+- **Schema:** `003_webinar_report` was applied to TEST by the owner (SQL Editor) on 1 December 2026 and proven
+  there: 37 PASS, 0 FAIL (`docs/test-reports/2026-12-01-w2-test-sql-proof.md`). PROD is PENDING: the owner applies
+  the same file before switching collection or the report on there. Until then TEST is intentionally ahead of PROD
+  by this reviewed migration (§7.10); nothing calls 003 while `BF_REPORT_COLLECT` and the report settings are
+  unset. Change record: `docs/database-changes/W2-webinar-report.md`.
+- **What is written:** one visit row (campaign id, source key, time) per counted arrival, and one person row per
+  person per campaign (a 64-hex HMAC person code, the first source, times). No email, name, URL, referrer, IP
+  address, user agent, device id or payment detail. The person code's key derives from `BF_REPORT_SECRET`, so
+  Preview and Production use different values.
+- **Arrival endpoint:** `POST /api/conversation/arrival` (same-origin JSON `{ "source": <key> }`, at most
+  256 bytes) adds at most one visit row per call, always for the server's own campaign (`CAMPAIGN.id`); it answers
+  404 while the W1 campaign is dormant or collection is off.
+- **Rate-limit store:** the W1 Upstash database also holds W2's four windows, with the same environment label in
+  every key. Arrivals: per IP 60 per 10 minutes, then, only for a visit that window allowed, 3,000 per 10 minutes
+  for the campaign. Report password attempts (sign-in and reset together): per IP 10 per 15 minutes, then 60 per
+  15 minutes for the campaign. Both fail closed.
+- **Production state:** W2 ships dark. Without `BF_REPORT_COLLECT=on` nothing is written; without a valid
+  `BF_REPORT_PASSWORD` and `BF_REPORT_SECRET`, `/report` says it is switched off before any read. Neither state
+  changes W1's answers.
+
 ## 4. Environment matrix — names and classes only
 
 Inventory environment reads in application code, build/framework configuration, hosting overrides and
@@ -209,6 +239,26 @@ dashboard values):**
   fixture accounts as test addresses, and never prints them.
 - Runbook: `docs/WEBINAR-CAMPAIGN.md` §7 (settings) and §8 (the pre-deploy check).
 
+**W2 webinar report settings (added 2 December 2026; intended assignments from the design, not verified
+dashboard values):**
+
+| Name / purpose                                                                      | Visibility                    | Local              | Preview (a rehearsal only, one branch only)      | Production                                                             |
+| ----------------------------------------------------------------------------------- | ----------------------------- | ------------------ | ------------------------------------------------ | ---------------------------------------------------------------------- |
+| `BF_REPORT_PASSWORD` (the report's sign-in; 12–256 characters)                      | Server-only secret, Sensitive | Unset (report off) | Branch-scoped, its own value                     | Its own value, once 003 is on PROD                                     |
+| `BF_REPORT_SECRET` (HMAC root for person codes and sessions; 40–1024 visible ASCII) | Server-only secret, Sensitive | Unset              | Branch-scoped, its own value, never Production's | Its own value (e.g. 32 random bytes as base64url), once 003 is on PROD |
+| `BF_REPORT_COLLECT` (collection switch: `on`, any case)                             | Server configuration          | Unset (off)        | Branch-scoped `on`, for the rehearsal only       | `on`, added last, then redeploy                                        |
+| `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SECRET_KEY` (the report store; rows above)    | Public / server-only          | TEST               | TEST (003 applied, 1 Dec 2026)                   | PROD (003 PENDING)                                                     |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` (W2's windows; W1 rows)        | Server-only, Sensitive        | Unset              | Branch-scoped: the same database as Production   | The one database                                                       |
+
+- The report opens only when the password, the secret and the store settings are all valid; collection is on
+  only when `BF_REPORT_COLLECT` is `on` and the secret and the store settings are valid. A missing or weak value
+  fails closed before any read or write and never affects the rest of the site or W1's sign-up answer; logs name
+  the setting and its rule, never a value.
+- Rotation: a new secret or password ends every report session (after the redeploy); a new secret also changes
+  every new person code, so de-duplication restarts.
+- All PENDING (owner; P12 in the W2 proof record, §12). Production order: 003 on PROD → `BF_REPORT_SECRET` and
+  `BF_REPORT_PASSWORD` → `BF_REPORT_COLLECT=on` → redeploy (`docs/WEBINAR-CAMPAIGN.md` §21.3–§21.4).
+
 ## 5. Findings — only when observed
 
 Typical failures: Preview points to live data; a required integration is absent; production canonical
@@ -276,6 +326,23 @@ Added 1 December 2026 (W1 design; not yet exercised on a Preview):
   JSON sign-up request; the per-email and global windows count only valid sign-ups for an open session, just
   before Mailchimp. The sitewide finding above (newsletter, premium and auth forms without a rate limit) is
   unchanged by W1.
+
+Added 2 December 2026 (W2 design; not yet exercised on a Preview):
+
+- **Latent write · `POST /api/conversation/arrival` and the sign-up hook** — once `BF_REPORT_COLLECT` is `on`
+  (with a valid secret and store) and the W1 campaign is open, every deployment carrying those values writes
+  visit and person rows to its own Supabase project: TEST for Local and Preview, PROD for Production. Control:
+  Preview values only for a rehearsal, scoped to one branch; `+bf-e2e-` test addresses are never recorded;
+  automated browsers are not counted unless the Preview e2e opt-in (`localStorage` `bf-e2e-count-visits` = `1`)
+  is set.
+- **Abuse control · arrivals and the report** — both fail closed without a reachable Upstash store (arrivals
+  answer 503; sign-in and reset redirect to the "unavailable" notice). The windows are two-phase, so one client
+  can never use up a campaign-wide window: the campaign-wide window is checked only after the client's own
+  window allowed the request. Robots and prefetches get 204 with no limiter call and nothing stored.
+- **Access control · `/report`** — no account role is involved: only `BF_REPORT_PASSWORD` opens it, through an
+  HMAC-signed, expiring (8 h) session cookie (`bf_report_session`; HttpOnly, Secure, SameSite=Lax,
+  `Path=/report`) that the server checks before any store read; the form posts are same-origin only; every
+  handler answer carries `Cache-Control: private, no-store` and `X-Robots-Tag: noindex, nofollow`.
 
 ## 6. Setup sequence — safe order
 
@@ -449,6 +516,13 @@ limit is proven on a branch-scoped Preview with invalid payloads only (the per-I
 then 429 with `Retry-After`, nothing written to Mailchimp); never load-test Production, or the database it
 shares with Preview. C11 — a changed W1 setting takes effect only after a redeploy.
 
+**W2 notes (added 2 December 2026, PENDING unless stated):** C5 — each counted visit and each report password
+attempt uses about 6 Upstash commands (two windows of 3), a cent or so per thousand visits on Pay as you go; the
+report store is the existing Supabase projects, with no new service or plan. C10 — the arrival and report
+windows are covered by the unit suite against a fake Upstash (`tests/unit/webinar-report.test.mjs`); a Preview
+probe stays small and targets only the branch's own Preview, never Production. C11 — a changed W2 setting takes effect only after a redeploy. C12 — the report's numbers are aggregated in SQL
+(no API row cap): 1,500 visits and 1,200 registrations came back exactly on TEST (1 December 2026).
+
 ## 9. A dependency that cannot be isolated
 
 This is a **manual exception for an email/form delivery check**, not permission for a full suite to use
@@ -610,6 +684,20 @@ an observation; nothing is a PASS.
 | P14 (proposed) · abuse-control store     | PENDING                                                                 | On a branch-scoped Preview: invalid-payload requests answer 400 up to the per-IP limit (10 per 10 minutes), then 429 with `Retry-After`; nothing written to Mailchimp; the Preview's keys carry `bf:wbn:preview:`, never `bf:wbn:production:` (the console shows key names, which hold digests only) |
 | Dormant Production                       | Observed before W1 (1 Dec 2026) · after merge PENDING                   | Read-only GETs: `/conversation` and `/api/conversation` answered 404 while the slug was unused. Repeat on the merged W1 code                                                                                                                                                                         |
 | P4 · P5 · P6 (offer and buyer exclusion) | PENDING (decision sheet C)                                              | The Stripe sandbox webhook reaches only the gate alias: either point it at the W1 Preview for one run, or run these checks on `claude/t1-gate-suite` after `main` is merged into it                                                                                                                  |
+
+### Proof record — 1–2 December 2026 (W2 webinar report; no Preview proof yet)
+
+Candidate: branch `claude/w2-webinar-report`, head `ee4e276` on W1's `5d40480`
+(`docs/test-reports/2026-12-02-w2-candidate.md`). The database half below ran on TEST; nothing below is a
+Preview PASS.
+
+| ID                                   | State                                        | Evidence / next action                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------ | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| P8 · P8b (003 on TEST)               | **PASS on TEST** (1 Dec 2026) · PROD PENDING | The owner applied `003_webinar_report.up.sql` in the TEST SQL Editor. Read-only inventory: both tables RLS on with 0 policies, rights for `service_role` only (no TRUNCATE), all five functions SECURITY INVOKER with an empty `search_path`. Self-rolling-back proof: 37 PASS, 0 FAIL (22 role denials for `anon` and `authenticated`, the data oracle, 1,500 visits and 1,200 registrations past the API row cap, the constraints, the marker-bound reset, isolation between campaigns). The one committed proof row was removed afterwards; `entitlements` unchanged. `docs/test-reports/2026-12-01-w2-test-sql-proof.md`. PROD: the owner applies the same file before activation and runs only the README's denial probes and read-only checks; until then the difference is the reviewed pending migration (§7.10) |
+| P2 (report writes land only in TEST) | PENDING                                      | Needs a branch-scoped Preview with collection on and its store origin independently verified as TEST before any write; then an authorized read-only PROD check finds no matching rows                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Preflight · P10 · P11 (W2 Preview)   | PENDING                                      | No Preview of the W2 head yet, so none of the WB-017–WB-024 acceptance specs (`tests/e2e/features/webinar-report/`, being written; none is in `ee4e276`) has run                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| P12 (W2 settings)                    | PENDING (owner)                              | Distinct Preview and Production values for `BF_REPORT_PASSWORD` and `BF_REPORT_SECRET`; `BF_REPORT_COLLECT` only where counting is intended; Production only after 003 is on PROD                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| P14 (proposed) · W2 windows          | PENDING                                      | On a branch-scoped Preview: past the arrival window, 429 with `Retry-After`; past the report window, the "Too many attempts" notice; keys carry `bf:wbn:preview:`. The unit suite already covers both windows against a fake Upstash                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 **Full Preview gate:** all applicable Preview proofs pass and are current; unused features have an N/A
 reason. A §9 feature requires the approved MANUAL coverage and completed evidence, not skipped coverage.

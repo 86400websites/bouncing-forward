@@ -1,6 +1,42 @@
 # Bouncing Forward — Project Status
 
-_Last updated: 1 December 2026 (sprint W1 — webinar journey, in progress)._
+_Last updated: 2 December 2026 (sprint W2 — webinar report, built; sprint W1 — webinar journey, in progress)._
+
+## W2 webinar report — built, not merged (2 Dec)
+
+- Sprint W2 (attribution and the private `/report`) is built on
+  `claude/w2-webinar-report`: commit `ee4e276` on top of W1's finished commit
+  `5d40480`, and reviewed twice. Its pull request is stacked on W1's PR #56
+  (base `claude/w1-webinar-journey`). Evidence:
+  `docs/test-reports/2026-12-02-w2-candidate.md`; runbook:
+  `docs/WEBINAR-CAMPAIGN.md` §21.
+- It ships switched off: nothing is counted until `BF_REPORT_COLLECT=on`, and
+  `/report` says it is switched off until its settings exist. The W1 sign-up
+  answer never depends on it.
+- Database: `003_webinar_report` applied to **TEST** by the owner (SQL Editor)
+  on 1 Dec and proven there, **37 PASS / 0 FAIL**
+  (`docs/test-reports/2026-12-01-w2-test-sql-proof.md`). **Not applied to
+  PROD** (the owner's step, before activation).
+- Approved by the owner on 1 Dec ("approve all"): the report words and feature
+  lines WB-017…WB-024 (now in `docs/FEATURE-LIST.md` §H). Four report strings
+  changed on 2 Dec for accuracy are **PROPOSED**: `counting.on`,
+  `counting.off`, `loadFailed.body` and `startAgainNotices.failed`
+  (`docs/content/page-copy/webinar-report.md`).
+- **Owner steps left:** (1) apply `003_webinar_report.up.sql` in the PROD SQL
+  Editor and run its read-only checks (runbook §21.4); (2) the three report
+  settings in Vercel Production — `BF_REPORT_SECRET`, `BF_REPORT_PASSWORD`,
+  then `BF_REPORT_COLLECT=on` — and a redeploy (§21.3); (3) approve the four
+  proposed report strings (§21.10).
+- **Operating rule** (runbook §21.7; the `/webinar` skill's mode "new", step 1):
+  before preparing a new webinar (a new event ID), open `/report`, take a
+  screenshot and use "Start again" while the old event is still current.
+- Not yet done: a Preview of the W2 head and a run of the WB-017…WB-024
+  acceptance specs (`tests/e2e/features/webinar-report/`, being written; none
+  is in `ee4e276`), a real-provider rehearsal, and the independent review
+  record of the PR head (`docs/code-reviews/W2-webinar-report-review.md` is
+  still the planning brief). Unit tests: 240/240 in the W2 worktree; the
+  commit `ee4e276` alone gives 236/240 until the worktree's uncommitted
+  updates to the two webinar unit test files are committed (candidate record).
 
 ## W1 webinar journey — in progress (1 Dec)
 

@@ -5,8 +5,9 @@ webinar on the site's reusable webinar setup. Written for the owner, step by
 step, with no coding: the `/webinar` project skill in Claude Code
 (`.claude/skills/webinar/`) makes the code changes and runs the checking tool
 with you, and this runbook is the reference it follows. Built in sprint W1
-(`docs/sprint-prompts/W1-webinar-journey.md`); the private campaign report
-comes later, in W2.
+(`docs/sprint-prompts/W1-webinar-journey.md`); the private campaign report,
+`/report`, was added in sprint W2 (`docs/sprint-prompts/W2-webinar-report.md`;
+section 21).
 
 > **Status, 1 December 2026 (late evening): built, approved and switched
 > off.** The code is on branch `claude/w1-webinar-journey` and not yet merged.
@@ -20,27 +21,41 @@ comes later, in W2.
 > answers "not found". The three launch gates are decided and recorded with
 > their date in `docs/PROJECT-STATUS.md` (below).
 
+> **W2, 2 December 2026: the private report is built and switched off.** It
+> is on branch `claude/w2-webinar-report`, stacked on W1 (PR #56), and not yet
+> merged. Until its settings are in Vercel it counts nothing and `/report`
+> says it is switched off; the page, the form and the emails work exactly the
+> same either way. Your steps before it works in Production: apply its
+> database change to PROD (section 21.4), then add its three settings
+> (section 21.3). Also yours: approve four report lines reworded on
+> 2 December (section 21.10).
+
 **How this runbook is laid out.** Sections 1–4 explain how the webinar works.
 Sections 5–15 are the steps for every webinar, in the order you do them.
 Sections 16–20 are reference: the checking tool, the test webinar, privacy,
-known gaps and where things live.
+known gaps and where things live. Section 21 is the private report (W2): what
+it counts, the tracked links, its settings, reading it and starting again.
 
 **One webinar, at a glance**
 
-1. Prepare the words with `/webinar` and merge the pull request (section 5).
+1. If an earlier webinar's numbers are still on the report: take a screenshot
+   and use "Start again" first, while that webinar is still the current one
+   (section 21.7). Then prepare the words with `/webinar` and merge the pull
+   request (section 5).
 2. Zoom: create the meeting with the safety and recording settings
    (section 11).
 3. Settings: check them on your computer (sections 7 and 8), then add them to
    Vercel Production, all except the start. The start is South African time
    with `+02:00`, exactly as in `event.ts`. Once ever: the Upstash database,
    on Pay as you go; before every webinar, check in the Upstash console that
-   it is active (section 6).
+   it is active (section 6). Once ever, too: the report's database change and
+   its settings (sections 21.3 and 21.4).
 4. Mailchimp: `setup`, `drafts` and `emails`; pause the old journeys; build
    journey 01 and turn it on; paste the emails into the drafts without
    scheduling them (sections 9 and 10).
 5. Launch day: add the start last and redeploy (the page switches on), check
    the page, rehearse, schedule, `launch-check`, check the launch gates,
-   announce (sections 11 and 12).
+   announce with the tracked links (sections 11, 12 and 21.2).
 6. After the webinar: the replay and email 05, then the buyer check before
    emails 06 and 07, which wait for the replay too (section 13).
 7. Wrap-up, then the next webinar (sections 13.3 and 14). If anything goes
@@ -186,7 +201,10 @@ the server's settings.
   sitemap and the site navigation. People reach it through the links you
   share.
 - While the webinar is off, every address above answers "not found".
-- Reserved for W2 and not built: `/api/conversation/arrival` and `/report`.
+- Added in W2 (section 21): `/api/conversation/arrival`, where the open page
+  counts its visit (POST only; "not found" while the webinar is off or
+  counting is switched off), and the private report `/report`, which has its
+  own password and its own on/off settings.
 - Unchanged by W1: `/webinar` (the October page) redirects to the homepage,
   and `/api/webinar` answers that the October webinar has taken place (410).
 - In emails, posts, ads and calendars use only BF addresses on
@@ -339,21 +357,26 @@ The unit tests fail if the two ever differ.
 
 **The steps** (the `/webinar` skill, mode "new", does them with you):
 
-1. Answer a few questions: the date and start time in SAST, the length and the
+1. **The old webinar's report first.** Before `event.ts` gets a new event ID,
+   open `/report`, take a screenshot of the numbers and use "Start again"
+   while the old webinar is still the current one (section 21.7). Skip this
+   only when there is nothing to clear: counting has never been switched on
+   in Production, or the report already shows zeroes.
+2. Answer a few questions: the date and start time in SAST, the length and the
    number of sessions; join or registration mode (registration suits a large
    public audience: section 11); the headline, subheadline
    and host (or a topic to draft them from); three or four "What you'll get"
    and "What we'll cover" points; the offer (the Book Package or none), a code
    word if there is one (optional; the test webinar has none) and its last
    day.
-2. Read the drafted page words and the seven email subjects and preview
+3. Read the drafted page words and the seven email subjects and preview
    lines, then say "approved" or what to change. Nothing is approved until you
    say so.
-3. The skill writes `event.ts` on a new branch `claude/webinar-YYYY-MM-DD`
+4. The skill writes `event.ts` on a new branch `claude/webinar-YYYY-MM-DD`
    with `approved: true`, regenerates the copy file
    (`node scripts/webinar-campaign.mjs copy-file`), runs the project's checks,
    and asks before it commits, pushes and opens the pull request.
-4. When the pull request's checks are green, you merge it. Production stays
+5. When the pull request's checks are green, you merge it. Production stays
    switched off until you add the start setting (section 11).
 
 - The offer's last day must fall after email 06's day, which is four days
@@ -830,7 +853,10 @@ the reviewed W1 change is in `main`. Production is still off.
    Upstash console shows the database active. **Do not add
    `BF_WEBINAR_STARTS_AT` yet** (step 7). No redeploy is needed now: while the
    start is missing, every webinar address answers "not found" whatever else
-   is set.
+   is set. Once ever, for the report: its database change in PROD, then its
+   three settings (sections 21.4 and 21.3). They take effect with the next
+   redeploy (step 7 at the latest), so visits count from the moment the page
+   switches on.
 4. **Mailchimp.** Run `check`, `setup`, `drafts` and `emails` (section 9.3).
    With an offer, `drafts` creates 02–07; without one, 02–05.
 5. **Journeys (H1).** Pause the journeys of earlier webinars (section 9.5;
@@ -849,7 +875,9 @@ the reviewed W1 change is in `main`. Production is still off.
    joining link once: Zoom must show **this** webinar's meeting topic and
    meeting ID. Another meeting, or "invalid meeting ID", means
    `BF_WEBINAR_ZOOM_URL` is wrong: replace it and redeploy. Download the
-   calendar file and check its time.
+   calendar file and check its time. Sign in to `/report`: it shows this
+   webinar's headline, and the counting line says counting is switched on
+   (section 21.6).
 8. **Rehearse.** One real sign-up with a fresh address you own (section 12):
    email 01 arrives once. It also proves that Upstash answers.
 9. **Schedule.** In Mailchimp, schedule 02, 03, 04 and, with an offer, 06 and
@@ -870,8 +898,10 @@ the reviewed W1 change is in `main`. Production is still off.
     send excludes every contact tagged `webinar`. Then keep to the G2 rule:
     broad sends exclude `webinar` unless the contact also carries
     `newsletter`, `full-assessment` or `premium`.
-12. **Announce.** Share `https://www.bouncing-forward.com/conversation`. Only
-    the owner announces.
+12. **Announce.** Share `https://www.bouncing-forward.com/conversation`, or
+    better, on each platform its own tracked link from the report (section
+    21.2), so each visit is counted in the right row. Only the owner
+    announces.
 
 ### Zoom settings for a public joining link
 
@@ -1067,8 +1097,11 @@ come down:
 3. Run `cleanup`, then `cleanup --confirm`: it archives only the test
    addresses the tool recorded itself. Archive your rehearsal contact by hand
    (section 12, step 8).
-4. The campaign report (W2, once it exists): take a screenshot of the numbers,
-   then start again for a new webinar.
+4. The campaign report: open `/report`, take a screenshot of the numbers,
+   then use "Start again" (section 21.7). Do it now, while this webinar's
+   event ID is still in `event.ts`: once a new event ID is live, the report
+   can no longer reach these numbers. (Deleting the webinar settings in step 1
+   does not affect the report.)
 5. Record the outcome in one line in `docs/PROJECT-STATUS.md` (a small pull
    request).
 6. Delete `.env.webinar.local`, and the tool's Mailchimp API key if you made
@@ -1076,9 +1109,12 @@ come down:
 
 ## 14. The next webinar (rollover)
 
-1. Run `/webinar`, mode "new" (section 5). The new date gives a new event ID,
-   so its tags are new too. The code also refuses the earlier tags listed in
-   `RETIRED_TAGS` (`src/lib/webinar-campaign/campaign.ts`).
+1. Run `/webinar`, mode "new" (section 5). Its first step is the operating
+   rule of section 21.7: if the wrap-up has not already done it, screenshot
+   `/report` and use "Start again" while the old webinar is still current.
+   The new date gives a new event ID, so its tags are new too. The code also
+   refuses the earlier tags listed in `RETIRED_TAGS`
+   (`src/lib/webinar-campaign/campaign.ts`).
 2. **Never reuse an earlier event ID or tag** (`webinar-oct21-1000`,
    `webinar-oct21-1900`, `webinar-nov05`, `webinar-2026-12-04-0800` and so on).
    Past registrants already carry it, so email 01 would never start for them,
@@ -1094,7 +1130,8 @@ come down:
    Gate G2 (`docs/PROJECT-STATUS.md`, 1 December 2026) decides how broad
    sends treat it: they exclude it unless the contact also carries
    `newsletter`, `full-assessment` or `premium`.
-7. The W2 report will have its own reset.
+7. Once the new event ID is live, the report shows the new webinar, starting
+   from zero (section 21).
 
 ## 15. Rollback
 
@@ -1286,6 +1323,9 @@ email before you move it.
   page, with downloads off (section 13.1).
 - Upstash: short-lived scrambled counts of IP addresses and email addresses,
   deleted within an hour.
+- Supabase (W2, the private report): visit counts by platform, and for each
+  registration a scrambled code instead of the email address, with the
+  platform it came from; kept until "Start again" (section 21.1).
 - Vercel: hosting, as today.
 
 **What `/privacy` says today** (last updated 11 September 2026): the first
@@ -1312,12 +1352,22 @@ Recorded separately, outside W1: the privacy page says "We do not use an
 analytics tool", while Vercel Analytics runs on every page, the webinar pages
 included.
 
+**With W2** (wording approved by the owner on 1 December 2026), `/privacy`
+reads "Last updated: 2 December 2026" and adds: the webinar emails; "How
+people find our webinars" (each visit is counted with the platform the link
+came from, and a saved seat is recorded "under a scrambled code instead of
+your email address"); Supabase, Upstash and Zoom in the list of services; two
+retention lines, "Webinar sign-ups: until you unsubscribe." and "Webinar visit
+counts: until we clear them before a new webinar."; and, in place of the
+analytics sentence above, "We use Vercel Web Analytics to count page visits."
+
 ## 19. Known gaps
 
-1. **One record of registrations until W2.** Mailchimp is the only record of
-   who signed up; the site keeps no copy. If a contact is deleted in
-   Mailchimp, that sign-up is gone. W2 adds storage. PENDING the owner's
-   acceptance.
+1. **One record of registrations.** Mailchimp is the only record of who
+   signed up; the site keeps no copy. If a contact is deleted in Mailchimp,
+   that sign-up is gone. W2 does not change this: the report stores counts
+   and scrambled codes, never a name or an email address, so it cannot say
+   who registered (section 21.1). PENDING the owner's acceptance.
 2. **The `webinar` tag is never removed** (decision A9). Someone whose webinar
    sign-up put them on the list keeps `webinar` even if they later ask for the
    7 Step Journal, take the Full Assessment or buy. Those add `newsletter`,
@@ -1370,3 +1420,363 @@ included.
   `docs/TECH-ARCHITECTURE.md`.
 - Rollback: `docs/ROLLBACK.md`. Handling settings safely:
   `docs/ENV-VARS-SAFETY.md`.
+- The private report (W2): section 21.11.
+
+## 21. The private report (W2)
+
+The report shows the BF team, privately, how many people opened the webinar
+page from each platform, how many of them saved a seat, and the conversion.
+It is at `https://www.bouncing-forward.com/report`: behind its own password,
+hidden from search engines, never cached, and outside the menus and the
+sitemap. It always shows the webinar whose event ID is in `event.ts`, and no
+other. Built in sprint W2 (`docs/sprint-prompts/W2-webinar-report.md`).
+
+Until its settings are in Vercel (21.3), nothing is counted and `/report`
+says "The report is switched off." The landing page, the form and the emails
+work exactly the same whether the report is on, off or broken: a sign-up
+never gets a different answer because of it, and never waits more than about
+two seconds for it.
+
+### 21.1 What it counts, and what it never stores
+
+- **Visits.** A visit is one browser tab opening the webinar page while
+  registration is open and counting is switched on. Reloading, going back or
+  moving around the site in the same tab never counts again; a new tab counts
+  once more. Not counted: search robots, link previews (the card a chat app or
+  LinkedIn shows when a link is pasted), automated test browsers, and pages a
+  browser loads in advance that the person never opens. From the last
+  session's start, when registration closes, no visit counts.
+- **Registered.** Each person counts once per webinar, in the row of the first
+  link they registered from (the tab remembers which link it came from).
+  Registering again, from the same link or another, changes nothing. A
+  sign-up counts once the site accepts it, even when Mailchimp cannot email
+  the address; refused or failed sign-ups never count. Test addresses
+  (containing `+bf-e2e-`, such as your rehearsal address) are never counted.
+- **Never stored:** names, email addresses, IP addresses, page addresses, the
+  page someone came from, browser or device details, or anything about
+  payments. Only the platform's short name (such as `linkedin`) leaves the
+  visitor's browser. A registration is stored under a scrambled code that the
+  server makes from the event ID and the email address with
+  `BF_REPORT_SECRET`; the database never sees the address. With that secret,
+  though, someone could test whether a given address registered, so keep it
+  secret (21.3).
+- **Where:** the site's Supabase database (Production: the PROD project; a
+  Preview: the TEST project), in two tables made by the database change
+  `003_webinar_report` (21.4). Only the site's server can reach them.
+- **How long:** until "Start again" (21.7). Nothing expires by itself.
+  `/privacy` promises "Webinar visit counts: until we clear them before a new
+  webinar."; the operating rule in 21.7 keeps that true.
+- **What it is not:** a list of people. The report never names anyone, and
+  Mailchimp stays the only record of who registered (section 19, gap 1).
+
+### 21.2 The seven tracked links
+
+A tracked link is the webinar page's address with two labels added after the
+`?`. Every tracked link opens the same page; the labels only tell the report
+which row to count the visit in. The report lists all seven under "Your
+tracked links", each with a **Copy link** button.
+
+| Row on the report        | Use it for                                                                                         | The link                                                                               |
+| ------------------------ | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| LinkedIn                 | Posts, comments and messages on LinkedIn; the link on a LinkedIn profile                           | `https://www.bouncing-forward.com/conversation?utm_source=linkedin&utm_medium=social`  |
+| Instagram                | The bio link, a story's link sticker, messages                                                     | `https://www.bouncing-forward.com/conversation?utm_source=instagram&utm_medium=social` |
+| Facebook                 | Posts, groups, Messenger                                                                           | `https://www.bouncing-forward.com/conversation?utm_source=facebook&utm_medium=social`  |
+| WhatsApp                 | Messages, groups, status updates                                                                   | `https://www.bouncing-forward.com/conversation?utm_source=whatsapp&utm_medium=social`  |
+| Email newsletter         | BF's own emails that announce the webinar: the weekly note, the Monthly Letter, a one-off email    | `https://www.bouncing-forward.com/conversation?utm_source=newsletter&utm_medium=email` |
+| Instagram & Facebook ads | The website address of a paid ad in Meta Ads Manager                                               | `https://www.bouncing-forward.com/conversation?utm_source=meta&utm_medium=paid`        |
+| LinkedIn ads             | The destination address of a paid ad in LinkedIn Campaign Manager                                  | `https://www.bouncing-forward.com/conversation?utm_source=linkedin&utm_medium=paid`    |
+| Other / unknown          | Everything else, with no link of its own: the plain address, a link typed by hand, another website | `https://www.bouncing-forward.com/conversation`                                        |
+
+- **One link per platform**, so each visit lands in the right row. Copy it
+  from the report or from this table exactly as it is. Capitals and stray
+  spaces do not matter, but any other name after `utm_source=` counts as
+  "Other / unknown".
+- **Ads:** paste the whole tracked link as the ad's address. Extra labels that
+  ad platforms add (such as `fbclid`) are ignored.
+- **The plain address still counts.** A visit without a tracked link that
+  comes from LinkedIn, Instagram or Facebook is often still credited to that
+  platform, from where the browser says it came from; anything else lands in
+  "Other / unknown".
+- A link shortener or a QR code is fine, as long as it leads to the whole
+  tracked link.
+- **Check the addresses on the report before you share them:** in Production
+  they start with `https://www.bouncing-forward.com/conversation`. If they
+  start with anything else, the site's `NEXT_PUBLIC_SITE_URL` setting is
+  wrong: share nothing, and ask Claude.
+- **Try a link yourself** (with counting on and the page open): open it in a
+  new tab on your phone, then refresh the report. That row's Visits goes up by
+  one; reloading the same tab adds nothing.
+
+### 21.3 The settings
+
+The values live only in Vercel, like the webinar's settings (section 7).
+
+| Setting                                              | What it is                                                                                      | What the site checks                                                                                                                                                | Mark Sensitive |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| `BF_REPORT_PASSWORD`                                 | The password the BF team types to open the report                                               | 12 to 256 characters (spaces at either end are ignored), no control characters. A phrase of four or five unrelated words is long enough and easy to type on a phone | Yes            |
+| `BF_REPORT_SECRET`                                   | The key behind the scrambled codes and the sign-in. Nobody ever types it                        | 40 to 1,024 plain keyboard characters (letters, digits, punctuation), no spaces. Create it as shown below                                                           | Yes            |
+| `BF_REPORT_COLLECT`                                  | The counting switch                                                                             | `on` (in any capitals) switches counting on; anything else, or nothing, leaves it off                                                                               | No             |
+| `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SECRET_KEY`    | The site's existing database settings (accounts and the Book Package already use them)          | As today. Both must belong to the same Supabase project: in Production, PROD, which needs the database change first (21.4)                                          | Already set    |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | The existing rate-limit database (section 6). It also limits report sign-ins and counted visits | As in section 7                                                                                                                                                     | Already set    |
+
+- The report opens only when the password, the secret and the two database
+  settings are all usable. Counting runs only when `BF_REPORT_COLLECT` is `on`
+  and the secret and the database settings are usable. A missing or weak
+  value only switches the report or the counting off; nothing else on the site
+  changes. Vercel's log names the setting and its rule, never a value.
+- Without the rate-limit database, the report's sign-in says it cannot check
+  the password, and visits are not counted. Each counted visit uses about 6
+  Upstash commands: roughly one cent per thousand visits on Pay as you go.
+
+**Create the secret** (once for Production; a Preview rehearsal gets its own).
+On your computer, in PowerShell:
+
+```powershell
+node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+```
+
+It prints one line of 43 random letters, digits, `-` and `_`. Copy it straight
+into Vercel as the value of `BF_REPORT_SECRET`, mark it Sensitive, then close
+the window. Never paste it into a chat, an email or a file.
+
+**Changing them later.** A new password or a new secret signs everyone out
+(after the redeploy). A new secret also restarts the "each person once"
+memory: someone who registered before the change and registers again
+afterwards counts twice. So change the password whenever someone should lose
+access, and the secret only if it may have leaked.
+
+**Where each value goes**
+
+| Setting                                  | Local (a developer's computer) | Preview: a rehearsal only, on one branch only | Production                                 |
+| ---------------------------------------- | ------------------------------ | --------------------------------------------- | ------------------------------------------ |
+| `BF_REPORT_PASSWORD`, `BF_REPORT_SECRET` | Not set                        | Their own values, never Production's          | Once the database change is in PROD (21.4) |
+| `BF_REPORT_COLLECT`                      | Not set                        | `on` for the rehearsal; delete it afterwards  | `on`, added last                           |
+
+A Preview's database is the TEST project, where the database change is
+already applied, so a rehearsal never touches Production's numbers.
+
+**In Production, in this order:** (1) the database change in PROD (21.4);
+(2) `BF_REPORT_SECRET` and `BF_REPORT_PASSWORD`; (3) `BF_REPORT_COLLECT` =
+`on`, last; (4) Redeploy; (5) sign in (21.5): the report shows the webinar's
+headline and says counting is switched on. Do this before you switch the
+webinar on (section 11, step 3), so visits count from the first minute.
+
+### 21.4 The database change in PROD (once)
+
+The report keeps its numbers in two new tables, created by
+`supabase/sql/003_webinar_report.up.sql`. It is already in the **TEST**
+database: you applied it on 1 December 2026 and all 37 checks passed
+(`docs/test-reports/2026-12-01-w2-test-sql-proof.md`). **PROD** needs it once,
+by hand, before counting or the report is switched on there. Only a person
+does this: Claude never writes to the Production database. It can happen
+before or after W2 is merged.
+
+1. On GitHub, open `supabase/sql/003_webinar_report.up.sql` (on `main` once W2
+   is merged) → **Raw** → select everything → copy.
+2. In Supabase, open the **PROD** project: its address contains
+   `ilnoazendkckzhbuzias` (TEST's contains `hmcojplrqoqhyigvtgyp`). Check this
+   before you go on.
+3. **SQL Editor** → a new query → paste the whole file → **Run**, once. It
+   should report success, with no rows returned. The file is one transaction:
+   if anything fails, nothing is applied. Stop there and ask Claude, with the
+   message. Never run it a second time (a second run fails and changes
+   nothing).
+4. Check it, still in PROD, with `supabase/sql/README.md`, "Verifying 003
+   after apply":
+   - the read-only checks at the end: the first returns **no rows**; the
+     second shows both tables with `rls_enabled` true and `policies` 0; the
+     third lists the same policies as before (on BF, only "own entitlements
+     readable" on `entitlements`);
+   - the denial lines, one line at a time: each must fail with "permission
+     denied";
+   - **never the `service_role` block in PROD**: it writes, and it is for TEST
+     only.
+5. Tell Claude the date, so it records "applied and verified" in
+   `docs/database-changes/W2-webinar-report.md` and `docs/PROJECT-STATUS.md`
+   (a small pull request).
+6. Then add the settings (21.3).
+
+If counting were switched on in Production without this change, nothing would
+break: visits would simply not be counted, sign-ups would work exactly as
+before, and the report would say "We couldn't load the numbers just now."
+Undoing the change (`003_webinar_report.down.sql`) destroys every number and
+is only for an approved recovery (`docs/database-changes/W2-webinar-report.md`).
+
+### 21.5 Signing in
+
+1. Open `https://www.bouncing-forward.com/report`, on a phone or a computer.
+2. Under "Sign in to see the report", type the report password → **Sign in**.
+3. You stay signed in on that browser for 8 hours. **Sign out**, at the bottom
+   of the report, ends it at once ("You've signed out.").
+
+- Only the password opens the report: a BF account, the Book Package or
+  knowing the address is not enough.
+- Attempts are limited, right or wrong: 10 per internet connection in 15
+  minutes (sign-in and "Start again" together), and 60 for everyone together.
+  Past that the page says "Too many attempts. Wait 15 minutes, then try
+  again." (21.9).
+
+### 21.6 Reading the report
+
+From the top:
+
+1. **The headline** of the webinar (from `event.ts`) and, while the webinar's
+   settings are in Vercel, its date and time in SAST. Check that it is the
+   webinar you expect.
+2. **The counting line**, right under it:
+   - "Counting is switched on: new visits and registrations are recorded while
+     registration is open." All is well. Even so, the numbers move only while
+     the page is open: before it is switched on, and once registration
+     closes, they stand still.
+   - "Counting is off: nothing new is being recorded. Set BF_REPORT_COLLECT to
+     on in Vercel, then redeploy, to start." The numbers are frozen, so zeroes
+     or unchanged numbers do not mean that nobody came. Do what it says.
+   - Both lines are new wording that awaits your approval (21.10).
+3. **Three numbers** for the whole webinar: **Visits**, **Registered** and
+   **Conversion**.
+4. **By platform**: the eight rows, always in this order (LinkedIn,
+   Instagram, Facebook, WhatsApp, Email newsletter, Instagram & Facebook ads,
+   LinkedIn ads, Other / unknown), each with its Visits, Registered and
+   Conversion, then a **Total** row. The Total adds up the rows and matches
+   the three numbers above.
+5. **Your tracked links** (21.2).
+6. **Start again for a new webinar** (21.7), **Sign out**, and in small print
+   "Data from …": the database the numbers came from. On the live site it
+   reads `ilnoazendkckzhbuzias.supabase.co` (PROD); the TEST address there
+   would mean Production's database settings are wrong.
+
+How to read the numbers:
+
+- **Conversion** is Registered ÷ Visits, as a whole percentage. "—" means
+  there are no visits yet. The Total's conversion comes from the totals, never
+  from an average of the rows.
+- It can go **over 100%**: a registration can arrive without a counted visit,
+  for example from a browser that blocks counting. The report says so under
+  the table.
+- **Visits are tabs, not people**: one person may visit in several tabs or on
+  several devices. **Registered counts people**, each once, in the row of the
+  first link they registered from.
+- **Compared with Mailchimp**, whose `<event ID>: registered` segment is the
+  record of who registered, Registered can differ a little: it leaves out test
+  addresses, it includes sign-ups that Mailchimp cannot email, and it misses
+  sign-ups made while counting was off or while the database did not answer.
+- Your own visits count like anyone's (once per tab); your rehearsal sign-up
+  with a `+bf-e2e-` address does not count as a registration.
+- If the numbers cannot be read, the report says "We couldn't load the
+  numbers just now." and shows no numbers at all, never zeroes in their place
+  (21.9).
+
+### 21.7 Start again, and the operating rule
+
+> **The operating rule.** Before you prepare a NEW webinar (a new event ID in
+> `event.ts`), open `/report`, take a screenshot of the numbers, and use
+> "Start again" while the old webinar is still the current one.
+
+Why: the report only ever shows, and clears, the webinar whose event ID is in
+`event.ts`. Once a new event ID is live, the old webinar's numbers stay in the
+database, out of the report's reach. Removing them then needs a separately
+approved change by a person in the PROD SQL Editor
+(`docs/database-changes/W2-webinar-report.md`), and `/privacy` promises they
+are cleared before a new webinar. The wrap-up does this (section 13.3, step
+4), and the `/webinar` skill asks for it as the first step of mode "new"
+(section 5).
+
+When: after the webinar has taken place (registration has closed, so nothing
+new arrives) and before the new `event.ts` is merged. Normally at the wrap-up.
+
+1. Sign in to `/report` and **take a screenshot** of the whole report: the
+   headline, the counting line, the three numbers and all eight rows (on a
+   phone, two screenshots if needed). Keep it with the webinar's records: once
+   the numbers are cleared, it is the only record of them.
+2. Click **Start again for a new webinar**. The page says exactly what will be
+   deleted, for example "The 120 visits and 9 registrations recorded for “…”
+   will be permanently deleted.", and that Mailchimp, the webinar emails and
+   everyone's saved seats are not touched.
+3. Tick **Yes, delete these numbers**, type the report password again under
+   "Retype the report password", and click **Delete and start again**. (**Keep
+   the numbers** goes back without deleting anything.)
+4. Back on the report: "The numbers were cleared. New visits and registrations
+   will appear here." Every row shows 0, and Conversion shows "—".
+
+- Only this webinar's numbers are deleted; another webinar's are never
+  touched, and neither are Mailchimp, the emails, the tags, the seats or
+  anyone's account.
+- It is permanent: there is no undo. Only a database backup taken before it
+  could bring the numbers back, and restoring one would rewind every other
+  table too.
+
+If the page refuses, it stays on "Start again" with a red notice:
+
+| Notice                                                                                                     | What happened                                                                                                                                 | What to do                                                                                                       |
+| ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| "The numbers changed after this page opened. Go back to the report, check them, then try again."           | A visit or a registration arrived, or someone else cleared the numbers, after you opened the page. It never deletes numbers you have not seen | Go back to the report, take a new screenshot, and start again                                                    |
+| "That password didn't work."                                                                               | The retyped password was wrong                                                                                                                | Type it again                                                                                                    |
+| "Tick the box to confirm."                                                                                 | The box was not ticked                                                                                                                        | Tick it                                                                                                          |
+| "We couldn't confirm the reset: the database didn't answer. Reload the report to see the current numbers." | The database did not answer in time                                                                                                           | Reload `/report`: zeroes mean it worked; the old numbers mean nothing was deleted, so try again in a few minutes |
+
+The sign-in notices ("Your session ended. Sign in again.", "Too many
+attempts…") can appear here too: section 21.9.
+
+### 21.8 Switching it off
+
+- **Stop counting:** delete `BF_REPORT_COLLECT` (or set it to `off`) →
+  Redeploy. The report still opens, shows the numbers so far, and says
+  counting is off.
+- **Close the report:** delete `BF_REPORT_PASSWORD` → Redeploy. `/report` then
+  says "The report is switched off." without reading anything.
+- Neither touches the webinar page, the sign-ups or the emails. The numbers
+  stay in the database until "Start again"; rolling the website back does not
+  delete them either.
+
+### 21.9 Troubleshooting
+
+| What you see                                                           | What it means                                                                                                                                                                                                                                                                                                                                                                      | What to do                                                                                                                           |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| "The report is switched off."                                          | A report setting is missing or too weak: `BF_REPORT_PASSWORD` (at least 12 characters), `BF_REPORT_SECRET` (at least 40 characters, no spaces), `NEXT_PUBLIC_SUPABASE_URL` or `SUPABASE_SECRET_KEY`; or the settings were added without a redeploy. Nothing was read. Vercel's log names the setting and its rule, never the value: `[report] not available: …`                    | Check those four settings in Vercel Production (21.3), fix the one named, Redeploy                                                   |
+| "We couldn't load the numbers just now." after signing in              | The database did not answer usefully, so the report shows no numbers rather than wrong zeroes. In Production, most likely the database change is not in PROD yet (21.4). Otherwise the two database settings belong to different projects, or Supabase was briefly unreachable. The log line `[report] read counts failed: …` gives an HTTP status or an error type, never a value | Refresh in a minute. If it stays, check that 21.4 was done in the PROD project, then ask Claude (`/handle-error`) with that log line |
+| "Too many attempts. Wait 15 minutes, then try again."                  | More than 10 sign-in or "Start again" attempts from your internet connection in 15 minutes, or more than 60 from everyone together                                                                                                                                                                                                                                                 | Wait 15 minutes. If it happens when you have not been trying, someone may be guessing: change `BF_REPORT_PASSWORD` and Redeploy      |
+| "We couldn't check the password just now. Try again in a few minutes." | The rate-limit database (Upstash) is missing, archived or not answering; the sign-in refuses rather than run without its limit                                                                                                                                                                                                                                                     | Check the Upstash console (section 6), then try again                                                                                |
+| "Your session ended. Sign in again."                                   | 8 hours have passed, or the password or the secret changed                                                                                                                                                                                                                                                                                                                         | Sign in again                                                                                                                        |
+| Counting is off when you expected it on                                | `BF_REPORT_COLLECT` is not `on` in Vercel Production, or there was no redeploy since it was set                                                                                                                                                                                                                                                                                    | Set it to `on`, Redeploy                                                                                                             |
+| Counting is on, but Visits stay at 0                                   | The page is not open (switched off, not switched on yet, or registration has closed); the visits so far came from robots or test browsers; or the rate-limit database is not answering (the form then refuses sign-ups too)                                                                                                                                                        | Open a tracked link in a new tab on your phone (21.2): Visits should go up by one. If not, ask Claude (`/handle-error`)              |
+| The tracked links do not start with `https://www.bouncing-forward.com` | The site's `NEXT_PUBLIC_SITE_URL` setting is wrong                                                                                                                                                                                                                                                                                                                                 | Share nothing; ask Claude                                                                                                            |
+
+### 21.10 Words awaiting your approval
+
+You approved the report's words on 1 December 2026 ("approve all"). After the
+review, four of them were changed on 2 December 2026 for accuracy and are
+**PROPOSED** until you approve them; the report already shows them:
+
+- `counting.on` and `counting.off`, the two counting lines (21.6): new, so the
+  report says whether counting is switched on;
+- `loadFailed.body`: "Refresh the page in a minute.";
+- `startAgainNotices.failed`: "We couldn't confirm the reset: the database
+  didn't answer. Reload the report to see the current numbers."
+
+The last two no longer claim what the site cannot know ("Nothing has been
+lost", "Nothing was deleted"). All four are in
+`docs/content/page-copy/webinar-report.md`. Tell Claude "approved", or what to
+change: it updates the copy file and the code together.
+
+### 21.11 Where the report lives
+
+- The pages and their form handlers: `src/app/report/` (`page.tsx`,
+  `start-again/`, `login/`, `logout/`, `reset/`). The visit counter:
+  `src/app/conversation/arrival-counter.tsx`, which sends to
+  `src/app/api/conversation/arrival/route.ts`.
+- The rules, in `src/lib/webinar-campaign/`: `attribution.ts` (the eight
+  rows, the seven tracked links, the robot list and the test-address rule),
+  `arrival-tab.ts` (one visit per tab), `arrival.ts` (the visit endpoint),
+  `report-settings.ts`, `report-crypto.ts` (the scrambled codes and the
+  sessions), `report-store.ts` (the only code that talks to the report's
+  tables), `report-hook.ts` (the sign-up hook), `report-handlers.ts`,
+  `report-view.ts` and `report-copy.ts`; the limits in `throttling.ts`.
+- The words: `docs/content/page-copy/webinar-report.md`, mirrored by
+  `report-copy.ts` (the unit tests fail if the two differ).
+- The database change: `supabase/sql/003_webinar_report.up.sql` and
+  `.down.sql`; its checks in `supabase/sql/README.md`; its record in
+  `docs/database-changes/W2-webinar-report.md`.
+- Feature lines WB-017 to WB-024: `docs/FEATURE-LIST.md`, section H. Unit
+  tests: `tests/unit/webinar-report.test.mjs`.
+- Evidence: `docs/test-reports/2026-12-01-w2-test-sql-proof.md` and
+  `docs/test-reports/2026-12-02-w2-candidate.md`.

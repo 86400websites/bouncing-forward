@@ -78,6 +78,7 @@ jobs:
           E2E_OWNER_MAILBOX: ${{ secrets.E2E_OWNER_MAILBOX }}
           E2E_MAILCHIMP_API_KEY: ${{ secrets.E2E_MAILCHIMP_API_KEY }}
           E2E_MAILCHIMP_AUDIENCE_ID: ${{ secrets.E2E_MAILCHIMP_AUDIENCE_ID }}
+          E2E_REPORT_PASSWORD: ${{ secrets.E2E_REPORT_PASSWORD }}
           E2E_MAILCHIMP_SERVER_PREFIX: ${{ secrets.E2E_MAILCHIMP_SERVER_PREFIX }}
       - name: Keep the sanitised run record (names, hosts, SHAs — no values)
         if: always()
