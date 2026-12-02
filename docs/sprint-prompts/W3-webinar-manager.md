@@ -63,7 +63,15 @@ Three read-only reviews of `5c9bf6a..5f9b76c` (security and access; Mailchimp an
 - **The host's name** is limited to 80 characters (it fills email 07's subject, which Mailchimp's guard caps at 150).
 - **`/report` with no live webinar** (manager mode, switched off or nothing published) says so and reads nothing; "start again" goes back to `/report` and the reset is refused. Before, it showed and could reset event.ts's webinar under a headline the owner could not tell apart.
 - **The public seat form** takes the preview note as a prop, so `/conversation`'s script no longer carries the manager's words (about 5 KB).
-- **Mailchimp order safety:** unschedule and "Check Mailchimp" warn when a later email would go without an earlier one; a late replay schedules 05 and holds a 06/07 whose time it would overtake, with a "choose a later time" line, instead of refusing everything; a campaign due this minute is treated as going out, not as a refusal.
+- **Mailchimp order safety:** unschedule and "Check Mailchimp" warn when 06 or 07 would go without 05; a late replay schedules 05 and holds a 06/07 whose time it would overtake, with a "choose a later time" line, instead of refusing everything; a campaign still shown as scheduled up to 15 minutes after its time is treated as going out, not as a refusal.
+
+**Second round (verification workflow, 2 December 2026, five lenses with an adversarial check per finding; 10 confirmed, 1 rejected):** the fixes above held (fuzzed: every crafted clear-numbers pairing over 8 store states; 36 replay-link forms; the report routes with no live webinar; the client import graph; the exact Friday plan and late replays at 10:50–14:50). Fixed in the follow-up commit, each with a test:
+
+- `/report` showed "No webinar is live … publish one" when the webinar database was merely unreadable (a cold instance during a store hiccup): it now says the database couldn't be reached and to refresh; "No webinar is live" is only for nothing published or switched off.
+- Details: a planned time exactly at the offer's end is refused with "isn't before the offer ends"; with an early offer end, a planned 07 that isn't after 05 is named in the same save as 06 (it used to appear only after 06 had a time).
+- Tests now prove the clear-numbers pairing rule with a real older published webinar (the earlier assertion could not fail), the unreadable-database branch, the deadline boundary, and the unschedule warning's no-op and failure paths.
+- Mailchimp: a refused Schedule now still prints which already-scheduled email to unschedule; an email that already went out no longer blocks 05 forever; the hold line no longer advises "choose a later time" when the offer has ended.
+- Docs: the late-replay advice (unschedule an already-scheduled email before moving it), the two `/report` messages, switching off hides the report's numbers (screenshot first), the time boxes (quarter-hour steps; a date without a time saves as the planned time), and stale comments.
 
 Recorded, not changed:
 

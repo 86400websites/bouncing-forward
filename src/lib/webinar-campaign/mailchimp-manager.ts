@@ -66,8 +66,12 @@ import {
  *   left unscheduled (with the hint to choose a later time, while one can
  *   still work), except 05, which goes at the next quarter hour when the
  *   replay came late: a 06 or 07 not yet scheduled whose time is not after
- *   05's new time is then held, with what to do, and one already scheduled
- *   at or before it refuses the run (the order would break). A campaign
+ *   05's new time is then held, with what to do (or, when no later time
+ *   fits before the offer ends, that it will not go out), and one already
+ *   scheduled at or before it refuses the run (the order would break). A
+ *   later email that has already gone out does not hold an earlier one back
+ *   (a warning). An email already scheduled at another time than planned is
+ *   named with how to move it, even when the run is refused. A campaign
  *   Mailchimp still reports as scheduled for a time that passed less than
  *   15 minutes ago is going out now.
  * - unschedule: back to drafts, for the emails named; a warning when 06 or
@@ -2315,17 +2319,43 @@ function liveSlot(
 }
 
 /**
+ * True when Mailchimp holds the campaign as scheduled (not going out yet)
+ * for another time than its planned one: moving it means unscheduling it,
+ * then scheduling again. 05 later than planned is not that: it is how 05
+ * goes after a late replay.
+ */
+function scheduledElsewhere(slot: Slot, plannedAt: Date | null): boolean {
+  if (slot.source !== "schedule") return false;
+  if (!plannedAt) return true;
+  if (sameMinute(slot.at, plannedAt)) return false;
+  return !(slot.id === "05" && slot.at > plannedAt);
+}
+
+/**
  * The line for a 06 or 07 that is not scheduled because its time is not
- * after 05's (`moved`: 05 goes later than planned, as after a late replay).
+ * after 05's (`moved`: 05 goes later than planned, as after a late replay):
+ * choose a later time in Details, or, when no quarter hour after 05's time
+ * is still before the offer ends, it will not go out.
  */
 function notAfter05Line(
   id: CampaignEmailId,
   at: Date,
   at05: Date,
   moved: boolean,
-  definition: CampaignDefinition,
+  campaign: ResolvedCampaign,
+  now: Date,
 ): string {
-  return `${label(id)}: not scheduled: its time (${when(at, definition)}) is not after 05's ${moved ? "new " : ""}time (${when(at05, definition)}): choose a later time for ${id} in Details, publish, then schedule again`;
+  const definition = campaign.definition;
+  const head = `${label(id)}: not scheduled: its time (${when(at, definition)}) is not after 05's ${moved ? "new " : ""}time (${when(at05, definition)})`;
+  const ends = campaign.offer ? campaign.offer.endsAt : null;
+  const firstLater =
+    Math.floor(at05.getTime() / QUARTER_MS) * QUARTER_MS + QUARTER_MS;
+  if (ends && firstLater >= ends.getTime()) {
+    return ends.getTime() <= now.getTime()
+      ? `${head}, and the offer has ended (${when(ends, definition)}), so it will not go out`
+      : `${head}, and no later time fits before the offer ends (${when(ends, definition)}), so it will not go out`;
+  }
+  return `${head}: choose a later time for ${id} in Details, publish, then schedule again`;
 }
 
 /**
@@ -2336,15 +2366,21 @@ function notAfter05Line(
  * session ends and only with the replay link; 06 and 07 before the offer
  * ends and after 05; new times on the quarter hour; nothing scheduled in the
  * past (one going out now counts as sending: liveSlot). A rule an email that
- * has gone (sending or sent) breaks is a warning; 06 or 07 already scheduled
- * without 05 before it is a warning until 24 hours before it goes, a problem
- * from then on; every other break is a problem. When 05 has a time that is
- * not before a 06 or 07, the words say what to do: choose a later time for
- * it in Details (and unschedule it first when it is scheduled).
+ * has gone (sending or sent) breaks is a warning; so is a later email that
+ * has gone before an earlier one that has not (nothing can change it, and
+ * it does not hold the earlier one back: the next email must still follow
+ * the earlier one); 06 or 07 already scheduled without 05 before it is a
+ * warning until 24 hours before it goes, a problem from then on; every
+ * other break is a problem. When 05 has a time that is not before a 06 or
+ * 07, the words say what to do: choose a later time for it in Details (and
+ * unschedule it first when it is scheduled). An order break with an email
+ * Mailchimp holds as scheduled at another time than planned (`planned`;
+ * scheduledElsewhere) says so, with how to move it.
  */
 function slotFindings(
   slots: readonly Slot[],
   campaign: ResolvedCampaign,
+  planned: ReadonlyMap<CampaignEmailId, Date>,
   now: Date,
 ): { level: "warn" | "problem"; id: CampaignEmailId; message: string }[] {
   const findings: {
@@ -2437,11 +2473,13 @@ function slotFindings(
             .map((item) => item.at.getTime()),
         );
         const early = now.getTime() < firstOffer - DAY_MS;
-        // No 05: schedule 05 first, or unschedule this one. 05 at or after
-        // this one: this one needs a later time (unscheduled first when it
-        // is scheduled; nothing to do once it has gone).
-        let advice =
-          ": schedule 05 first (it needs the replay link), or unschedule it";
+        // No 05: schedule 05 first, or unschedule this one (once this one
+        // has gone, only scheduling 05 is left). 05 at or after this one:
+        // this one needs a later time (unscheduled first when it is
+        // scheduled; nothing to do once it has gone).
+        let advice = gone(slot)
+          ? ": schedule 05 now (it needs the replay link)"
+          : ": schedule 05 first (it needs the replay link), or unschedule it";
         if (slot05) {
           advice = `, but 05's time is ${fmt(slot05.at)}`;
           if (slot.source === "new") {
@@ -2465,17 +2503,40 @@ function slotFindings(
   const ordered = SEND_ORDER.map((id) =>
     slots.find((slot) => slot.id === id),
   ).filter((slot): slot is Slot => slot !== undefined);
-  for (let index = 1; index < ordered.length; index += 1) {
-    const before = ordered[index - 1];
-    const after = ordered[index];
-    if (after.at.getTime() <= before.at.getTime()) {
-      const subject = gone(after) && !gone(before) ? before : after;
+  const elsewhere = (slot: Slot) =>
+    scheduledElsewhere(slot, planned.get(slot.id) ?? null);
+  let before: Slot | null = null;
+  for (const after of ordered) {
+    if (before !== null && after.at.getTime() <= before.at.getTime()) {
+      if (gone(after) && !gone(before)) {
+        // It went out first and nothing can change it now; the earlier one
+        // still goes, and the next email must still follow the earlier one.
+        findings.push({
+          level: "warn",
+          id: before.id,
+          message: `${label(after.id)} already went out at ${fmt(after.at)}, before ${label(before.id)}; ${before.id} still goes at ${fmt(before.at)}`,
+        });
+        continue;
+      }
+      // Held at another time in Mailchimp: moving it back mends the order.
+      const moved = [after, before].filter(elsewhere);
+      const held = moved
+        .map(
+          (slot) =>
+            `${slot === after ? "it" : slot.id} is already scheduled in Mailchimp for ${fmt(slot.at)}`,
+        )
+        .join(", and ");
       findings.push({
         level: gone(before) && gone(after) ? "warn" : "problem",
-        id: subject.id,
-        message: `${label(after.id)} (${fmt(after.at)}) would not go after ${label(before.id)} (${fmt(before.at)}): keep the order 02, 03, 04, 05, 06, 07`,
+        id: after.id,
+        message: `${label(after.id)} (${fmt(after.at)}) would not go after ${label(before.id)} (${fmt(before.at)}): keep the order 02, 03, 04, 05, 06, 07${
+          moved.length > 0
+            ? `: ${held}; unschedule ${moved.length > 1 ? "them" : "it"} in section 5, then schedule again`
+            : ""
+        }`,
       });
     }
+    before = after;
   }
   return findings;
 }
@@ -2490,11 +2551,13 @@ function slotFindings(
  * later time in Details while one can still work), except 05, which then
  * goes at the first quarter hour at least 15 minutes ahead (a late replay).
  * While 05 goes later than planned after its time passed, a 06 or 07 not yet
- * scheduled whose time is not after 05's is held with what to do (the rest
- * still go); one already scheduled at or before 05's time refuses the run.
- * Already scheduled at its planned time: fine; at another time: reported
- * (unschedule it first to move it); still reported as scheduled for a time
- * that passed less than 15 minutes ago: going out now.
+ * scheduled whose time is not after 05's is held with what to do (or, when
+ * no quarter hour after 05's time is before the offer ends, with the words
+ * that it will not go out; the rest still go); one already scheduled at or
+ * before 05's time refuses the run. Already scheduled at its planned time:
+ * fine; at another time: reported, even when the run is refused (unschedule
+ * it first to move it); still reported as scheduled for a time that passed
+ * less than 15 minutes ago: going out now.
  */
 export async function schedule(
   event: WebinarEvent,
@@ -2615,6 +2678,9 @@ export async function schedule(
     const slots: Slot[] = [];
     const additions: Slot[] = [];
     const lines: (() => void)[] = [];
+    // Emails Mailchimp already holds at another time than planned: said even
+    // when the run is refused, since moving one may be the way out.
+    const elsewhere: string[] = [];
     const lead = now.getTime() + SCHEDULE_LEAD_MS;
     // A later time for 02 helps only while the day before the session runs.
     const sessionDayStarts = atLocalTime(
@@ -2663,6 +2729,12 @@ export async function schedule(
         }
         slots.push(live);
         const sendTime = live.at;
+        if (scheduledElsewhere(live, plannedAt)) {
+          const line = `${label(id)}: already scheduled for ${fmt(sendTime)}, not the planned ${plannedAt ? fmt(plannedAt) : "time"}: left as it is; to move it, unschedule it, then schedule again`;
+          elsewhere.push(line);
+          lines.push(() => steps.warn(line));
+          continue;
+        }
         lines.push(() => {
           if (copy.status !== "schedule") {
             steps.info(`${label(id)}: ${statusWords(copy, definition)}`);
@@ -2677,10 +2749,6 @@ export async function schedule(
           } else if (id === "05" && plannedAt && sendTime > plannedAt) {
             steps.info(
               `${label(id)}: already scheduled for ${fmt(sendTime)}, later than planned (${fmt(plannedAt)}) because the replay came late`,
-            );
-          } else {
-            steps.warn(
-              `${label(id)}: already scheduled for ${fmt(sendTime)}, not the planned ${plannedAt ? fmt(plannedAt) : "time"}: left as it is; to move it, unschedule it, then schedule again`,
             );
           }
         });
@@ -2709,7 +2777,7 @@ export async function schedule(
           // Held, so 05 and every email that still fits go out in order.
           lines.push(() =>
             steps.warn(
-              notAfter05Line(id, plannedAt, slot05.at, true, definition),
+              notAfter05Line(id, plannedAt, slot05.at, true, campaign, now),
             ),
           );
           continue;
@@ -2738,7 +2806,7 @@ export async function schedule(
       additions.push(slot);
     }
 
-    const findings = slotFindings(slots, campaign, now);
+    const findings = slotFindings(slots, campaign, planned, now);
     const blocking = findings.filter((finding) => finding.level === "problem");
     if (blocking.length > 0) {
       for (const finding of blocking) {
@@ -2747,6 +2815,7 @@ export async function schedule(
       for (const finding of findings.filter((item) => item.level === "warn")) {
         steps.warn(`${label(finding.id)}: ${finding.message}`);
       }
+      for (const line of elsewhere) steps.warn(line);
       steps.info(
         "nothing was scheduled: fix the problems above, then schedule again",
       );
@@ -2937,7 +3006,8 @@ export async function unschedule(
  * a 06 or 07 left scheduled without 05, an email that would go before an
  * earlier one, or 05 scheduled without the replay link shows up. For the
  * rest, the plan: a 06 or 07 draft whose planned time is not after 05's
- * would not be scheduled, so it is named with what to do.
+ * would not be scheduled, so it is named with what to do (notAfter05Line,
+ * the schedule's own words).
  */
 function timelineSteps(
   steps: Steps,
@@ -2963,7 +3033,7 @@ function timelineSteps(
       }
     }
   }
-  for (const finding of slotFindings(slots, campaign, now)) {
+  for (const finding of slotFindings(slots, campaign, planned, now)) {
     const line = `${label(finding.id)}: ${finding.message}`;
     if (finding.level === "problem") steps.problem(line);
     else steps.warn(line);
@@ -2987,7 +3057,8 @@ function timelineSteps(
           plannedAt,
           slot05.at,
           planned05 !== null && slot05.at.getTime() > planned05.getTime(),
-          definition,
+          campaign,
+          now,
         ),
       );
     }

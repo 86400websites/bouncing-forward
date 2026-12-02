@@ -30,6 +30,13 @@ _Last updated: 2 December 2026 (sprint W3 — webinar manager, built, PR #60; sp
 - PROPOSED, awaiting the owner: the manager's own words
   (`docs/content/page-copy/webinar-manager.md`) and feature lines WB-025…WB-032
   (`docs/test-reports/2026-12-02-w3-feature-lines-proposed.md`).
+- Owner decisions, 2 Dec (evening): clearing an earlier webinar's numbers on the
+  manager needs the tick only, no password retype; **no new costs**: Upstash on
+  its free plan (checked before every webinar, since a free database idle for
+  ~30 days is archived), Zoom's free plan (40-minute sessions, so the test runs
+  08:00–08:40 and the page's words say 40 minutes; local recording, replay
+  uploaded to YouTube as Unlisted). Mailchimp stays on its existing paid plan,
+  which scheduling and journeys need.
 - **Owner steps left:** independent review and merge of #56 → #58 → #60;
   `003` then `004` in the PROD SQL Editor; Production settings (Upstash ×2,
   `BF_REPORT_PASSWORD`, `BF_REPORT_SECRET`, `BF_REPORT_COLLECT=on`,

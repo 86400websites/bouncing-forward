@@ -247,9 +247,11 @@ export const DRAFT_PROBLEM_TEXT = {
   sendBeforePlanned:
     "Email {email} must go out before email {next} (planned for {when}): choose an earlier time, or set a later time for email {next} too.",
   plannedAfterOfferEnd:
-    "Email {email}’s planned time ({when}) is after the offer ends ({end}): choose a time for email {email} before the offer ends.",
+    "Email {email}’s planned time ({when}) isn’t before the offer ends ({end}): choose a time for email {email} before the offer ends.",
   plannedNotAfterPrevious:
     "Email {email}’s planned time ({when}) isn’t after email {previous}’s ({previousWhen}): choose a later time for email {email}.",
+  plannedNotAfterChosen:
+    "Email {email}’s planned time ({when}) isn’t after the time you chose for email {previous}: choose a later time for email {email}.",
   listNotList: "This must be a list of items.",
   listEmpty: "Add at least one item.",
   listTooMany: "Keep this list to {max} items or fewer.",
@@ -900,10 +902,14 @@ function readLaterSends(
 
   /**
    * The first rule a PLANNED time breaks once an offer end is set (review,
-   * 2 Dec): an offer that ends early can put a planned 05, 06 or 07 after
-   * it, or a planned 07 before a planned 06; Schedule would then refuse the
-   * whole run. So the field asks for a time now. A planned email next to a
-   * set one is checked by `broken` on the set one.
+   * 2 Dec): an offer that ends early can put a planned 05, 06 or 07 at or
+   * after it, or a planned email at or before an earlier one; Schedule would
+   * then refuse the whole run. So the field asks for a time now.
+   * - The immediate neighbour, when SET, is checked by `broken` on it ("before
+   *   the next planned one"), so the pair is never named twice.
+   * - An earlier PLANNED email already at or past the deadline has its own
+   *   message and is stepped over: this one is compared with the email before
+   *   it (so a 07 not after 05 is named in the same save, not the next one).
    */
   const plannedBroken = (email: LaterEmail): string | null => {
     const { planned } = emails[email];
@@ -916,24 +922,30 @@ function readLaterSends(
       });
     }
     const index = order.indexOf(email);
-    const previous = index > 0 ? order[index - 1] : null;
-    if (previous !== null) {
+    for (let i = index - 1; i >= 0; i -= 1) {
+      const previous = order[i];
       const earlier = emails[previous];
-      // An earlier planned email already past the deadline has its own
-      // message; fixing it settles this one, so it is not named twice.
-      if (
-        earlier.time.kind === "planned" &&
-        earlier.planned !== null &&
-        earlier.planned < offerEnd &&
-        planned <= earlier.planned
-      ) {
-        return fill(TEXT.plannedNotAfterPrevious, {
-          email,
-          when: wallLabel(planned),
-          previous,
-          previousWhen: wallLabel(earlier.planned),
-        });
+      if (earlier.time.kind === "problem") return null;
+      if (earlier.time.kind === "set") {
+        if (i === index - 1) return null;
+        return planned <= earlier.time.at
+          ? fill(TEXT.plannedNotAfterChosen, {
+              email,
+              when: wallLabel(planned),
+              previous,
+            })
+          : null;
       }
+      if (earlier.planned === null) return null;
+      if (earlier.planned >= offerEnd) continue;
+      return planned <= earlier.planned
+        ? fill(TEXT.plannedNotAfterPrevious, {
+            email,
+            when: wallLabel(planned),
+            previous,
+            previousWhen: wallLabel(earlier.planned),
+          })
+        : null;
     }
     return null;
   };

@@ -1009,7 +1009,7 @@ Mailchimp’s step-by-step lines from
 
 #### report.noLiveBody
 
-> The report shows the live webinar’s numbers, so there’s nothing to show until you publish one in the manager. An earlier webinar’s numbers can be cleared there too.
+> The report shows the live webinar’s numbers, so there’s nothing to show until you publish one in the manager.
 
 ### errors
 

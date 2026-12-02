@@ -13,8 +13,9 @@
  * ({id}, {date}, {time}, …) are filled with fill() from copy.ts.
  *
  * Browser-safe and pure: no imports, no Node APIs, no setting values. The
- * manager's client components import it; so does the seat form, for one
- * string only (SEAT_PREVIEW_NOTE).
+ * manager's client components import it. The public seat form does NOT: the
+ * preview page hands it SEAT_PREVIEW_NOTE as a prop (previewNote), so
+ * /conversation's script never carries the manager's words.
  */
 
 /** The seat form's one-line note in the manager's preview. */
@@ -340,7 +341,7 @@ export const MANAGER_COPY = {
     manageLink: "Manage the webinar →",
     noLiveHeading: "No webinar is live right now.",
     noLiveBody:
-      "The report shows the live webinar’s numbers, so there’s nothing to show until you publish one in the manager. An earlier webinar’s numbers can be cleared there too.",
+      "The report shows the live webinar’s numbers, so there’s nothing to show until you publish one in the manager.",
   },
   errors: {
     signedOut:

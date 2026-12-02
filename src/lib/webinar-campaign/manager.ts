@@ -1605,7 +1605,9 @@ export function clearPreviousNumbersAction(
     if (list === null) return storeReadFailed();
     // The shown webinar must be a real one, and the webinar cleared must be
     // the one the page offers for it: the newest published webinar earlier
-    // than it. So no form value can reach the live or a later webinar.
+    // than it, never a pairing taken from the form. That is the live webinar
+    // when a newer one is listed (the reset the owner asked for); with
+    // nothing newer listed, the live webinar can't be cleared here at all.
     if (
       !list.some((item) => item.eventId === working) ||
       previousOf(list, working) !== eventId

@@ -408,19 +408,23 @@ The unit tests fail if the two ever differ.
 The rate limit needs one Upstash Redis database. You do this once; the same
 database serves every later webinar, Production and any Preview rehearsal.
 
-**Which plan.** Use **Pay as you go**, not the free plan. Upstash's free plan
-allows one database and archives it after at least 30 days without traffic
-(Upstash removes the database and keeps a backup), and between two webinars a
-month can easily pass with no sign-ups. An archived database means no sign-ups
-at all. Pay as you go keeps the database: it has no per-database fee for the
-first ten databases and costs about $0.20 per 100,000 commands. One sign-up
-uses about 9 commands, so even 1,000 sign-up attempts cost about 2 cents.
-Storage is charged as well, but the counters are tiny. Sources, checked
-1 December 2026: [Upstash Redis pricing](https://upstash.com/docs/redis/overall/pricing)
-and the [Upstash Redis FAQ](https://upstash.com/docs/redis/help/faq).
+**Which plan: the free plan (owner decision, 2 December 2026: no new costs).**
+The free plan allows one database and 500,000 commands a month; one sign-up
+uses about 9 commands and a counted visit about 6, so a webinar uses a few
+thousand. Its one catch: Upstash archives a free database after at least 30
+days without traffic (it removes the database and keeps a backup), and between
+two webinars a month can pass with no sign-ups. An archived database means no
+sign-ups and no report sign-in, so **check the console before every webinar**
+(below) and, if it was archived, create a new free database and replace the
+two settings (steps 2 to 4; the counts need no backup). Pay as you go (a
+payment card; no per-database fee for the first ten databases, about $0.20 per
+100,000 commands) keeps the database and is the alternative if that check ever
+becomes a burden. Sources, checked 1–2 December 2026:
+[Upstash Redis pricing](https://upstash.com/docs/redis/overall/pricing) and the
+[Upstash Redis FAQ](https://upstash.com/docs/redis/help/faq).
 
-1. Create an account at upstash.com and add a payment card in the console's
-   billing settings: Upstash then moves the database to Pay as you go.
+1. Create a free account at upstash.com (no payment card: the database stays on
+   the free plan).
 2. Create a Redis database. Pick the region nearest the site's Vercel
    functions (Vercel → Project → Settings → Functions shows the region).
 3. Open the database's REST API details and copy the REST URL and the standard
@@ -939,6 +943,16 @@ participants to":
 For a large public audience, keep the waiting room **on** with a co-host
 admitting people, or prepare the webinar in **registration** mode (section
 5): Zoom then gives each person their own joining link.
+
+**On Zoom's free (Basic) plan** (owner decision, 2 December 2026: no new
+costs): a meeting ends after **40 minutes**, so set the webinar's length to 40
+(and keep the page's words to 40 minutes); there are **no co-hosts**, so the
+host uses Host tools → Suspend participant activities alone, and keeps the
+waiting room on for a large audience; and recordings save **to the host's
+computer**, not the cloud: Record → Record on this computer, in Speaker view.
+For the replay, upload only the .mp4 to YouTube as **Unlisted** (free) and use
+that link (section 13.1, or the manager's Replay link); never upload the chat
+or audio-only files Zoom saves beside it.
 
 **The recording.** Registrants are told beforehand, on the landing page and
 in email 01, that the session is recorded for the replay (launch gate G3).
@@ -1856,8 +1870,9 @@ sends an email itself; Mailchimp sends each scheduled campaign at its time.
 ### 22.4 Every webinar, in order
 
 1. **Zoom:** create the meeting with the settings in section 11 ("Zoom
-   settings for a public joining link"), recording to the cloud (speaker
-   only, as the page and email 01 say).
+   settings for a public joining link"), recording the speaker only, as the
+   page and email 01 say. On the free plan: 40 minutes, recorded on the
+   host's computer. Check that Upstash is still active (section 6).
 2. **Section 6, Start a new webinar:** the date, the start time (SAST) and
    the Zoom joining link → **Create the new webinar** → **Open it**. (While
    the manager is still empty, **Get started → Bring in the current
@@ -1865,6 +1880,10 @@ sends an email itself; Mailchimp sends each scheduled campaign at its time.
    the Zoom link in its box first, because Production has none yet.)
 3. **Section 2, Details:** the length, the offer's end (and code, if any),
    and your own email times only if you need them (22.5). **Save draft.**
+   The time boxes step in quarter hours with the arrow keys, so type a
+   deadline like 23:59 (on a box that shows AM/PM, 11:59 PM). A date-and-time
+   box with only the date filled saves as empty, that is, the planned time:
+   check the preview's "Sends:" lines after saving.
 4. **Section 3, Words:** the NEW words for this webinar. **Save draft.**
 5. **Preview the saved draft:** read the page and all seven emails, on a
    phone too. Fix and save until it is right.
@@ -1884,18 +1903,24 @@ sends an email itself; Mailchimp sends each scheduled campaign at its time.
    the account's time zone (New York): 05 at 11:00 SAST appears there as
    4:00 AM. That is the same moment: never retype a time in Mailchimp.
 9. **Share the tracked links** (section 21.2) and watch `/report`.
-10. **After the webinar:** paste the replay link in Details → **Save draft** →
+10. **After the webinar:** upload the recording (free plan: the .mp4 to
+    YouTube as Unlisted) and paste its link in Details → **Save draft** →
     **Publish** → **Prepare the emails** (it refreshes only the unsent drafts;
     02 to 04, already scheduled or sent, are left alone) → **Schedule the
-    emails**. 05 goes at its time (or, if that has passed, at the next quarter
-    hour at least 15 minutes ahead), then 06 and 07.
+    emails**. 05 goes at its time if you click Schedule at least 5 minutes
+    before it; otherwise at the first quarter hour at least 15 minutes after
+    your click. Then 06 and 07 at theirs; one that 05's new time would
+    overtake is held, with a line saying so (22.9).
 11. **Afterwards:** keep the report until you no longer need its numbers.
     When you start the next webinar, **Clear the previous webinar's numbers**
     (take a screenshot first if you want to keep them).
 
 ### 22.5 Email send times
 
-Leave a time empty and the email goes at its planned time:
+Leave a time empty and the email goes at its planned time. The one exception
+is an offer that ends early: when an empty email's planned time would fall at
+or after the offer's end, or out of order, the page asks for a time on save
+and names the field.
 
 | Email                       | Planned time (SAST)                                | Your own time allowed?                                           |
 | --------------------------- | -------------------------------------------------- | ---------------------------------------------------------------- |
@@ -1907,28 +1932,31 @@ Leave a time empty and the email goes at its planned time:
 | 06 Your questions, answered | 09:00 four days after (only with an offer)         | Yes: after 05, before the offer ends                             |
 | 07 One last note            | 09:00 on the offer's last day (only with an offer) | Yes: after 06, before the offer ends                             |
 
-Times are typed as `YYYY-MM-DDTHH:MM` in SAST, on a quarter hour (Mailchimp's
-rule). The page checks every rule when you save and names the field to fix.
-The table in section 5 shows each email's planned time in SAST and IST.
+Times are chosen in the page's date-and-time boxes (SAST, on a quarter hour:
+Mailchimp's rule; stored as `YYYY-MM-DDTHH:MM`). The page checks every rule
+when you save and names the field to fix. The table in section 5 shows each
+email's planned time in SAST and IST.
 
 **The test webinar's compressed schedule (owner, 2 December 2026):** where
-the real schedule has a day's gap, the test uses an hour or two.
+the real schedule has a day's gap, the test uses an hour or two. The session
+runs **40 minutes**, 08:00–08:40, the limit of Zoom's free plan (section 11):
+set the length to 40 and keep the page's words to 40 minutes.
 
-| Email | Test time (SAST)          | IST   | What to type (or leave empty) |
-| ----- | ------------------------- | ----- | ----------------------------- |
-| 02    | Thursday 3 December 18:00 | 21:30 | `2026-12-03T18:00`            |
-| 03    | Friday 4 December 07:00   | 10:30 | empty (planned)               |
-| 04    | Friday 4 December 08:00   | 11:30 | empty (planned)               |
-| 05    | Friday 4 December 11:00   | 14:30 | `2026-12-04T11:00`            |
-| 06    | Friday 4 December 13:00   | 16:30 | `2026-12-04T13:00`            |
-| 07    | Friday 4 December 15:00   | 18:30 | `2026-12-04T15:00`            |
+| Email | Test time (SAST)          | IST   | What to choose (or leave empty) |
+| ----- | ------------------------- | ----- | ------------------------------- |
+| 02    | Thursday 3 December 18:00 | 21:30 | 3 December 2026, 18:00          |
+| 03    | Friday 4 December 07:00   | 10:30 | empty (planned)                 |
+| 04    | Friday 4 December 08:00   | 11:30 | empty (planned)                 |
+| 05    | Friday 4 December 11:00   | 14:30 | 4 December 2026, 11:00          |
+| 06    | Friday 4 December 13:00   | 16:30 | 4 December 2026, 13:00          |
+| 07    | Friday 4 December 15:00   | 18:30 | 4 December 2026, 15:00          |
 
-The replay link must be in, published and the emails prepared and scheduled
-before 10:55 SAST for 05 to go at 11:00. The joining link switches to the
-replay page at 11:00 (two hours after the planned end), so 05 and the
-switch arrive together. The site's own moments (registration closing at
-08:00, the joining link switching at 11:00, the offer ending on Wednesday
-9 December at 23:59) do not move with the emails.
+The replay link (the recording uploaded to YouTube as Unlisted) must be in,
+published and the emails prepared and scheduled before 10:55 SAST for 05 to
+go at 11:00. The joining link switches to the replay page at 10:40 (two hours
+after the planned end), just before 05 arrives. The site's own moments
+(registration closing at 08:00, the joining link switching at 10:40, the offer
+ending on Wednesday 9 December at 23:59) do not move with the emails.
 
 ### 22.6 Changing things after publishing
 
@@ -1959,27 +1987,32 @@ switch arrive together. The site's own moments (registration closing at
 
 - **Switch the webinar page off** (section 1): every webinar address answers
   "not found" within 30 seconds. Emails already scheduled still go: unschedule
-  them in section 5 if needed.
+  them in section 5 if needed. While nothing is live, `/report` shows no
+  numbers ("No webinar is live right now."), so take a screenshot of the
+  report first if you want to keep them.
 - **Back to classic mode:** delete `BF_WEBINAR_MANAGER` in Vercel and
   redeploy. The site then follows `event.ts` and the `BF_WEBINAR_*` settings
   again (sections 5 to 17), which must describe the webinar you want live.
 
 ### 22.9 Troubleshooting
 
-| You see                                                     | It means / do this                                                                                                     |
-| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| "The webinar manager is switched off."                      | The report's password, secret or database settings are missing or invalid in this deployment (22.2)                    |
-| "We couldn't reach the webinar database just now."          | Refresh in a minute. The public pages keep the last good answer for up to 10 minutes                                   |
-| "The site is still using its backup settings…"              | `BF_WEBINAR_MANAGER` is not `on` in this deployment (or it was not redeployed)                                         |
-| "Mailchimp isn't used from this copy of the site…"          | You are on a Preview: Mailchimp works only on Production                                                               |
-| "Publish this webinar first" / "Publish your saved changes" | The emails use the published words: publish, then prepare                                                              |
-| "Draft with older words: prepare the emails again"          | Click **Prepare the emails**                                                                                           |
-| An email "would not go after" another                       | The order 02 → 07 broke (often a late replay): choose later times for 06 and 07 in Details, publish, prepare, schedule |
-| "Choose a later time for 06 in Details…" after Schedule     | The replay came late, so 05 went at the next quarter hour; set later times for 06 (and 07), publish, schedule again    |
-| "That's a Zoom joining link, not the recording."            | You pasted the meeting link into Replay link: paste the recording's share link (Zoom → Recordings → Share)             |
-| `/report` says "No webinar is live right now."              | Nothing is published (or the page is switched off): publish a webinar in the manager                                   |
-| Mailchimp shows other times (for example 4:00 AM)           | Mailchimp shows New York time; the moments are right. Never change a time in Mailchimp itself                          |
-| Sign-ups not reaching Email 01                              | The flow is off, or its trigger tag is not the one shown in the Email 01 box                                           |
+| You see                                                       | It means / do this                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "The webinar manager is switched off."                        | The report's password, secret or database settings are missing or invalid in this deployment (22.2)                                                                                                                                                                                                                                                                                                                 |
+| "We couldn't reach the webinar database just now."            | Refresh in a minute. The public pages keep the last good answer for up to 10 minutes                                                                                                                                                                                                                                                                                                                                |
+| "The site is still using its backup settings…"                | `BF_WEBINAR_MANAGER` is not `on` in this deployment (or it was not redeployed)                                                                                                                                                                                                                                                                                                                                      |
+| "Mailchimp isn't used from this copy of the site…"            | You are on a Preview: Mailchimp works only on Production                                                                                                                                                                                                                                                                                                                                                            |
+| "Publish this webinar first" / "Publish your saved changes"   | The emails use the published words: publish, then prepare                                                                                                                                                                                                                                                                                                                                                           |
+| "Draft with older words: prepare the emails again"            | Click **Prepare the emails**                                                                                                                                                                                                                                                                                                                                                                                        |
+| An email "would not go after" another                         | The order 02 → 07 broke (often a late replay): choose later times in Details and publish; unschedule (section 5) any of these emails still scheduled at its old time; then schedule again                                                                                                                                                                                                                           |
+| "Choose a later time for 06 in Details…" after Schedule       | The replay came late, so 05 goes at the first quarter hour at least 15 minutes after your click, and the email it would overtake (06, sometimes 07) was held. A later one may already be scheduled (Check Mailchimp shows it). Choose a time for the held email after 05's new time and before any email already scheduled, publish, schedule again. To move an email that's already scheduled, unschedule it first |
+| "That's a Zoom joining link, not the recording."              | You pasted the meeting link into Replay link: paste the recording's link (YouTube, Vimeo, or a Zoom recording share link)                                                                                                                                                                                                                                                                                           |
+| "06 … already went out at …, before 05 …; 05 still goes at …" | An email went out before 05 (usually after 05 was unscheduled on its own). Nothing to do: 05 still goes, at the time shown                                                                                                                                                                                                                                                                                          |
+| "… and the offer has ended …, so it will not go out"          | The replay came after the offer closed (or too close to it), so that follow-up email is not sent. Nothing to do                                                                                                                                                                                                                                                                                                     |
+| `/report` says "No webinar is live right now."                | Nothing is published, or the page is switched off: publish a webinar in the manager                                                                                                                                                                                                                                                                                                                                 |
+| `/report` says "We couldn't reach the webinar database…"      | A database hiccup: refresh in a minute. Don't publish again: the webinar is still live                                                                                                                                                                                                                                                                                                                              |
+| Mailchimp shows other times (for example 4:00 AM)             | Mailchimp shows New York time; the moments are right. Never change a time in Mailchimp itself                                                                                                                                                                                                                                                                                                                       |
+| Sign-ups not reaching Email 01                                | The flow is off, or its trigger tag is not the one shown in the Email 01 box                                                                                                                                                                                                                                                                                                                                        |
 
 ### 22.10 Words awaiting your approval
 

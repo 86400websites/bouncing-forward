@@ -99,8 +99,11 @@ export default async function ReportPage({
     now: () => new Date(),
   });
   // W3: in manager mode with no live webinar there is no campaign to report
-  // on. Signed in, say so (with the way to the manager) and read nothing;
-  // signed out or switched off, loadReport answers as always, reading nothing.
+  // on. Signed in, say which (with the way to the manager) and read nothing:
+  // "dormant" means nothing is published or the page is switched off; any
+  // other kind means the webinar database couldn't be read just now (never
+  // "publish one", which would send the owner the wrong way). Signed out or
+  // switched off, loadReport answers as always, reading nothing.
   if (
     hasNoLiveWebinar(context) &&
     readManagerAccess(
@@ -109,7 +112,17 @@ export default async function ReportPage({
       new Date(),
     ).kind === "signed-in"
   ) {
-    return <NoLiveWebinar />;
+    return context.config.kind === "dormant" ? (
+      <NoLiveWebinar
+        heading={MANAGER_COPY.report.noLiveHeading}
+        body={MANAGER_COPY.report.noLiveBody}
+      />
+    ) : (
+      <NoLiveWebinar
+        heading={MANAGER_COPY.failed.heading}
+        body={MANAGER_COPY.failed.body}
+      />
+    );
   }
   const state = await loadReport(
     reportDeps(context),
@@ -207,18 +220,20 @@ function SwitchedOff() {
   );
 }
 
-/** W3, manager mode with no live webinar: no numbers, the way to the manager. */
-function NoLiveWebinar() {
+/**
+ * W3, manager mode with no live webinar (nothing published, switched off,
+ * or the webinar database unreadable just now): no numbers, the reason, and
+ * the way to the manager.
+ */
+function NoLiveWebinar({ heading, body }: { heading: string; body: string }) {
   return (
     <Shell>
       <Eyebrow />
       <div className="border-border bg-card mt-6 rounded-xl border p-6 sm:p-8">
         <h1 className="text-2xl leading-tight font-extrabold sm:text-3xl">
-          {MANAGER_COPY.report.noLiveHeading}
+          {heading}
         </h1>
-        <p className="text-muted-foreground mt-3 leading-relaxed">
-          {MANAGER_COPY.report.noLiveBody}
-        </p>
+        <p className="text-muted-foreground mt-3 leading-relaxed">{body}</p>
       </div>
       <div className="mt-8 flex flex-wrap items-center gap-3">
         <a href="/report/webinar" className={SECONDARY_CTA_CLASS}>

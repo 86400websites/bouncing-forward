@@ -94,12 +94,15 @@ Never delete or reconfigure another site's products, webhooks, audiences or reso
 **W1 webinar campaign (added 1 December 2026, updated the same evening for the owner's decisions; design
 facts, nothing verified yet):**
 
-- **Rate-limit store:** Upstash Redis REST for `POST /api/conversation` only (decision A5): one Pay-as-you-go
-  database serves Production and any branch-scoped Preview rehearsal. Intentional sharing: every key carries the
-  deployment's environment (`bf:wbn:<production|preview|local>:…`, `throttling.ts`), so the counts never mix.
-  Not the free plan: Upstash archives a free database after at least 30 days of inactivity and allows only one
+- **Rate-limit store:** Upstash Redis REST for `POST /api/conversation` (decision A5), and since W2 the report's
+  password attempts and counted visits: one database serves Production and any branch-scoped Preview rehearsal.
+  Intentional sharing: every key carries the deployment's environment (`bf:wbn:<production|preview|local>:…`,
+  `throttling.ts`), so the counts never mix. **Free plan** (owner decision, 2 December 2026: no new costs): one
+  database, 500,000 commands a month, far above a webinar's few thousand; Upstash archives a free database after
+  at least 30 days of inactivity, so the runbook (§6) checks it before every webinar and recreates it if archived
   ([FAQ](https://upstash.com/docs/redis/help/faq), [pricing](https://upstash.com/docs/redis/overall/pricing),
-  checked 1 December 2026). PENDING: not created yet (owner).
+  checked 1–2 December 2026). Without it, sign-ups answer 503 and the report (and so the manager) cannot sign in:
+  both fail closed. PENDING: not created yet (owner).
 - **Mailchimp:** the new sign-up address writes to the same shared live audience (§9). Any deployment that
   switches the campaign on writes real contacts and tags and can start the live journey 01, the only journey
   (the toolkit and its journey were dropped on 1 December 2026).
