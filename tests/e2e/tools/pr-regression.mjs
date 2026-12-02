@@ -131,23 +131,21 @@ function visit(suite) {
         }
       }
     }
-    for (const id of spec.tags ?? []) {
-      if (!results.has(id.replace(/^@/, ""))) continue;
-      for (const t of spec.tests.filter(
-        (t) =>
-          t.projectName ===
-          (["@CI-FULFILMENT", "@CI-DELIVERY"].includes(id)
-            ? "ci-fulfilment"
-            : "desktop"),
-      )) {
-        results
-          .get(id.replace(/^@/, ""))
-          .push(
-            t.expectedStatus === "passed" &&
-              t.status === "expected" &&
-              t.results.length === 1 &&
-              t.results[0].status === "passed",
-          );
+    for (const tag of spec.tags ?? []) {
+      const id = tag.replace(/^@/, "");
+      const matches = results.get(id);
+      if (!matches) continue;
+      const project = ["CI-FULFILMENT", "CI-DELIVERY"].includes(id)
+        ? "ci-fulfilment"
+        : "desktop";
+      for (const t of spec.tests) {
+        if (t.projectName !== project) continue;
+        matches.push(
+          t.expectedStatus === "passed" &&
+            t.status === "expected" &&
+            t.results.length === 1 &&
+            t.results[0].status === "passed",
+        );
       }
     }
   }

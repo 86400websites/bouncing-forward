@@ -30,3 +30,20 @@ Reviewed head `3094ad80fd831ce6ba5259a59fd8182c90d20509`
 **Merge remains pending.** The hosted Node 22 run must pass checkout, candidate webhook fulfilment, cleanup, and the other required journeys on this head. Run `node tests/e2e/tools/close-ci.mjs 57` immediately before merging.
 
 **APPROVE**
+
+## Independent review of the automated Stripe delivery gate
+
+Merge base `de9d7d031bcb4437844755a043f11a57c89e769d`
+
+Reviewed head `cb864a32f9d42290b1b2ec2bdf58ddbafc059f66`
+
+**No findings.** The reviewed commit is eligible for the hosted TEST run. Keep the existing Stripe sandbox webhook and its branch in place.
+
+- Verified the merge base, head, and 29 changed files. Reviewed all seven files changed since the prior approval.
+- Matched the CLI checksum to Stripe’s published Linux archive. The workflow verifies it before extraction. The CLI receives the Stripe TEST key through its environment and emits only predefined failure codes to hosted logs.
+- Verified that the app checkout belongs to the test buyer. The delivery test requires a separate paid Stripe sandbox session for that buyer, an active entitlement, and the premium email tag. The candidate webhook test uses a different buyer and checks both PDFs before and after fulfilment, plus denial for another free account. Both buyers are registered for cleanup.
+- `git diff --check` and the regression runner syntax check passed. All 15 local unit tests passed with zero skips.
+
+**Merge remains pending.** The hosted run must prove Stripe delivery, candidate fulfilment, and cleanup on this exact commit. Run `node tests/e2e/tools/close-ci.mjs 57` immediately before merging.
+
+**APPROVE**
