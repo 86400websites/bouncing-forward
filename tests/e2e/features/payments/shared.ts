@@ -76,7 +76,7 @@ export async function startCheckout(
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
     "Go all the way.",
   );
-  const [response] = await Promise.all([
+  const [id] = await Promise.all([
     page
       .waitForResponse(
         (r) =>
@@ -86,18 +86,39 @@ export async function startCheckout(
       )
       .catch(() => {
         throw new Error("CI_CHECKOUT_REQUEST_MISSING");
+      })
+      .then(async (response) => {
+        if (response.status() !== 200)
+          throw new Error("CI_CHECKOUT_HTTP_" + response.status());
+        if (!response.headers()["content-type"]?.includes("application/json"))
+          throw new Error("CI_CHECKOUT_NOT_JSON");
+        const result = await response.json().catch(() => {
+          throw new Error("CI_CHECKOUT_BODY_UNAVAILABLE");
+        });
+        if (typeof result?.url !== "string")
+          throw new Error("CI_CHECKOUT_MISSING_URL");
+        let returned;
+        try {
+          returned = new URL(result.url);
+        } catch {
+          throw new Error("CI_CHECKOUT_INVALID_URL");
+        }
+        if (returned.origin === target.origin) {
+          throw new Error(
+            returned.pathname === "/account"
+              ? "CI_CHECKOUT_ALREADY_OWNED"
+              : "CI_CHECKOUT_INTERNAL_URL",
+          );
+        }
+        if (returned.origin !== "https://checkout.stripe.com")
+          throw new Error("CI_CHECKOUT_OTHER_HOST");
+        const sessionId = sessionIdFromUrl(returned.href);
+        if (!sessionId || !STRIPE_CHECKOUT.test(returned.href))
+          throw new Error("CI_CHECKOUT_UNEXPECTED_STRIPE_PATH");
+        return sessionId;
       }),
     page.getByRole("button", { name: BUY }).first().click(),
   ]);
-  if (response.status() !== 200) {
-    throw new Error("CI_CHECKOUT_HTTP_" + response.status());
-  }
-  const result = await response.json().catch(() => null);
-  if (typeof result?.url !== "string" || !STRIPE_CHECKOUT.test(result.url)) {
-    throw new Error("CI_CHECKOUT_RESPONSE_URL");
-  }
-  const id = sessionIdFromUrl(result.url);
-  if (!id) throw new Error("CI_CHECKOUT_RESPONSE_URL");
   recordFixture({ kind: "stripe-session", ref: id, createdBy });
   await page
     .waitForURL(
