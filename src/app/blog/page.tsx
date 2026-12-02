@@ -41,7 +41,7 @@ export default function BlogPage() {
           </FadeIn>
           <SlideUp>
             <h1 className="mt-4 text-4xl leading-[1.08] font-extrabold sm:text-5xl lg:text-6xl">
-              CI1 disposable regression proof.
+              Honest words for the hardest seasons.
             </h1>
           </SlideUp>
           <SlideUp delay={0.08}>
