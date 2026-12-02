@@ -1,6 +1,25 @@
 # Bouncing Forward — Project Status
 
-_Last updated: 2 December 2026 (sprint W3 — webinar manager, built, PR #60; sprint W2 — webinar report, built, PR #58; sprint W1 — webinar journey, PR #56)._
+_Last updated: 3 December 2026 (independent review round 3 dispatched for PRs #56, #58 and #60; sprint W3 — webinar manager, built, PR #60; sprint W2 — webinar report, built, PR #58; sprint W1 — webinar journey, PR #56)._
+
+## Independent review of #56, #58 and #60 — round 3 (3 Dec)
+
+- Round 2 (Codex, 2 Dec): REQUEST CHANGES on all three PRs: W1 two Blocking
+  and one Should-fix, W2 two Blocking, W3 four Blocking and one Should-fix.
+  Every finding was confirmed and fixed (W1 `38a7f0a`, W2 `d1f3910`, W3
+  `e975c51`; each sprint record's "Independent review round"). The returned
+  records are in the three review briefs (`docs/code-reviews/W1…W3-*.md`).
+- Round 3 dispatched 3 Dec at W1 `d0d267b`, W2 `42cc79e`, W3 `4a387fe`:
+  Code Check green on each (unit tests 126, 245 and 384), a Preview built for
+  each, local checks and gitleaks clean.
+- TEST database: 004 refreshed after the review and proven, 73/73, its down
+  file rehearsed; 003's stored bodies matched to the reviewed file and its
+  down file rehearsed inside a block that rolled itself back (TEST unchanged).
+- Waiting on the owner: the round-3 review; the PROPOSED words (W2's four
+  counting strings; the manager's words, now with five more; the public
+  `errors.changed` and `api.changed`; WB-025…WB-032); a live check that
+  Mailchimp accepts a tag on an archived contact (W1); and whether the gate's
+  preflight should also refuse branch aliases for the Vercel bypass (W2).
 
 ## W3 Webinar Manager — built, not merged (2 Dec)
 
@@ -13,25 +32,28 @@ _Last updated: 2 December 2026 (sprint W3 — webinar manager, built, PR #60; sp
   06 13:00; 07 15:00 SAST on Fri 4 Dec), so the page also takes the owner's own
   send times for 05, 06 and 07 (03 and 04 stay tied to the start).
 - Built on `claude/w3-webinar-manager`: the manager `5f9b76c` plus three
-  review-fix rounds (`2087f69`, `42d7269`, `1f6b40d`) on W2's `5c9bf6a`; PR #60 is
-  stacked on W2's PR #58. Sprint record:
+  review-fix rounds (`2087f69`, `42d7269`, `1f6b40d`) on W2's `5c9bf6a`, then Codex's round-2 fixes (`e975c51`)
+  and W2's head merged in (`4a387fe`); PR #60 is stacked on W2's PR #58. Sprint record:
   `docs/sprint-prompts/W3-webinar-manager.md`; runbook:
   `docs/WEBINAR-CAMPAIGN.md` §22.
 - It ships switched off: with `BF_WEBINAR_MANAGER` unset the site is W1 + W2
   exactly. With it on, every webinar route reads the published webinar from
   the database and ignores every `BF_WEBINAR_*` setting.
 - Database: `004_webinar_manager` applied to **TEST** through the
-  `supabase-dev` MCP on 2 Dec and proven there, **56 PASS / 0 FAIL**
+  `supabase-dev` MCP on 2 Dec, refreshed there after the review (finding 5)
+  and proven, **73 PASS / 0 FAIL**, the down file rehearsed
   (`docs/test-reports/2026-12-02-w3-test-sql-proof.md`). **Not applied to
   PROD** (the owner's step, after the review; then Claude verifies read-only).
-- Checks at `1f6b40d` (Windows, Node 24, and Code Check run 46901863202 on
-  Node 20): typecheck, lint, format, unit tests **373/373**, build, the
+- Checks at `4a387fe` (Windows, Node 24, and Code Check run 46949967314 on
+  Node 20): typecheck, lint, format, unit tests **384/384**, build, the
   email-templates check, gitleaks over the full history (no leaks). Before
-  that: three builder reviews and a five-lens verification, all findings
-  fixed or recorded (sprint record). Preview of the head and the review
+  that: three builder reviews, a five-lens verification and Codex's round 2,
+  all findings fixed or recorded (sprint record). Preview of the head and the review
   target: `docs/code-reviews/W3-webinar-manager-review.md`.
 - PROPOSED, awaiting the owner: the manager's own words
-  (`docs/content/page-copy/webinar-manager.md`) and feature lines WB-025…WB-032
+  (`docs/content/page-copy/webinar-manager.md`, five more from the review
+  round), the public `errors.changed` and `api.changed`
+  (`docs/content/page-copy/webinar-campaign.md`) and feature lines WB-025…WB-032
   (`docs/test-reports/2026-12-02-w3-feature-lines-proposed.md`).
 - Owner decisions, 2 Dec (evening): clearing an earlier webinar's numbers on the
   manager needs the tick only, no password retype; **no new costs**: Upstash on
