@@ -92,7 +92,7 @@ Never do this: never apply to production first, never let an AI agent write to p
 
 ## TEST proofs
 
-**Done on 1 December 2026** with the compact proof in `docs/test-reports/2026-12-01-w2-test-sql-proof.md`, which covers P1 (privilege inventory), P2 (22 denial probes), P3 (`service_role` works, TRUNCATE refused), P4, P5, P6, P7 (single-session) and P8. Not demonstrated: the optional two-session lock proofs of P7 (the MCP serialises calls, so two transactions could not overlap; the waiting rests on PostgreSQL's documented advisory-lock semantics) and P9 (no rollback rehearsal). The full block-by-block script described below remains available for a deeper run.
+**Done on 1 December 2026** with the compact proof in `docs/test-reports/2026-12-01-w2-test-sql-proof.md`. **On 2 December 2026** (19:25 UTC, after the independent review), the stored bodies were matched to the reviewed blob (5 of 5, line endings aside), and P9 ran in a rolled-back form: TEST was unchanged afterwards (the proof's addendum). The 1 December proof covers P1 (privilege inventory), P2 (22 denial probes), P3 (`service_role` works, TRUNCATE refused), P4, P5, P6, P7 (single-session) and P8. Not demonstrated: the optional two-session lock proofs of P7 (the MCP serialises calls, so two transactions could not overlap; the waiting rests on PostgreSQL's documented advisory-lock semantics) and P9 (no rollback rehearsal). The full block-by-block script described below remains available for a deeper run.
 
 Run on TEST only, as `postgres`, one block at a time. Each block names its proof and its expected result. All data is disposable (`w2-proof-*` campaigns), and block P8 removes it.
 
