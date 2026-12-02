@@ -27,6 +27,13 @@ New: `src/app/report/webinar/` (page, preview, server actions, client forms), `s
 
 Changed: every webinar route and page loads its campaign through `event-source.ts` (`src/app/api/conversation/route.ts`, `arrival/route.ts`, `src/app/conversation/{replay/page,join/route,calendar.ics/route}`, `src/app/report/{page,login/route,reset/route,start-again/page}`); the landing page's body moved from `src/app/conversation/page.tsx` into `landing-body.tsx`, so the preview renders the very same component; the seat form gained a preview mode (a disabled button and a note; nothing can send); `/report` links to the manager; `src/lib/webinar-campaign/campaign.ts` names the new setting; `supabase/sql/README.md`; one W1 unit assertion (the seat form's preview button); and the docs: `docs/WEBINAR-CAMPAIGN.md` §22, `docs/ENVIRONMENT-PARITY.md`, `docs/PROJECT-STATUS.md`, `docs/ROADMAP.md`.
 
+Changed by the independent review round (Codex finding 2, the webinar binding, 2 December 2026), outside the list above because the fix runs through W1's sign-up contract:
+
+- `src/lib/webinar-campaign/{handler,validation,view,timing,copy}.ts` and `src/app/conversation/form-parts.tsx`;
+- `docs/content/page-copy/webinar-campaign.md` (the two PROPOSED strings);
+- `tests/e2e/features/webinar-campaign/seat-signup.spec.ts` and `tests/e2e/features/webinar-report/sign-up.spec.ts` (the form's body now carries `webinar`);
+- `tests/unit/webinar-report.test.mjs`.
+
 ## Design
 
 - **The switch.** `BF_WEBINAR_MANAGER` = `on` (trimmed, any case) is manager mode; anything else is classic mode, exactly W1/W2.
