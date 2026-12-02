@@ -156,6 +156,21 @@ export function isSessionOpen(session: ResolvedSession, now: Date): boolean {
   return now.getTime() < session.startsAt.getTime();
 }
 
+/**
+ * The webinar a seat form showed, as the form sends it back (`webinar`):
+ * the campaign id and the session's exact start, both public already (the
+ * calendar file carries them). The sign-up refuses a form whose value is no
+ * longer the current session's, so a page left open while the webinar
+ * changed (a new date, a moved start) never saves a seat for a webinar it
+ * did not show. Never a tag: only the server chooses tags.
+ */
+export function sessionBinding(
+  campaign: ResolvedCampaign,
+  session: ResolvedSession,
+): string {
+  return `${campaign.definition.id}@${session.startsAt.toISOString()}`;
+}
+
 /** The landing page closes at the last session’s start. */
 export function isRegistrationOpen(
   campaign: ResolvedCampaign,

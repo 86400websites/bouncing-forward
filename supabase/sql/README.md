@@ -142,7 +142,7 @@ begin; set local role anon; select public.webinar_manager_list(); rollback;
 begin; set local role anon; select public.webinar_manager_create('webinar-2099-01-07', '{"date": "2099-01-07"}'); rollback;
 begin; set local role anon; select public.webinar_manager_save('webinar-2099-01-07', '{"date": "2099-01-07"}', 1); rollback;
 begin; set local role anon; select public.webinar_manager_publish('webinar-2099-01-07', 1); rollback;
-begin; set local role anon; select public.webinar_manager_mark_prepared('webinar-2099-01-07'); rollback;
+begin; set local role anon; select public.webinar_manager_mark_prepared('webinar-2099-01-07', 1); rollback;
 begin; set local role anon; select public.webinar_manager_switch_off(); rollback;
 
 -- authenticated: the same refusals
@@ -160,7 +160,7 @@ begin; set local role authenticated; select public.webinar_manager_list(); rollb
 begin; set local role authenticated; select public.webinar_manager_create('webinar-2099-01-07', '{"date": "2099-01-07"}'); rollback;
 begin; set local role authenticated; select public.webinar_manager_save('webinar-2099-01-07', '{"date": "2099-01-07"}', 1); rollback;
 begin; set local role authenticated; select public.webinar_manager_publish('webinar-2099-01-07', 1); rollback;
-begin; set local role authenticated; select public.webinar_manager_mark_prepared('webinar-2099-01-07'); rollback;
+begin; set local role authenticated; select public.webinar_manager_mark_prepared('webinar-2099-01-07', 1); rollback;
 begin; set local role authenticated; select public.webinar_manager_switch_off(); rollback;
 ```
 
@@ -183,9 +183,22 @@ select public.webinar_manager_publish('webinar-2099-01-07', 2);
 -- → {"result": "published"}
 select public.webinar_manager_live() ->> 'event_id';
 -- → webinar-2099-01-07
-select public.webinar_manager_mark_prepared('webinar-2099-01-07');
+select public.webinar_manager_mark_prepared('webinar-2099-01-07', 1);
+-- → {"result": "stale"}
+select public.webinar_manager_get('webinar-2099-01-07') ->> 'prepared_at' is null;
+-- → true (a stale page locks nothing)
+select public.webinar_manager_mark_prepared('webinar-2099-01-07', 2);
+-- → {"result": "marked"}
 select public.webinar_manager_get('webinar-2099-01-07') ->> 'prepared_at' is not null;
 -- → true
+select public.webinar_manager_mark_prepared('webinar-2099-01-08', 1);
+-- → {"result": "missing"}
+select public.webinar_manager_save('webinar-2099-01-07', '{"version": 1, "date": "2099-01-07", "time": "09:00"}', 2);
+-- → {"result": "locked"} (prepared: another start time is refused)
+select public.webinar_manager_get('webinar-2099-01-07') ->> 'revision';
+-- → 2 (nothing changed)
+select public.webinar_manager_save('webinar-2099-01-07', '{"version": 1, "date": "2099-01-07"}', 2);
+-- → {"result": "saved", "revision": 3} (the same start time still saves)
 select public.webinar_manager_switch_off();
 select public.webinar_manager_live();
 -- → null
@@ -213,7 +226,7 @@ select r.who, f.obj, 'EXECUTE'
 from (values ('anon'), ('authenticated'), ('public')) as r (who)
 cross join (values ('public.webinar_manager_live()'), ('public.webinar_manager_get(text)'), ('public.webinar_manager_list()'),
                    ('public.webinar_manager_create(text, jsonb)'), ('public.webinar_manager_save(text, jsonb, bigint)'),
-                   ('public.webinar_manager_publish(text, bigint)'), ('public.webinar_manager_mark_prepared(text)'),
+                   ('public.webinar_manager_publish(text, bigint)'), ('public.webinar_manager_mark_prepared(text, bigint)'),
                    ('public.webinar_manager_switch_off()')) as f (obj)
 where has_function_privilege(r.who::name, f.obj, 'EXECUTE');
 

@@ -213,6 +213,8 @@ export function SeatForm({
         last_name: submitted.lastName.trim(),
         country: submitted.country,
         session: session.id,
+        // W3: the webinar this form showed; refused if it has changed since.
+        webinar: session.binding,
         [HONEYPOT_FIELD]: trap,
         ...(source === null ? {} : { source }),
       });

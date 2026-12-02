@@ -345,7 +345,8 @@ test(
     const sent = capture.body();
     expect(sent, "the form's request was not captured").not.toBeNull();
     // W2 adds one optional field, `source` (the report's attribution key),
-    // sent only when the tab has one.
+    // sent only when the tab has one; W3 adds `webinar`, the webinar the
+    // form shows (its id and exact start — never a tag).
     expect(
       Object.keys(sent ?? {})
         .filter((key) => key !== "source")
@@ -359,8 +360,15 @@ test(
       "intent",
       "last_name",
       "session",
+      "webinar",
     ]);
     expect(sent?.intent).toBe("seat");
+    expect(
+      String(sent?.webinar),
+      "the webinar the form shows: its id and exact start",
+    ).toMatch(
+      /^webinar-\d{4}-\d{2}-\d{2}@\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
+    );
     await clearSignupRoutes(page);
 
     const extra = await postSignup(api, seatBody({ tags: EVENT.buyerTag }));

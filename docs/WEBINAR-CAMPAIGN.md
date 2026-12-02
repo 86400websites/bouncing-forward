@@ -234,6 +234,7 @@ message; the code is in the answer's body.
 | 404    | `not_found`                                                                                | The webinar is off                                                                                                                                                                                                                                                                         | "Registration isn't available right now"                                                                                                                                                                                         |
 | 405    | `method_not_allowed`                                                                       | Anything but POST while the webinar is on (the answer lists `Allow: POST`). The joining link and the calendar file answer 405 to anything but GET or HEAD                                                                                                                                  | Not seen by people using the page                                                                                                                                                                                                |
 | 409    | `closed`                                                                                   | The chosen session has already started                                                                                                                                                                                                                                                     | "Registration has closed — the conversation has started", with a hint to reload the page                                                                                                                                         |
+| 409    | `changed`                                                                                  | The page was built for another webinar, or its date or time has changed since it opened (the form names the webinar it shows; in manager mode it must). Nothing reached Mailchimp                                                                                                          | "This page is out of date — the date or time has changed. Reload the page, then save your seat again."                                                                                                                           |
 | 415    | `unsupported_media_type`                                                                   | The request was not sent as JSON, the way the page sends it                                                                                                                                                                                                                                | Not seen by people using the page                                                                                                                                                                                                |
 | 429    | `rate_limited`                                                                             | Too many attempts (section 4). The `Retry-After` header says how many seconds to wait                                                                                                                                                                                                      | "Too many attempts from here"                                                                                                                                                                                                    |
 | 429    | `provider_limited`                                                                         | Mailchimp is refusing that address for a while ("has signed up to a lot of lists very recently")                                                                                                                                                                                           | "Sign-ups are temporarily unavailable for this email address"                                                                                                                                                                    |
@@ -1853,7 +1854,10 @@ sends an email itself; Mailchimp sends each scheduled campaign at its time.
    older one to look at it), and **Switch the webinar page off**.
 2. **Details:** the date (it names the webinar, so it never changes), the
    start time in SAST (locked once Mailchimp is prepared), the length, the
-   Zoom joining link (visitors never see it), the replay link, the offer's
+   Zoom joining link (visitors never see it; its box stays empty, even for
+   you, because the link may carry the passcode: leave it empty to keep the
+   saved link, or paste a new joining link to replace it), the replay link,
+   the offer's
    end and promo code, and your own times for emails 02, 05, 06 and 07
    (22.5).
 3. **Words:** every word on the webinar page and in the offer, with a
@@ -1879,7 +1883,8 @@ sends an email itself; Mailchimp sends each scheduled campaign at its time.
    page and email 01 say. On the free plan: 40 minutes, recorded on the
    host's computer. Check that Upstash is still active (section 6).
 2. **Section 6, Start a new webinar:** the date, the start time (SAST) and
-   the Zoom joining link → **Create the new webinar** → **Open it**. (While
+   the Zoom joining link (leave its box empty to keep the last webinar's
+   link) → **Create the new webinar** → **Open it**. (While
    the manager is still empty, **Get started → Bring in the current
    webinar** does the same with the date and time taken from the site: paste
    the Zoom link in its box first, because Production has none yet.)
@@ -1982,14 +1987,18 @@ ending on Wednesday 9 December at 23:59) do not move with the emails.
   locked: to move the webinar, start a new one (a new date or time is a new
   webinar with new tags, so Email 01's flow must be set up again).
 - **Two tabs:** if the webinar was saved somewhere else after your page
-  opened, saving or publishing is refused with a note; copy your changes,
-  reload and try again.
+  opened, saving, publishing or preparing is refused with a note (preparing
+  then sends nothing to Mailchimp); copy your changes, reload and try again.
+  If Mailchimp was prepared in another tab after your page opened, a save
+  that changes the start time is refused too ("the start time is now
+  locked"); your other changes save once you leave the time as it was.
 
 ### 22.7 The next webinar
 
 1. Wait until the current webinar's last email (07, or 05 without an offer)
    has gone out.
-2. Section 6: the new date, time and Zoom link → Create → Open it. Its words
+2. Section 6: the new date, time and Zoom link (an empty box keeps the last
+   webinar's link) → Create → Open it. Its words
    start as a copy of the last webinar's; the replay link, offer, code and
    email times start empty.
 3. **Clear the previous webinar's numbers** (screenshot first if wanted).
@@ -2016,7 +2025,12 @@ ending on Wednesday 9 December at 23:59) do not move with the emails.
 | "The site is still using its backup settings…"                                                        | `BF_WEBINAR_MANAGER` is not `on` in this deployment (or it was not redeployed)                                                                                                                                                                                                                                                                                                                                      |
 | "Mailchimp isn't used from this copy of the site…"                                                    | You are on a Preview: Mailchimp works only on Production                                                                                                                                                                                                                                                                                                                                                            |
 | "Publish this webinar first" / "Publish your saved changes"                                           | The emails use the published words: publish, then prepare                                                                                                                                                                                                                                                                                                                                                           |
-| "Draft with older words: prepare the emails again"                                                    | Click **Prepare the emails**                                                                                                                                                                                                                                                                                                                                                                                        |
+| "Draft with older words: prepare the emails again" or "… with older words or settings"                | The email in Mailchimp differs from the published words: you changed the words after preparing, or someone edited it in Mailchimp itself (its words, a link, an image), and Schedule refuses it. A draft: click **Prepare the emails** (it puts it back), then **Schedule the emails**. A scheduled one: unschedule it (section 5), prepare, then schedule. Make every change in the manager, never in Mailchimp    |
+| "… is not in Mailchimp: prepare first" after Schedule                                                 | A tag or segment of this webinar is missing (Schedule was clicked before Prepare, or it was deleted in Mailchimp). Click **Prepare the emails** (it makes it again), then **Schedule the emails**. Never delete or edit this webinar's tags or segments in Mailchimp                                                                                                                                                |
+| "the segment "…" exists in Mailchimp with a different rule"                                           | Someone changed that segment in Mailchimp, so nothing was prepared or scheduled. If none of this webinar's emails is scheduled yet: delete that one segment in Mailchimp (Audience → Segments), then **Prepare the emails** (it makes it again with the right rule) and **Schedule the emails**. If one is already scheduled, get help first                                                                        |
+| "Mailchimp was prepared after this page opened, so the start time is now locked…"                     | Another tab prepared the emails. Copy your changes, reload, and save them without changing the start time (to move the webinar, start a new one)                                                                                                                                                                                                                                                                    |
+| "This webinar was saved somewhere else after this page opened … nothing was sent to Mailchimp"        | Reload the page, publish if it asks you to, then **Prepare the emails** again                                                                                                                                                                                                                                                                                                                                       |
+| A visitor saw "This page is out of date — the date or time has changed"                               | Their page was opened before a webinar with another date or time was published. Reloading shows the current one; nothing was saved for them until they save again                                                                                                                                                                                                                                                   |
 | An email "would not go after" another                                                                 | The order 02 → 07 broke (often a late replay): choose later times in Details and publish; unschedule (section 5) any of these emails still scheduled at its old time; then schedule again                                                                                                                                                                                                                           |
 | "Choose a later time for 06 in Details…" after Schedule                                               | The replay came late, so 05 goes at the first quarter hour at least 15 minutes after your click, and the email it would overtake (06, sometimes 07) was held. A later one may already be scheduled (Check Mailchimp shows it). Choose a time for the held email after 05's new time and before any email already scheduled, publish, schedule again. To move an email that's already scheduled, unschedule it first |
 | "That's a Zoom joining link, not the recording."                                                      | You pasted the meeting link into Replay link: paste the recording's link (YouTube, Vimeo, or a Zoom recording share link)                                                                                                                                                                                                                                                                                           |
@@ -2031,8 +2045,10 @@ ending on Wednesday 9 December at 23:59) do not move with the emails.
 
 The manager's own words (labels, hints, messages; not the webinar's words,
 which you type and publish yourself) are PROPOSED in
-`docs/content/page-copy/webinar-manager.md`. Tell Claude "approved", or what
-to change.
+`docs/content/page-copy/webinar-manager.md`. Two words on the public sign-up
+form are PROPOSED too, in `docs/content/page-copy/webinar-campaign.md`
+(`errors.changed` and `api.changed`: the answer to a page left open while the
+webinar's date or time changed). Tell Claude "approved", or what to change.
 
 ### 22.11 Where the manager lives
 

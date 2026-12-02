@@ -2062,7 +2062,14 @@ test("§3e prepare without an offer leaves an existing 06 alone, warning when it
   );
 });
 
-test("§3e prepare checks the content by its fingerprint when Mailchimp reformats the HTML, and fails closed when Mailchimp drops it", async () => {
+/** Applies a change to the HTML outside its comments, which stay as written. */
+const outsideComments = (html, change) =>
+  html
+    .split(/(<!--[\s\S]*?-->)/)
+    .map((part, index) => (index % 2 === 1 ? part : change(part)))
+    .join("");
+
+test("§3e the content check compares the words, links, images and Outlook parts, not the markup: a reformatted copy is current (a rerun changes nothing); a copy that lost its comments fails closed", async () => {
   // Mailchimp keeps the HTML with CRLF and a tag of its own: still current.
   const reformatted = managerFake({
     store: (html) =>
@@ -2078,8 +2085,49 @@ test("§3e prepare checks the content by its fingerprint when Mailchimp reformat
     mm.prepare(MC_EVENT, LIVE, deps(reformatted)),
   );
   assert.equal(again.writes.length, 0, "a rerun still changes nothing");
-  // Mailchimp drops every comment (the fingerprint with them): the read-back
-  // cannot confirm the words, so the run fails instead of claiming success.
+  // Mailchimp writes the markup its own way and drops the fingerprint:
+  // other quotes, capital tags, entities as characters and characters as
+  // entities, no indentation. The words and links are the same: current.
+  const reserialised = managerFake({
+    store: (html) =>
+      outsideComments(
+        html.replace(/<!-- bf-webinar-manager content [0-9a-f]{64} -->\n/, ""),
+        (part) =>
+          part
+            .replace(/ (href|src|alt)="([^"']*)"/g, " $1='$2'")
+            .replace(
+              /<(\/?)(p|td|a|table)\b/g,
+              (_whole, slash, name) => `<${slash}${name.toUpperCase()}`,
+            )
+            .replace(/&nbsp;/g, " ")
+            .replace(/’/g, "&rsquo;")
+            .replace(/&amp;/g, "&#38;")
+            .replace(/\n[ \t]+/g, "\n"),
+      ),
+  });
+  const kept = await runOp(reserialised, () =>
+    mm.prepare(MC_EVENT, LIVE, deps(reserialised)),
+  );
+  assert.equal(kept.report.outcome, "done", allText(kept.report));
+  const stored03 = reserialised.titled("03")[0].html;
+  assert.ok(
+    !stored03.includes("bf-webinar-manager") && stored03.includes("<P "),
+    "the copy Mailchimp keeps differs from what was sent",
+  );
+  const rerun = await runOp(reserialised, () =>
+    mm.prepare(MC_EVENT, LIVE, deps(reserialised)),
+  );
+  assert.equal(rerun.writes.length, 0, "a rerun changes nothing");
+  const { report: seen } = await runOp(reserialised, () =>
+    mm.status(MC_EVENT, LIVE, deps(reserialised)),
+  );
+  assert.deepEqual(
+    seen.emails.map((row) => row.upToDate),
+    [true, true, true, true, true, true],
+  );
+  // Mailchimp drops every comment (Outlook's buttons with them): the
+  // read-back cannot confirm the email, so the run fails instead of claiming
+  // success.
   const stripped = managerFake({
     store: (html) => html.replace(/<!--[\s\S]*?-->/g, ""),
   });
@@ -2095,6 +2143,80 @@ test("§3e prepare checks the content by its fingerprint when Mailchimp reformat
     ).length,
     6,
   );
+});
+
+test("§3e a copy edited in Mailchimp is never current, whatever fingerprint it still carries (a changed button link, a deleted paragraph, changed words, an Outlook button's link, an image's alternative text): status flags it, schedule refuses with zero writes, prepare puts the email back", async () => {
+  const edits = [
+    [
+      "a changed button link",
+      (html) =>
+        html.replace(
+          /<a href="[^"]*"( target="_blank" class="btn")/,
+          '<a href="https://elsewhere.example/"$1',
+        ),
+    ],
+    [
+      "a deleted paragraph",
+      (html) => html.replace(/<p [^>]*>At [\s\S]*?<\/p>/, ""),
+    ],
+    [
+      "changed words",
+      (html) => html.replace("See you soon,", "See you later,"),
+    ],
+    [
+      "an Outlook button's link",
+      (html) =>
+        html.replace(
+          /(<v:roundrect\b[^>]*\bhref=")[^"]*/,
+          "$1https://elsewhere.example/",
+        ),
+    ],
+    [
+      "an image's alternative text",
+      (html) => html.replace(/alt="[^"]*"/, 'alt="Something else"'),
+    ],
+  ];
+  for (const [label, edit] of edits) {
+    const fake = await preparedFake();
+    const [campaign03] = fake.titled("03");
+    const edited = edit(campaign03.html);
+    assert.notEqual(edited, campaign03.html, `${label}: the edit applies`);
+    assert.match(
+      edited,
+      /<!-- bf-webinar-manager content [0-9a-f]{64} -->/,
+      `${label}: the fingerprint is still there`,
+    );
+    fake.base.setContent(campaign03.id, edited);
+    const { report: seen } = await runOp(fake, () =>
+      mm.status(MC_EVENT, LIVE, deps(fake)),
+    );
+    assert.deepEqual(
+      seen.emails.map((row) => [row.id, row.upToDate]),
+      IDS.map((id) => [id, id !== "03"]),
+      label,
+    );
+    await refusedSchedule(
+      fake,
+      LIVE,
+      NOW,
+      /03 Starting in one hour: the draft ".*" does not carry the current words, subject, sender or segment: prepare first/,
+      label,
+    );
+    const { report, writes } = await runOp(fake, () =>
+      mm.prepare(MC_EVENT, LIVE, deps(fake)),
+    );
+    assert.equal(report.outcome, "done", `${label}: ${allText(report)}`);
+    assert.deepEqual(
+      writes.map((write) => `${write.method} ${write.path}`),
+      [`PUT /campaigns/${campaign03.id}/content`],
+      `${label}: only 03's words are written again`,
+    );
+    assert.equal(
+      fake.titled("03")[0].html,
+      mm.campaignHtml(renderedFor(MC_EVENT, LIVE)["03"].html),
+      label,
+    );
+  }
 });
 
 test("§3e prepare refuses before any request when the webinar is not approved, has two sessions, or its settings or words are not ready", async () => {
@@ -2592,6 +2714,90 @@ test("§3e schedule refuses with zero writes until every planned campaign is in 
     },
   });
   await refusedSchedule(free, LIVE, NOW, /Free plan/, "Free plan");
+});
+
+test("§3e schedule checks the tags and segments as prepare does: a rule edited, or a tag or segment deleted, after prepare refuses with zero writes; prepare then puts them back and schedule goes ahead", async () => {
+  // The non-buyers segment loses its buyer and no-offer exclusions after
+  // prepare: 06 and 07 would go to buyers too.
+  const edited = await preparedFake();
+  const nonBuyers = edited.named(NAMES.nonBuyers)[0];
+  nonBuyers.conditions = nonBuyers.conditions.filter(
+    (item) => item.op !== "static_not",
+  );
+  const report = await refusedSchedule(
+    edited,
+    LIVE_REPLAY,
+    NOW,
+    new RegExp(
+      `the segment "${NAMES.nonBuyers}" exists in Mailchimp with a different rule \\(expected all of: has ${SEAT}, not premium, not ${NO_OFFER_TAG}\\)`,
+    ),
+    "an edited rule",
+  );
+  assert.match(
+    allText(report),
+    /nothing was scheduled: fix the problems above, then schedule again/,
+  );
+  // Prepare refuses the edited rule too: it never changes a segment.
+  const again = await runOp(edited, () =>
+    mm.prepare(MC_EVENT, LIVE_REPLAY, deps(edited)),
+  );
+  assert.equal(again.report.outcome, "refused", allText(again.report));
+  assert.equal(again.writes.length, 0);
+  // The match switched from any to all on the registered segment.
+  const matched = await preparedFake();
+  matched.named(NAMES.registered)[0].match = "all";
+  await refusedSchedule(
+    matched,
+    LIVE,
+    NOW,
+    new RegExp(
+      `the segment "${NAMES.registered}" exists in Mailchimp with a different rule`,
+    ),
+    "another match",
+  );
+  // A segment, or the seat tag, deleted after prepare: prepare first; once
+  // prepare has put them back (and moved the drafts to the new segment),
+  // schedule goes ahead.
+  for (const [name, pattern] of [
+    [
+      NAMES.registered,
+      new RegExp(
+        `the segment "${NAMES.registered}" is not in Mailchimp: prepare first`,
+      ),
+    ],
+    [
+      NO_OFFER_TAG,
+      new RegExp(
+        `the no-offer tag ${NO_OFFER_TAG} is not in Mailchimp: prepare first`,
+      ),
+    ],
+  ]) {
+    const gone = await preparedFake();
+    gone.base.state.segments = gone.base.state.segments.filter(
+      (segment) => segment.name !== name,
+    );
+    await refusedSchedule(gone, LIVE, NOW, pattern, `${name} deleted`);
+    if (name === NO_OFFER_TAG) {
+      // The non-buyers segment still names the deleted tag: Mailchimp's
+      // rule now differs, so the owner deletes that segment too.
+      gone.base.state.segments = gone.base.state.segments.filter(
+        (segment) => segment.name !== NAMES.nonBuyers,
+      );
+    }
+    const restored = await runOp(gone, () =>
+      mm.prepare(MC_EVENT, LIVE, deps(gone)),
+    );
+    assert.equal(restored.report.outcome, "done", allText(restored.report));
+    const { report: scheduled } = await runOp(gone, () =>
+      mm.schedule(MC_EVENT, LIVE, deps(gone), NOW),
+    );
+    assert.equal(scheduled.outcome, "done", allText(scheduled));
+    assert.deepEqual(
+      IDS.filter((id) => gone.titled(id)[0].status === "schedule"),
+      ["02", "03", "04"],
+      `${name}: 02–04 scheduled once the setup is back`,
+    );
+  }
 });
 
 test("§3e schedule refuses the owner's 02 time when malformed, off the quarter hour or not on the day before the session", async () => {

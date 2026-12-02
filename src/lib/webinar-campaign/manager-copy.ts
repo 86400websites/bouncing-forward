@@ -104,6 +104,8 @@ export const MANAGER_COPY = {
     zoom: "Zoom link",
     zoomHint:
       "The shared Zoom joining link (it has /j/ in it). Visitors never see it: they get the site’s own joining link.",
+    zoomSavedHint:
+      "A Zoom link is saved. It isn’t shown here, to keep it private. Leave this box empty to keep it, or paste a new joining link (it has /j/ in it) to replace it. Visitors never see it: they get the site’s own joining link.",
     replay: "Replay link",
     replayHint:
       "YouTube, Vimeo or Zoom. Leave it empty until the recording is ready; email 05 waits for it.",
@@ -170,6 +172,8 @@ export const MANAGER_COPY = {
       "The start time is locked because Mailchimp has been prepared. To move the webinar, start a new one.",
     stale:
       "This webinar was saved somewhere else after this page opened (another tab or device). Copy your changes, reload the page, then try again.",
+    timeLockedNow:
+      "Mailchimp was prepared after this page opened, so the start time is now locked and nothing was saved. Copy your changes, reload the page, then try again without changing the start time.",
   },
   preview: {
     link: "Preview the saved draft",
@@ -239,6 +243,8 @@ export const MANAGER_COPY = {
     pending: "Working…",
     lockFailed:
       "We couldn’t lock the start time in the database, so nothing was sent to Mailchimp. Try again in a minute.",
+    changed:
+      "This webinar was saved somewhere else after this page opened (another tab or device), so nothing was sent to Mailchimp. Reload the page, publish if it asks you to, then prepare again.",
     done: "Done. Here’s what happened:",
     refused: "Nothing was changed in Mailchimp. Here’s why:",
     failed:
@@ -304,7 +310,10 @@ export const MANAGER_COPY = {
     date: "Date",
     time: "Start time (SAST)",
     zoom: "Zoom link",
-    zoomHint: "You can change it later in Details.",
+    zoomHint:
+      "Leave it empty to keep the Zoom link of {id}, or paste a new joining link. You can change it later in Details.",
+    zoomHintFirst:
+      "Leave it empty only if the site already has a Zoom link. You can change it later in Details.",
     submit: "Create the new webinar",
     pending: "Creating…",
     created: "Created {id} as a draft.",

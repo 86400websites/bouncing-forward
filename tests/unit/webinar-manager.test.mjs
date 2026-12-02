@@ -589,6 +589,10 @@ function fakeStore({
       const row = events.get(p_event_id);
       if (!row) return json({ result: "missing" });
       if (row.revision !== p_revision) return json({ result: "stale" });
+      // 004: once prepared, another start time is refused (nothing changes).
+      if (row.prepared_at !== null && p_draft.time !== row.draft.time) {
+        return json({ result: "locked" });
+      }
       if (p_draft.date !== dateOf(p_event_id)) return pgError(400, "23514");
       row.draft = clone(p_draft);
       row.revision += 1;
@@ -609,15 +613,18 @@ function fakeStore({
       state.current = p_event_id;
       return json({ result: "published" });
     },
-    webinar_manager_mark_prepared({ p_event_id }) {
-      if (!goodId(p_event_id)) return pgError(400, "22023");
+    webinar_manager_mark_prepared({ p_event_id, p_revision }) {
+      if (!goodId(p_event_id) || !goodRevision(p_revision)) {
+        return pgError(400, "22023");
+      }
       const row = events.get(p_event_id);
-      if (!row) return pgError(500, "P0002");
+      if (!row) return json({ result: "missing" });
+      if (row.revision !== p_revision) return json({ result: "stale" });
       if (row.prepared_at === null) {
         row.prepared_at = stamp();
         row.updated_at = row.prepared_at;
       }
-      return voidReply();
+      return json({ result: "marked" });
     },
     webinar_manager_switch_off() {
       if (!state.singleton) return pgError(500, "P0002");
@@ -695,7 +702,9 @@ function fakeStore({
     const id = `webinar-${draft.date}`;
     fns.webinar_manager_create({ p_event_id: id, p_draft: clone(draft) });
     if (publish) fns.webinar_manager_publish({ p_event_id: id, p_revision: 1 });
-    if (prepared) fns.webinar_manager_mark_prepared({ p_event_id: id });
+    if (prepared) {
+      fns.webinar_manager_mark_prepared({ p_event_id: id, p_revision: 1 });
+    }
     return id;
   }
   const WRITES = new Set([
@@ -984,8 +993,11 @@ const SQL_FUNCTIONS = {
     volatility: "volatile",
   },
   webinar_manager_mark_prepared: {
-    params: [["p_event_id", "text"]],
-    returns: "void",
+    params: [
+      ["p_event_id", "text"],
+      ["p_revision", "bigint"],
+    ],
+    returns: "jsonb",
     language: "plpgsql",
     volatility: "volatile",
   },
@@ -1208,7 +1220,7 @@ test("W3 §2 SQL: exactly the eight RPCs, each SECURITY INVOKER with an empty se
   await storeLib.createEvent(d, DRAFT_ID, DRAFT);
   await storeLib.saveDraft(d, DRAFT_ID, DRAFT, 1);
   await storeLib.publishEvent(d, DRAFT_ID, 2);
-  await storeLib.markPrepared(d, DRAFT_ID);
+  await storeLib.markPrepared(d, DRAFT_ID, 2);
   await storeLib.switchOff(d);
   assert.deepEqual(db.fns(), Object.keys(SQL_FUNCTIONS));
   for (const call of db.calls) {
@@ -1271,8 +1283,14 @@ test("W3 §2 SQL: the functions' JSON is exactly what the store accepts; revisio
     "exists",
   ]);
   assert.deepEqual(resultsOf(bodies.webinar_manager_save), [
+    "locked",
     "missing",
     "saved+revision",
+    "stale",
+  ]);
+  assert.deepEqual(resultsOf(bodies.webinar_manager_mark_prepared), [
+    "marked",
+    "missing",
     "stale",
   ]);
   assert.deepEqual(resultsOf(bodies.webinar_manager_publish), [
@@ -1300,13 +1318,22 @@ test("W3 §2 SQL: the functions' JSON is exactly what the store accepts; revisio
     bodies.webinar_manager_create,
     /on conflict \(event_id\) do nothing/,
   );
-  for (const fn of ["webinar_manager_save", "webinar_manager_publish"]) {
+  for (const fn of [
+    "webinar_manager_save",
+    "webinar_manager_publish",
+    "webinar_manager_mark_prepared",
+  ]) {
     assert.match(
       bodies[fn],
       /where event_id = p_event_id\s+and revision = p_revision/,
       fn,
     );
   }
+  // The start-time lock, in the same statement as the revision check.
+  assert.match(
+    bodies.webinar_manager_save,
+    /and revision = p_revision\s+and \(prepared_at is null\s+or \(p_draft -> 'time'\) is not distinct from \(draft -> 'time'\)\)\s+returning revision into v_revision/,
+  );
   assert.match(bodies.webinar_manager_save, /revision = revision \+ 1/);
   assert.doesNotMatch(bodies.webinar_manager_publish, /revision = revision/);
   assert.match(
@@ -1321,7 +1348,11 @@ test("W3 §2 SQL: the functions' JSON is exactly what the store accepts; revisio
     bodies.webinar_manager_mark_prepared,
     /set prepared_at = coalesce\(prepared_at, now\(\)\)/,
   );
-  assert.match(bodies.webinar_manager_mark_prepared, /no_data_found/);
+  assert.doesNotMatch(
+    bodies.webinar_manager_mark_prepared,
+    /revision = revision/,
+    "marking never changes the draft's revision",
+  );
   assert.match(
     bodies.webinar_manager_switch_off,
     /update public\.webinar_manager_current\s+set event_id = null/,
@@ -3075,7 +3106,7 @@ test("W3 §3b every call: the RPC address, POST, both key headers, JSON, no redi
   await S.createEvent(d, DRAFT_ID, DRAFT);
   await S.saveDraft(d, DRAFT_ID, DRAFT, 1);
   await S.publishEvent(d, DRAFT_ID, 2);
-  await S.markPrepared(d, DRAFT_ID);
+  await S.markPrepared(d, DRAFT_ID, 2);
   await S.switchOff(d);
   assert.equal(globalTouched, 0, "only the injected fetch");
   assert.equal(db.calls.length, 8);
@@ -3133,7 +3164,7 @@ test("W3 §3b invalid input is refused before any request: the store settings, t
   const d = storeDeps(db);
   for (const id of ["webinar-2099-1-7", ` ${DRAFT_ID}`, "", "../etc", null]) {
     assert.deepEqual(await S.readEvent(d, id), FAILED, String(id));
-    assert.equal(await S.markPrepared(d, id), "failed", String(id));
+    assert.equal(await S.markPrepared(d, id, 1), "failed", String(id));
     assert.equal(await S.publishEvent(d, id, 1), "failed", String(id));
   }
   assert.equal(await S.createEvent(d, "webinar-2099-01-08", DRAFT), "failed");
@@ -3154,6 +3185,11 @@ test("W3 §3b invalid input is refused before any request: the store settings, t
     );
     assert.equal(
       await S.publishEvent(d, DRAFT_ID, revision),
+      "failed",
+      String(revision),
+    );
+    assert.equal(
+      await S.markPrepared(d, DRAFT_ID, revision),
       "failed",
       String(revision),
     );
@@ -3240,16 +3276,37 @@ test("W3 §3b the 004 round trip: create, exists, save, stale, missing, publish,
       publishedAt: live.live.publishedAt,
     },
   });
-  assert.equal(await S.markPrepared(d, DRAFT_ID), "ok");
+  assert.equal(await S.markPrepared(d, DRAFT_ID, 1), "stale", "not the read");
+  assert.equal((await S.readEvent(d, DRAFT_ID)).row.preparedAt, null);
+  assert.equal(await S.markPrepared(d, DRAFT_ID, 2), "ok");
   const prepared = (await S.readEvent(d, DRAFT_ID)).row.preparedAt;
   assert.match(prepared, /Z$/);
-  assert.equal(await S.markPrepared(d, DRAFT_ID), "ok");
+  assert.equal(await S.markPrepared(d, DRAFT_ID, 2), "ok");
   assert.equal(
     (await S.readEvent(d, DRAFT_ID)).row.preparedAt,
     prepared,
     "set once",
   );
-  assert.equal(await S.markPrepared(d, NEXT_ID), "failed", "unknown id: P0002");
+  assert.equal(await S.markPrepared(d, NEXT_ID, 1), "missing");
+  // Prepared: another start time is locked out; the words still save.
+  assert.deepEqual(
+    await S.saveDraft(
+      d,
+      DRAFT_ID,
+      withDraft((x) => {
+        x.words.page.closingBody = "See you there.";
+        x.time = "09:00";
+      }),
+      2,
+    ),
+    { kind: "locked" },
+  );
+  assert.deepEqual(await S.saveDraft(d, DRAFT_ID, edited, 2), {
+    kind: "saved",
+    revision: 3,
+  });
+  assert.equal(await S.markPrepared(d, DRAFT_ID, 3), "ok", "kept, not moved");
+  assert.equal((await S.readEvent(d, DRAFT_ID)).row.preparedAt, prepared);
   assert.equal(await S.createEvent(d, NEXT_ID, next), "created");
   const listed = await S.listEvents(d);
   assert.deepEqual(
@@ -3396,7 +3453,11 @@ test("W3 §3b strict answers: anything unexpected is a failure, never a guess", 
     () => Response.json(null),
   ]) {
     assert.equal(await S.switchOff(answering(respond)), "ok");
-    assert.equal(await S.markPrepared(answering(respond), DRAFT_ID), "ok");
+    assert.equal(
+      await S.markPrepared(answering(respond), DRAFT_ID, 1),
+      "failed",
+      "the lock answers a result word",
+    );
   }
   for (const respond of [
     () => Response.json({ result: "ok" }),
@@ -3404,8 +3465,37 @@ test("W3 §3b strict answers: anything unexpected is a failure, never a guess", 
     () => new Response("nope", { status: 404 }),
   ]) {
     assert.equal(await S.switchOff(answering(respond)), "failed");
-    assert.equal(await S.markPrepared(answering(respond), DRAFT_ID), "failed");
+    assert.equal(
+      await S.markPrepared(answering(respond), DRAFT_ID, 1),
+      "failed",
+    );
   }
+  for (const [word, expected] of [
+    ["marked", "ok"],
+    ["stale", "stale"],
+    ["missing", "missing"],
+    ["locked", "failed"],
+    ["published", "failed"],
+  ]) {
+    assert.equal(
+      await S.markPrepared(
+        answering(() => Response.json({ result: word })),
+        DRAFT_ID,
+        1,
+      ),
+      expected,
+      word,
+    );
+  }
+  assert.equal(
+    await S.markPrepared(
+      answering(() => Response.json({ result: "marked", extra: 1 })),
+      DRAFT_ID,
+      1,
+    ),
+    "failed",
+    "exact keys only",
+  );
   for (const line of log.lines) assert.match(line, STORE_LOG_LINE);
   assert.ok(log.lines.includes("[manager] read live failed: HTTP 500"));
   assert.ok(log.lines.includes("[manager] read live failed: invalid JSON"));
@@ -3428,7 +3518,7 @@ test("W3 §3b deadlines: 2 s for the live read, 5 s for every other call, timeou
     ["create", () => S.createEvent(d, DRAFT_ID, DRAFT)],
     ["save", () => S.saveDraft(d, DRAFT_ID, DRAFT, 1)],
     ["publish", () => S.publishEvent(d, DRAFT_ID, 2)],
-    ["prepared", () => S.markPrepared(d, DRAFT_ID)],
+    ["prepared", () => S.markPrepared(d, DRAFT_ID, 1)],
     ["switch off", () => S.switchOff(d)],
   ]) {
     assert.deepEqual(await delaysOf(run), [5000], name);
@@ -4371,6 +4461,9 @@ const SEAT_BODY = {
   session: "",
   bf_trap: "",
 };
+/** The fixture's session as its seat form shows it (sessionBinding). */
+const BINDING = `${DRAFT_ID}@2099-01-07T06:00:00.000Z`;
+const BOUND_BODY = { ...SEAT_BODY, webinar: BINDING };
 const jsonRequest = (path, body, extra = {}) =>
   new Request(`${SITE}${path}`, {
     method: "POST",
@@ -4457,9 +4550,35 @@ test("W3 §3c wiring, manager mode: a sign-up and a counted visit are the publis
   w.store.seed(DRAFT);
   const api = w.L("app/api/conversation/route.ts");
   const arrival = w.L("app/api/conversation/arrival/route.ts");
+  // A form that showed another webinar, or does not say (a page built
+  // before W3): 409 changed, before anything reaches Mailchimp.
+  for (const [label, body] of [
+    ["no webinar", SEAT_BODY],
+    ["empty", { ...SEAT_BODY, webinar: "" }],
+    [
+      "an older webinar",
+      { ...SEAT_BODY, webinar: "webinar-2099-01-06@2099-01-06T06:00:00.000Z" },
+    ],
+    [
+      "the start moved",
+      { ...SEAT_BODY, webinar: `${DRAFT_ID}@2099-01-07T07:00:00.000Z` },
+    ],
+  ]) {
+    const refused = await snap(
+      await w.request(() => api.POST(jsonRequest("/api/conversation", body))),
+    );
+    assert.equal(refused.status, 409, label);
+    assert.deepEqual(
+      JSON.parse(refused.body),
+      { ok: false, code: "changed", message: COPY.api.changed },
+      label,
+    );
+  }
+  assert.equal(w.mailchimp.store.size, 0, "nothing reached Mailchimp");
+  assert.equal(w.store.signups.length, 0, "nothing recorded");
   const signup = await snap(
     await w.request(() =>
-      api.POST(jsonRequest("/api/conversation", SEAT_BODY)),
+      api.POST(jsonRequest("/api/conversation", BOUND_BODY)),
     ),
   );
   assert.equal(signup.status, 200, signup.body);
@@ -4988,6 +5107,74 @@ test("W3 §3c wiring, classic mode: the same entry points answer from the enviro
   ]);
 });
 
+test("W3 §3c classic mode: a sign-up without `webinar` (a page built before W3) still saves its seat; one that names another webinar is refused with 409 changed before Mailchimp; the right one saves", async () => {
+  const w = routeWorld({
+    env: { ...REPORT_ENV, ...LIMITER_ENV, ...MAILCHIMP_ENV, ...FX_SETTINGS },
+    mocks: { "./event": { EVENT: EVENT_FX } },
+  });
+  const api = w.L("app/api/conversation/route.ts");
+  const post = async (body, ip) =>
+    snap(
+      await w.request(
+        () =>
+          api.POST(jsonRequest("/api/conversation", body, { "x-real-ip": ip })),
+        { reads: 0 },
+      ),
+    );
+  const before = await post(SEAT_BODY, "203.0.113.41");
+  assert.equal(before.status, 200, before.body);
+  const stale = await post(
+    {
+      ...SEAT_BODY,
+      email: "bea@example.com",
+      webinar: "webinar-2099-01-06@2099-01-06T06:00:00.000Z",
+    },
+    "203.0.113.42",
+  );
+  assert.equal(stale.status, 409);
+  assert.equal(JSON.parse(stale.body).code, "changed");
+  assert.equal(
+    w.mailchimp.store.get(createHashFor("bea@example.com")),
+    undefined,
+    "nothing reached Mailchimp",
+  );
+  const bound = await post(
+    { ...BOUND_BODY, email: "cy@example.com" },
+    "203.0.113.43",
+  );
+  assert.equal(bound.status, 200, bound.body);
+  const member = w.mailchimp.store.get(createHashFor("cy@example.com"));
+  assert.ok(member.tags.includes(SEAT_TAG), JSON.stringify(member.tags));
+  assert.deepEqual(w.strangers, []);
+});
+
+test("W3 §3c the seat form reads 409 'changed' as 'reload the page' (never 'closed'); any other 409 is still closed; the view's binding is the session's id and exact start, never its tag", () => {
+  const parts = L0("app/conversation/form-parts.tsx");
+  assert.deepEqual(
+    parts.readSignupResponse(409, {
+      ok: false,
+      code: "changed",
+      message: COPY.api.changed,
+    }),
+    { kind: "failed", message: COPY.errors.changed },
+  );
+  for (const body of [{ ok: false, code: "closed" }, null, { code: 7 }]) {
+    assert.deepEqual(parts.readSignupResponse(409, body), { kind: "closed" });
+  }
+  const timing = L0("lib/webinar-campaign/timing.ts");
+  const campaign = {
+    definition: { id: DRAFT_ID },
+    sessions: [],
+  };
+  const session = {
+    id: "main",
+    seatTag: SEAT_TAG,
+    startsAt: new Date("2099-01-07T06:00:00Z"),
+  };
+  assert.equal(timing.sessionBinding(campaign, session), BINDING);
+  assert.ok(!BINDING.includes(SEAT_TAG), "never the seat tag");
+});
+
 // ── §3f manager.ts: the gate, the views, saving and publishing ──────────────
 
 /**
@@ -5207,7 +5394,7 @@ test("W3 §3f an empty manager offers 'bring in'; it copies the site's current w
     first: true,
     body: M.newWebinar.bodyFirst,
     time: "",
-    zoomUrl: ZOOM,
+    zoomHint: M.newWebinar.zoomHintFirst,
   });
   assert.deepEqual(view.clear, { kind: "none", text: M.clear.none });
   assert.equal(view.status.canSwitchOff, false);
@@ -5248,7 +5435,10 @@ test("W3 §3f bring in on a site without a Zoom link (Production before its firs
   const noZoomEnv = { ...FULL_ENV };
   delete noZoomEnv.BF_WEBINAR_ZOOM_URL;
   const w = managerWorld(noZoomEnv);
-  assert.equal((await w.view()).newWebinar.zoomUrl, "");
+  assert.equal(
+    (await w.view()).newWebinar.zoomHint,
+    M.newWebinar.zoomHintFirst,
+  );
   for (const fields of [{ source: "site" }, { source: "site", zoomUrl: " " }]) {
     assert.deepEqual(
       await w.run("startNewWebinarAction", fields),
@@ -5347,7 +5537,12 @@ test("W3 §3f the view of a webinar: its form (date shown, never edited; the sta
     others.every((field) => field.ist === false),
     "IST only for the start",
   );
-  assert.equal(form.details.find((f) => f.name === "zoomUrl").value, ZOOM);
+  // The saved Zoom link is never sent to the page: an empty box, a note.
+  const zoomField = form.details.find((f) => f.name === "zoomUrl");
+  assert.deepEqual(
+    [zoomField.value, zoomField.hint],
+    ["", M.details.zoomSavedHint],
+  );
   assert.equal(form.details.find((f) => f.name === "offerCode").max, 30);
   const words = form.words.flatMap((group) => group.fields);
   assert.deepEqual(
@@ -5440,7 +5635,7 @@ test("W3 §3f the view of a webinar: its form (date shown, never edited; the sta
     first: false,
     body: fill(M.newWebinar.body, { id: DRAFT_ID }),
     time: "08:00",
-    zoomUrl: ZOOM,
+    zoomHint: fill(M.newWebinar.zoomHint, { id: DRAFT_ID }),
   });
   // Classic mode says so.
   const classic = await seeded({ ...REPORT_ENV, ...FX_SETTINGS });
@@ -5571,6 +5766,58 @@ test("W3 §3f save draft: problems next to their fields and nothing written; the
   assert.ok(
     w.log.lines.includes("[manager] save draft unexpected error: Error"),
   );
+});
+
+test("W3 §3f the saved Zoom link never reaches the page: its box is empty with a note that one is saved; saving with the box empty keeps it, a typed link replaces it (and is not shown either)", async () => {
+  const { w, view } = await seeded(FULL_ENV);
+  const viewText = JSON.stringify(view);
+  for (const part of [ZOOM, ZOOM_NUMBER, ZOOM_PASS]) {
+    assert.ok(!viewText.includes(part), "the view never holds the Zoom link");
+  }
+  const form = view.working.draftForm;
+  const zoomField = form.details.find((f) => f.name === "zoomUrl");
+  assert.deepEqual(
+    [zoomField.value, zoomField.hint],
+    ["", M.details.zoomSavedHint],
+  );
+  // Saved as the page posts it (the box empty): the link stays.
+  const kept = await w.run(
+    "saveDraftAction",
+    formFields(form, { "words.page.headline": "Kept the Zoom link" }),
+  );
+  assert.equal(kept.ok, true, JSON.stringify(kept));
+  assert.equal(w.store.events.get(DRAFT_ID).draft.zoomUrl, ZOOM);
+  assert.equal(
+    w.store.events.get(DRAFT_ID).draft.words.page.headline,
+    "Kept the Zoom link",
+  );
+  // A typed link (trimmed) replaces it; the page still shows an empty box.
+  const next = (await w.view()).working.draftForm;
+  const other = "https://zoom.us/j/99988877766";
+  const replaced = await w.run(
+    "saveDraftAction",
+    formFields(next, { zoomUrl: ` ${other} ` }),
+  );
+  assert.equal(replaced.ok, true, JSON.stringify(replaced));
+  assert.equal(w.store.events.get(DRAFT_ID).draft.zoomUrl, other);
+  const after = await w.view();
+  assert.ok(!JSON.stringify(after).includes(other), "nor the new one");
+  assert.equal(
+    after.working.draftForm.details.find((f) => f.name === "zoomUrl").value,
+    "",
+  );
+  // Blank space only is an empty box: the saved link stays.
+  const blank = await w.run(
+    "saveDraftAction",
+    formFields(after.working.draftForm, { zoomUrl: "   " }),
+  );
+  assert.equal(blank.ok, true, JSON.stringify(blank));
+  assert.equal(w.store.events.get(DRAFT_ID).draft.zoomUrl, other);
+  // The pages render no Zoom link either: the form's source posts the box
+  // empty, and the new-webinar box starts empty too.
+  const formSource = sourceText("app/report/webinar/new-webinar-form.tsx");
+  assert.match(formSource, /zoomUrl: "",/);
+  assert.doesNotMatch(formSource, /model\.zoomUrl/);
 });
 
 test("W3 §3f publish: the tick and the shown revision; then it is the live webinar — on this instance at once, on any other within the 30 s cache window", async () => {
@@ -5986,6 +6233,63 @@ test("W3 §3f prepare locks the start time in the database first (a failed lock 
     true,
   );
   assert.equal(w.store.events.get(DRAFT_ID).prepared_at, preparedAt);
+});
+
+test("W3 §3f the start-time lock holds in the database: a page read before another tab prepared cannot move the start time (refused, nothing saved), its words still save; prepare stamps only the revision it read (a save in between: nothing locked, nothing sent)", async () => {
+  const w = await published(FULL_ENV);
+  const form = (await w.view()).working.draftForm;
+  assert.equal(form.timeLocked, null, "this page was read before prepare");
+  // Another tab prepares between this page's read and its save.
+  w.store.fail("webinar_manager_save", (body) => {
+    w.store.answer("webinar_manager_mark_prepared", {
+      p_event_id: DRAFT_ID,
+      p_revision: body.p_revision,
+    });
+    return w.store.answer("webinar_manager_save", body);
+  });
+  const moved = await w.run(
+    "saveDraftAction",
+    formFields(form, { time: "09:00" }),
+  );
+  assert.deepEqual(moved, refusedWith(M.save.timeLockedNow));
+  const row = w.store.events.get(DRAFT_ID);
+  assert.deepEqual(
+    [row.draft.time, row.revision],
+    ["08:00", 1],
+    "nothing saved",
+  );
+  assert.notEqual(row.prepared_at, null);
+  const words = await w.run(
+    "saveDraftAction",
+    formFields(form, { "words.page.headline": "Words still save" }),
+  );
+  assert.equal(words.ok, true, JSON.stringify(words));
+  assert.equal(w.store.events.get(DRAFT_ID).draft.time, "08:00");
+
+  // A save from another tab lands after prepare read the webinar: the lock
+  // is refused as stale, nothing is locked and Mailchimp is never asked.
+  const v = await published(FULL_ENV);
+  v.store.fail("webinar_manager_mark_prepared", (body) => {
+    const current = v.store.events.get(DRAFT_ID);
+    v.store.answer("webinar_manager_save", {
+      p_event_id: DRAFT_ID,
+      p_draft: { ...clone(current.draft), time: "09:00" },
+      p_revision: current.revision,
+    });
+    return v.store.answer("webinar_manager_mark_prepared", body);
+  });
+  assert.deepEqual(
+    await v.run("prepareMailchimpAction", { event: DRAFT_ID }),
+    refusedWith(M.mailchimp.changed),
+  );
+  assert.equal(v.store.events.get(DRAFT_ID).prepared_at, null, "not locked");
+  assert.equal(v.mc.calls.length, 0, "nothing reached Mailchimp");
+  // Reloaded, the page asks to publish the change before preparing.
+  assert.deepEqual(
+    await v.run("prepareMailchimpAction", { event: DRAFT_ID }),
+    refusedWith(M.mailchimp.publishChanges),
+  );
+  assert.equal(v.mc.calls.length, 0);
 });
 
 test("W3 §3f after prepare the start time is locked: the form shows it instead of a field, a posted time is refused; words still change; the date never changes in place", async () => {
@@ -7375,19 +7679,19 @@ test("W3 leak check: no report password, secret, store key, limiter token, Mailc
   assert.ok(!everything.includes("Bearer "), "no authorization header");
   for (const link of [ZOOM, CLASSIC_ZOOM, "https://zoom.us/j/111222333"]) {
     assert.ok(
-      !publicText.includes(link),
-      "a whole Zoom link in an answer or a log",
+      !everything.includes(link),
+      "a whole Zoom link in an answer, a log or a private view",
     );
   }
-  assert.ok(!publicText.includes(ZOOM_PASS), "the Zoom passcode");
+  assert.ok(!everything.includes(ZOOM_PASS), "the Zoom passcode");
   assert.ok(!publicText.includes("ClassicPass"), "the classic passcode");
   assert.ok(
     !LOGS.join("\n").includes(ZOOM_NUMBER),
     "a meeting number in a log",
   );
   assert.ok(
-    privateText.includes(ZOOM),
-    "the private views were read (they show it)",
+    privateText.includes(DRAFT_ID),
+    "the private views were read (never with the Zoom link)",
   );
   for (const address of SUBMITTED) {
     for (const id of [DRAFT_ID, NEXT_ID, CAMPAIGN.id, "webinar-2099-03-04"]) {

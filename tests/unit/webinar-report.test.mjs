@@ -1826,6 +1826,7 @@ const SEAT_VIEW = {
       joinPath: "/conversation/join",
       icsPath: "/conversation/calendar.ics",
       googleCalendarUrl: null,
+      binding: `${CID}@2027-01-27T17:00:00.000Z`,
     },
   ],
   chooseSession: false,
@@ -1840,6 +1841,8 @@ const W1_FORM_BODY = {
   last_name: "",
   country: "",
   session: "main",
+  // W3: the webinar the form shows (the session's binding).
+  webinar: `${CID}@2027-01-27T17:00:00.000Z`,
   bf_trap: "",
 };
 
@@ -1887,7 +1890,7 @@ async function submitSeatForm(win) {
   return bodies;
 }
 
-test("§3 seat form: sends the tab's stored key, and exactly W1's body without one", async () => {
+test("§3 seat form: sends the tab's stored key, and exactly W1's body (with W3's webinar) without one", async () => {
   assert.deepEqual(
     await submitSeatForm(fakeWindow({ session: [[TAB_KEYS.src, "linkedin"]] })),
     [{ ...W1_FORM_BODY, source: "linkedin" }],

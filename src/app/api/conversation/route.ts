@@ -42,6 +42,8 @@ function deps(context: CampaignContext): ConversationDeps {
     now: () => new Date(),
     fetch,
     definition: context.definition,
+    // Manager mode: every sign-up names the webinar its form showed.
+    requireWebinar: context.mode === "manager",
   };
 }
 

@@ -14,7 +14,7 @@ import {
   readThrottleSettings,
   type ThrottleDecision,
 } from "./throttling";
-import { isSessionOpen } from "./timing";
+import { isSessionOpen, sessionBinding } from "./timing";
 import {
   MAX_BODY_BYTES,
   normaliseEmail,
@@ -45,7 +45,10 @@ import {
  *     the store cannot answer;
  *  9. the form rules → 400 with the code and the field; a filled honeypot
  *     answers invalid_request with no field, so the trap is never named;
- * 10. at or after the chosen session's start → 409 closed;
+ * 10. a form that showed another webinar than the current one (its
+ *     `webinar` value differs from the chosen session's, or is missing in
+ *     manager mode: W3) → 409 changed; then, at or after the chosen
+ *     session's start → 409 closed;
  * 11. no usable Mailchimp settings → 503 not_configured;
  * 12. the per-email and global limits, counting only valid sign-ups about
  *     to reach Mailchimp → 429 rate_limited or 503 unavailable (so one
@@ -83,6 +86,13 @@ export type ConversationDeps = {
   fetch: typeof fetch;
   /** Defaults to CAMPAIGN; tests pass an approved fixture. */
   definition?: CampaignDefinition;
+  /**
+   * W3, manager mode: a sign-up must say which webinar its form showed
+   * (`webinar`); one without it is refused like a changed one (409
+   * "changed"). Classic mode leaves it off, so a page built before W3 keeps
+   * working there; a `webinar` that is sent is always checked.
+   */
+  requireWebinar?: boolean;
 };
 
 /** Every refusal code; each has its message in COPY.api. */
@@ -329,6 +339,14 @@ async function signUp(
   const session = findSession(campaign, submission.sessionId);
   if (!session) {
     return refuse(400, "invalid_session", { field: "session" });
+  }
+  // The webinar the form showed must still be this one (a page left open
+  // while the webinar changed), before anything reaches Mailchimp.
+  if (
+    (submission.webinar !== undefined || deps.requireWebinar === true) &&
+    submission.webinar !== sessionBinding(campaign, session)
+  ) {
+    return refuse(409, "changed");
   }
   if (!isSessionOpen(session, now)) return refuse(409, "closed");
   const eventTag = session.seatTag;

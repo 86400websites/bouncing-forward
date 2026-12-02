@@ -81,10 +81,13 @@ import {
  *
  * Content check: the HTML sent to Mailchimp is the rendered email with one
  * HTML comment before </body> holding the SHA-256 of the rendered email
- * (campaignHtml). A campaign carries the current words when its stored HTML
- * equals what was sent, or carries exactly that fingerprint, so the check
- * still holds if Mailchimp reformats the HTML it stores (UNVERIFIED either
- * way).
+ * (campaignHtml), a marker for people only. A campaign carries the current
+ * words when its stored HTML equals what was sent (line endings aside), or,
+ * with any fingerprint comment set aside, says the same words with the same
+ * links, images, alternative texts and Outlook-only parts (substanceOf): so
+ * the check still holds if Mailchimp reformats the HTML it stores
+ * (UNVERIFIED either way), while a copy edited in Mailchimp never passes,
+ * whatever fingerprint it still carries.
  *
  * Mailchimp Marketing API references (read 2 December 2026), in addition to
  * the operations tool's list:
@@ -411,7 +414,100 @@ export function campaignHtml(html: string): string {
     : `${html.slice(0, at)}${mark}${html.slice(at)}`;
 }
 
-/** True when Mailchimp's stored HTML is the rendered email this run would send. */
+/** Named entities decoded by the content check; any other stays as written. */
+const NAMED_ENTITIES: ReadonlyMap<string, string> = new Map([
+  ["amp", "&"],
+  ["lt", "<"],
+  ["gt", ">"],
+  ["quot", '"'],
+  ["apos", "'"],
+  ["nbsp", " "],
+  ["zwnj", "‌"],
+  ["zwj", "‍"],
+  ["shy", "­"],
+  ["lsquo", "‘"],
+  ["rsquo", "’"],
+  ["ldquo", "“"],
+  ["rdquo", "”"],
+  ["ndash", "–"],
+  ["mdash", "—"],
+  ["hellip", "…"],
+  ["middot", "·"],
+  ["bull", "•"],
+  ["copy", "©"],
+  ["reg", "®"],
+  ["trade", "™"],
+]);
+
+function decodeEntities(value: string): string {
+  return value.replace(
+    /&(#[xX][0-9a-fA-F]+|#[0-9]+|[A-Za-z][A-Za-z0-9]*);/g,
+    (whole: string, name: string) => {
+      if (name[0] !== "#") return NAMED_ENTITIES.get(name) ?? whole;
+      const code =
+        name[1] === "x" || name[1] === "X"
+          ? Number.parseInt(name.slice(2), 16)
+          : Number.parseInt(name.slice(1), 10);
+      return Number.isSafeInteger(code) &&
+        code <= 0x10ffff &&
+        (code < 0xd800 || code > 0xdfff)
+        ? String.fromCodePoint(code)
+        : whole;
+    },
+  );
+}
+
+const collapse = (value: string) => value.replace(/\s+/g, " ").trim();
+/** A tag, quoted attribute values (which may hold ">") included. */
+const HTML_TAG = /<(?:[^>"']|"[^"]*"|'[^']*')*>/g;
+/** The link, image and alternative-text attributes inside one tag. */
+const SUBSTANCE_ATTRIBUTE =
+  /\s(href|src|alt)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
+/** Parts of a document no reader sees as text. */
+const UNSEEN_BLOCKS =
+  /<(head|style|script|title)\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/\1\s*>/gi;
+
+/**
+ * What an email says and where it points, whatever Mailchimp does to the
+ * markup: its visible words (entities decoded, white space collapsed), every
+ * link, image and alternative text (sorted), and each HTML comment as
+ * written (Outlook's conditional parts, with their own buttons and links,
+ * live in comments). Quotes, attribute order, letter case of tags, entity
+ * spelling, line endings, indentation and anything added to <head> without a
+ * link do not change it.
+ */
+function substanceOf(html: string): {
+  readonly text: string;
+  readonly attributes: readonly string[];
+  readonly comments: readonly string[];
+} {
+  const comments: string[] = [];
+  const markup = html.replace(/<!--([\s\S]*?)-->/g, (_whole, body: string) => {
+    comments.push(collapse(body));
+    return " ";
+  });
+  const attributes: string[] = [];
+  for (const tag of markup.matchAll(HTML_TAG)) {
+    for (const attribute of tag[0].matchAll(SUBSTANCE_ATTRIBUTE)) {
+      const value = attribute[2] ?? attribute[3] ?? attribute[4] ?? "";
+      attributes.push(
+        `${attribute[1].toLowerCase()}=${collapse(decodeEntities(value))}`,
+      );
+    }
+  }
+  const text = collapse(
+    decodeEntities(markup.replace(UNSEEN_BLOCKS, " ").replace(HTML_TAG, " ")),
+  );
+  return { text, attributes: attributes.sort(), comments };
+}
+
+/**
+ * True when Mailchimp's stored HTML is the rendered email this run would
+ * send: exactly what was sent (line endings aside), or the same words,
+ * links, images and Outlook parts once any fingerprint comment is set aside
+ * (substanceOf), so a reformatted copy still counts and an edited one never
+ * does, whatever fingerprint it carries.
+ */
 function contentCurrent(
   stored: string | null | undefined,
   html: string,
@@ -419,8 +515,17 @@ function contentCurrent(
   if (typeof stored !== "string") return false;
   const normalised = stored.replace(/\r\n?/g, "\n");
   if (normalised === campaignHtml(html)) return true;
-  const marks = [...normalised.matchAll(FINGERPRINT)].map((match) => match[1]);
-  return marks.length === 1 && marks[0] === contentFingerprint(html);
+  const kept = substanceOf(normalised.replace(FINGERPRINT, " "));
+  const sent = substanceOf(html);
+  return (
+    kept.text === sent.text &&
+    sameList(kept.attributes, sent.attributes) &&
+    sameList(kept.comments, sent.comments)
+  );
+}
+
+function sameList(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((item, index) => item === b[index]);
 }
 
 // ── Errors ───────────────────────────────────────────────────────────────
@@ -1555,14 +1660,6 @@ function setupPlan(layout: Layout, snapshot: Snapshot): SetupPlan {
   };
 }
 
-/** The id of a saved segment found once under its exact name, or null. */
-function savedSegmentId(snapshot: Snapshot, name: string): number | null {
-  const found = snapshot.segments.filter(
-    (segment) => segment.name === name && segment.type === "saved",
-  );
-  return found.length === 1 ? found[0].id : null;
-}
-
 /** What one campaign should hold. */
 type Expectation = {
   readonly id: CampaignEmailId;
@@ -2558,7 +2655,9 @@ function slotFindings(
  * Schedules every planned campaign email that is ready and still
  * unscheduled, at its planned time (the owner's own time for 02, 05, 06 or
  * 07 when set; an unreadable one refuses the run): refused unless each is in
- * Mailchimp with the current words. 05 waits for the replay link and 06 and
+ * Mailchimp with the current words, and the tags and segments pass prepare's
+ * checks (each once, of the right kind, with its rule unchanged). 05 waits
+ * for the replay link and 06 and
  * 07 for 05; an email whose time has passed (or is less than 5 minutes away)
  * is reported and left unscheduled (02, 06 and 07 with the hint to choose a
  * later time in Details while one can still work), except 05, which then
@@ -2606,13 +2705,23 @@ export async function schedule(
       );
     }
     const snapshot = await readSnapshot(client, audienceId);
+    // The same checks as prepare: a tag or segment that is missing, doubled,
+    // of the wrong kind or with a changed rule refuses the run, so an email
+    // never goes to a segment whose rule was edited after prepare.
+    const setup = setupPlan(layout, snapshot);
+    problems.push(...setup.errors);
+    for (const tag of setup.tagsToCreate) {
+      problems.push(
+        `the ${tag.role} ${tag.name} is not in Mailchimp: prepare first`,
+      );
+    }
+    for (const segment of setup.segmentsToCreate) {
+      problems.push(
+        `the segment "${segment.name}" is not in Mailchimp: prepare first`,
+      );
+    }
     const found = campaignsByEmail(definition.id, snapshot);
-    const segmentIds = new Map<SegmentPlan["key"], number | null>(
-      layout.segments.map((segment) => [
-        segment.key,
-        savedSegmentId(snapshot, segment.name),
-      ]),
-    );
+    const segmentIds = setup.segmentIds;
     const candidates = [...expected.values()].flatMap((item) => {
       const copies = found.get(item.id) ?? [];
       return copies.length === 1 ? [copies[0]] : [];

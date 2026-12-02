@@ -281,6 +281,10 @@ Mailchimp’s step-by-step lines from
 
 > The shared Zoom joining link (it has /j/ in it). Visitors never see it: they get the site’s own joining link.
 
+#### details.zoomSavedHint
+
+> A Zoom link is saved. It isn’t shown here, to keep it private. Leave this box empty to keep it, or paste a new joining link (it has /j/ in it) to replace it. Visitors never see it: they get the site’s own joining link.
+
 #### details.replay
 
 > Replay link
@@ -485,6 +489,10 @@ Mailchimp’s step-by-step lines from
 
 > This webinar was saved somewhere else after this page opened (another tab or device). Copy your changes, reload the page, then try again.
 
+#### save.timeLockedNow
+
+> Mailchimp was prepared after this page opened, so the start time is now locked and nothing was saved. Copy your changes, reload the page, then try again without changing the start time.
+
 ### preview
 
 #### preview.link
@@ -682,6 +690,10 @@ Mailchimp’s step-by-step lines from
 #### mailchimp.lockFailed
 
 > We couldn’t lock the start time in the database, so nothing was sent to Mailchimp. Try again in a minute.
+
+#### mailchimp.changed
+
+> This webinar was saved somewhere else after this page opened (another tab or device), so nothing was sent to Mailchimp. Reload the page, publish if it asks you to, then prepare again.
 
 #### mailchimp.done
 
@@ -897,7 +909,11 @@ Mailchimp’s step-by-step lines from
 
 #### newWebinar.zoomHint
 
-> You can change it later in Details.
+> Leave it empty to keep the Zoom link of {id}, or paste a new joining link. You can change it later in Details.
+
+#### newWebinar.zoomHintFirst
+
+> Leave it empty only if the site already has a Zoom link. You can change it later in Details.
 
 #### newWebinar.submit
 

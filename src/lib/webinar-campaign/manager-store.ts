@@ -14,7 +14,8 @@ import { isStoreSettings, type StoreSettings } from "./report-settings";
  *   saveDraft      webinar_manager_save          {p_event_id, p_draft,
  *                                                 p_revision}            5 s
  *   publishEvent   webinar_manager_publish       {p_event_id, p_revision} 5 s
- *   markPrepared   webinar_manager_mark_prepared {p_event_id}             5 s
+ *   markPrepared   webinar_manager_mark_prepared {p_event_id,
+ *                                                 p_revision}            5 s
  *   switchOff      webinar_manager_switch_off    {}                       5 s
  *
  * readLive serves every public webinar page and route (event-source.ts
@@ -91,6 +92,8 @@ export type ListResult =
 export type SaveResult =
   | { kind: "saved"; revision: number }
   | { kind: "stale" }
+  /** Mailchimp was prepared and the draft's start time differs: refused. */
+  | { kind: "locked" }
   | { kind: "missing" }
   | { kind: "failed" };
 
@@ -670,7 +673,7 @@ export async function saveDraft(
     ) {
       return { kind: "saved", revision: revision + 1 };
     }
-    const word = resultWord(body, ["stale", "missing"]);
+    const word = resultWord(body, ["stale", "locked", "missing"]);
     if (word !== null) return { kind: word };
     return failed(step, "unexpected response");
   } catch {
@@ -707,21 +710,32 @@ export async function publishEvent(
   }
 }
 
-/** Records that Mailchimp was prepared (once; the first time stays). */
+/**
+ * Records that Mailchimp is being prepared (once; the first time stays),
+ * only while the draft is still at `revision` (the one the page read):
+ * "stale" when it changed since, and nothing changes. From then on the
+ * database refuses another start time (saveDraft answers "locked").
+ */
 export async function markPrepared(
   deps: ManagerStoreDeps,
   eventId: string,
-): Promise<"ok" | "failed"> {
+  revision: number,
+): Promise<"ok" | "stale" | "missing" | "failed"> {
   const step = "mark prepared";
   try {
-    if (!isEventId(eventId)) return failedWord(step, "invalid input");
+    if (!isEventId(eventId) || !isRevision(revision)) {
+      return failedWord(step, "invalid input");
+    }
     const reply = await callRpc(
       deps,
       "webinar_manager_mark_prepared",
-      { p_event_id: eventId },
+      { p_event_id: eventId, p_revision: revision },
       DEFAULT_TIMEOUT_MS,
     );
-    return finishVoid(step, reply);
+    if (reply.kind === "failed") return failedWord(step, reply.reason);
+    const word = resultWord(reply.body, ["marked", "stale", "missing"]);
+    if (word === "marked") return "ok";
+    return word ?? failedWord(step, "unexpected response");
   } catch {
     return failedWord(step, "unexpected error");
   }

@@ -388,7 +388,9 @@ function draftFromFields(
     date: base.date,
     time: timeLocked ? base.time : one(fields, FIELD.time),
     durationMinutes: one(fields, FIELD.durationMinutes),
-    zoomUrl: one(fields, FIELD.zoomUrl),
+    // The saved link is never sent to the page, so its box comes back empty:
+    // empty keeps the saved link; a typed one replaces it.
+    zoomUrl: one(fields, FIELD.zoomUrl).trim() || base.zoomUrl,
     replayUrl: one(fields, FIELD.replayUrl),
     offerEndsDate: one(fields, FIELD.offerEndsDate),
     offerEndsTime: one(fields, FIELD.offerEndsTime),
@@ -622,7 +624,11 @@ export type NewWebinarModel = {
   readonly first: boolean;
   readonly body: string;
   readonly time: string;
-  readonly zoomUrl: string;
+  /**
+   * The Zoom box's hint. The box starts empty: no Zoom link is ever sent to
+   * the page, and an empty box keeps the shown webinar's (or the site's).
+   */
+  readonly zoomHint: string;
 };
 
 export type ClearModel =
@@ -766,9 +772,10 @@ function draftFormModel(row: Row): DraftFormModel {
         hint: d.durationHint,
       },
     ),
-    textField(FIELD.zoomUrl, d.zoom, draft.zoomUrl, {
+    // Never the saved link itself: the page only says that one is saved.
+    textField(FIELD.zoomUrl, d.zoom, "", {
       kind: "url",
-      hint: d.zoomHint,
+      hint: draft.zoomUrl ? d.zoomSavedHint : d.zoomHint,
     }),
     textField(FIELD.replayUrl, d.replay, draft.replayUrl, {
       kind: "url",
@@ -1183,11 +1190,6 @@ export async function loadManagerView(
       };
     }
     const shownId = row?.eventId ?? null;
-    const seedZoom =
-      row?.draft.zoomUrl ??
-      (typeof deps.env.BF_WEBINAR_ZOOM_URL === "string"
-        ? deps.env.BF_WEBINAR_ZOOM_URL.trim()
-        : "");
     return {
       kind: "ready",
       mode,
@@ -1200,7 +1202,9 @@ export async function loadManagerView(
           ? fill(MANAGER_COPY.newWebinar.body, { id: shownId })
           : MANAGER_COPY.newWebinar.bodyFirst,
         time: row?.draft.time ?? "",
-        zoomUrl: seedZoom,
+        zoomHint: shownId
+          ? fill(MANAGER_COPY.newWebinar.zoomHint, { id: shownId })
+          : MANAGER_COPY.newWebinar.zoomHintFirst,
       },
       clear: await clearModel(deps, list, shownId),
     };
@@ -1397,6 +1401,10 @@ export function saveDraftAction(
         });
       case "stale":
         return failure(MANAGER_COPY.save.stale);
+      case "locked":
+        // Mailchimp was prepared after this page was read: the database
+        // kept the start time (and saved nothing).
+        return failure(MANAGER_COPY.save.timeLockedNow);
       case "missing":
         return missingEvent();
       default:
@@ -1688,8 +1696,9 @@ async function mailchimpGate(
 
 /**
  * Prepares emails 02–07 in Mailchimp from the live webinar's published
- * words. The start time is locked in the database first: when that fails,
- * nothing reaches Mailchimp.
+ * words. The start time is locked in the database first, at the revision
+ * the gate read: when that fails, or the draft changed since (another tab
+ * saved it), nothing reaches Mailchimp.
  */
 export function prepareMailchimpAction(
   deps: ManagerDeps,
@@ -1700,7 +1709,9 @@ export function prepareMailchimpAction(
     if (gate.kind === "refused") return gate.result;
     const store = managerStore(deps);
     if (store === null) return storeReadFailed();
-    const locked = await markPrepared(store, gate.eventId);
+    const locked = await markPrepared(store, gate.eventId, gate.row.revision);
+    if (locked === "stale") return failure(MANAGER_COPY.mailchimp.changed);
+    if (locked === "missing") return missingEvent();
     if (locked !== "ok") return failure(MANAGER_COPY.mailchimp.lockFailed);
     const report = await mailchimp.prepare(
       toWebinarEvent(gate.published),

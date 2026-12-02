@@ -57,7 +57,8 @@ export function NewWebinarForm({
   const [values, setValues] = useState<Record<NewField, string>>({
     date: "",
     time: model.time,
-    zoomUrl: model.zoomUrl,
+    // Never a saved link: an empty box keeps the shown webinar's.
+    zoomUrl: "",
   });
   const { byField, other } = problemsFor(form.state);
   const focused = useRef<ActionResult | null>(null);
@@ -148,7 +149,7 @@ export function NewWebinarForm({
       <div className="grid gap-6 sm:grid-cols-2">
         {field("date", n.date, "date")}
         {field("time", n.time, "time")}
-        {field("zoomUrl", n.zoom, "url", n.zoomHint)}
+        {field("zoomUrl", n.zoom, "url", model.zoomHint)}
       </div>
       <div className="mt-5">
         <ActionButton

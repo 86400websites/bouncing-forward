@@ -42,7 +42,7 @@
 begin;
 
 drop function public.webinar_manager_switch_off();
-drop function public.webinar_manager_mark_prepared(text);
+drop function public.webinar_manager_mark_prepared(text, bigint);
 drop function public.webinar_manager_publish(text, bigint);
 drop function public.webinar_manager_save(text, jsonb, bigint);
 drop function public.webinar_manager_create(text, jsonb);

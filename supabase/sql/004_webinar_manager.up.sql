@@ -64,6 +64,10 @@
 --   copies that draft to the published copy and makes the webinar the
 --   current one, in one transaction. Switching off clears the current
 --   one; nothing ever deletes a webinar.
+--   Preparing Mailchimp names the revision too (it stamps prepared_at
+--   only while the draft is still the one the owner's page read), and
+--   from then on saving refuses another start time: the lock holds in
+--   the database, whatever order two pages' requests arrive in.
 
 begin;
 
@@ -109,7 +113,7 @@ comment on column public.webinar_manager_events.published is
 comment on column public.webinar_manager_events.revision is
   'The draft''s revision: a save or a publish names the revision the owner''s page showed, and a save adds 1.';
 comment on column public.webinar_manager_events.prepared_at is
-  'When Mailchimp was first prepared for this webinar (set once); from then on its date and time are locked.';
+  'When Mailchimp was first prepared for this webinar (set once, at the revision the owner''s page read); from then on its date and time are locked: webinar_manager_save refuses another start time.';
 comment on column public.webinar_manager_events.published_at is
   'When the webinar was last published; null until the first publish.';
 
@@ -282,11 +286,15 @@ comment on function public.webinar_manager_create(text, jsonb) is
 
 -- ------------------------------------------------------------
 -- webinar_manager_save: replace the draft, only at the revision the
--- owner's page showed
+-- owner's page showed, and never with another start time once
+-- Mailchimp was prepared
 -- {"result":"saved","revision":n} (n = p_revision + 1),
--- {"result":"stale"} (saved by someone else since: nothing changes)
--- or {"result":"missing"}. A concurrent save waits for the row and
--- then finds the revision changed (stale).
+-- {"result":"stale"} (saved by someone else since: nothing changes),
+-- {"result":"locked"} (prepared, and the draft's start time differs:
+-- nothing changes) or {"result":"missing"}. A concurrent save, or a
+-- concurrent webinar_manager_mark_prepared, waits for the row, and
+-- the conditions are then checked again on the row as it is: a new
+-- start time never slips past the lock.
 -- ------------------------------------------------------------
 create function public.webinar_manager_save(
   p_event_id text,
@@ -322,22 +330,30 @@ begin
          updated_at = now()
    where event_id = p_event_id
      and revision = p_revision
+     and (prepared_at is null
+          or (p_draft -> 'time') is not distinct from (draft -> 'time'))
   returning revision into v_revision;
 
   if found then
     return jsonb_build_object('result', 'saved', 'revision', v_revision);
   end if;
-  if exists (select 1
-               from public.webinar_manager_events
-              where event_id = p_event_id) then
-    return jsonb_build_object('result', 'stale');
+  select revision
+    into v_revision
+    from public.webinar_manager_events
+   where event_id = p_event_id;
+  if not found then
+    return jsonb_build_object('result', 'missing');
   end if;
-  return jsonb_build_object('result', 'missing');
+  if v_revision = p_revision then
+    -- The revision matched, so the start time was the reason.
+    return jsonb_build_object('result', 'locked');
+  end if;
+  return jsonb_build_object('result', 'stale');
 end;
 $$;
 
 comment on function public.webinar_manager_save(text, jsonb, bigint) is
-  'W3 Webinar Manager: replace a webinar''s draft only while its revision equals p_revision (then revision + 1): {"result":"saved","revision":n}, {"result":"stale"} or {"result":"missing"}. Raises 22023 for malformed input; the table refuses a draft over 64 KB or with another date. Server only (service_role).';
+  'W3 Webinar Manager: replace a webinar''s draft only while its revision equals p_revision (then revision + 1), and, once Mailchimp was prepared, only with the same start time: {"result":"saved","revision":n}, {"result":"stale"}, {"result":"locked"} or {"result":"missing"}. Raises 22023 for malformed input; the table refuses a draft over 64 KB or with another date. Server only (service_role).';
 
 -- ------------------------------------------------------------
 -- webinar_manager_publish: the draft at p_revision goes live
@@ -401,11 +417,20 @@ comment on function public.webinar_manager_publish(text, bigint) is
   'W3 Webinar Manager: copy the draft to the published copy only while its revision equals p_revision, stamp published_at and make the webinar current: {"result":"published"}, {"result":"stale"} or {"result":"missing"}. Raises 22023 for malformed input, P0002 if the current row is missing (nothing is kept). Server only (service_role).';
 
 -- ------------------------------------------------------------
--- webinar_manager_mark_prepared: Mailchimp was prepared (set once;
--- the first time stays)
+-- webinar_manager_mark_prepared: Mailchimp is being prepared from the
+-- draft at p_revision (set once; the first time stays)
+-- {"result":"marked"} (prepared_at set now, or kept),
+-- {"result":"stale"} (the draft changed after the owner's page read
+-- it: nothing changes, and the app sends nothing to Mailchimp) or
+-- {"result":"missing"}. Bound to the revision, so a save that came in
+-- after the page was read is never locked in unseen; from then on
+-- webinar_manager_save refuses another start time.
 -- ------------------------------------------------------------
-create function public.webinar_manager_mark_prepared(p_event_id text)
-returns void
+create function public.webinar_manager_mark_prepared(
+  p_event_id text,
+  p_revision bigint
+)
+returns jsonb
 language plpgsql
 volatile
 security invoker
@@ -417,22 +442,32 @@ begin
     raise exception 'webinar_manager_mark_prepared: p_event_id is not an event id'
       using errcode = 'invalid_parameter_value';
   end if;
+  if p_revision is null or p_revision < 1 then
+    raise exception 'webinar_manager_mark_prepared: p_revision must be 1 or more'
+      using errcode = 'invalid_parameter_value';
+  end if;
 
   update public.webinar_manager_events
      set prepared_at = coalesce(prepared_at, now()),
          updated_at = case when prepared_at is null then now()
                            else updated_at end
-   where event_id = p_event_id;
+   where event_id = p_event_id
+     and revision = p_revision;
 
-  if not found then
-    raise exception 'webinar_manager_mark_prepared: no webinar has this event id'
-      using errcode = 'no_data_found';
+  if found then
+    return jsonb_build_object('result', 'marked');
   end if;
+  if exists (select 1
+               from public.webinar_manager_events
+              where event_id = p_event_id) then
+    return jsonb_build_object('result', 'stale');
+  end if;
+  return jsonb_build_object('result', 'missing');
 end;
 $$;
 
-comment on function public.webinar_manager_mark_prepared(text) is
-  'W3 Webinar Manager: set prepared_at once (coalesce: the first time stays). Raises 22023 for a malformed id, P0002 for an unknown one. Server only (service_role).';
+comment on function public.webinar_manager_mark_prepared(text, bigint) is
+  'W3 Webinar Manager: set prepared_at once (coalesce: the first time stays), only while the draft''s revision equals p_revision: {"result":"marked"}, {"result":"stale"} or {"result":"missing"}; from then on webinar_manager_save refuses another start time. Raises 22023 for malformed input. Server only (service_role).';
 
 -- ------------------------------------------------------------
 -- webinar_manager_switch_off: no current webinar (the webinar pages
@@ -472,7 +507,7 @@ revoke execute on function
   public.webinar_manager_create(text, jsonb),
   public.webinar_manager_save(text, jsonb, bigint),
   public.webinar_manager_publish(text, bigint),
-  public.webinar_manager_mark_prepared(text),
+  public.webinar_manager_mark_prepared(text, bigint),
   public.webinar_manager_switch_off()
   from public, anon, authenticated;
 
@@ -483,7 +518,7 @@ grant execute on function
   public.webinar_manager_create(text, jsonb),
   public.webinar_manager_save(text, jsonb, bigint),
   public.webinar_manager_publish(text, bigint),
-  public.webinar_manager_mark_prepared(text),
+  public.webinar_manager_mark_prepared(text, bigint),
   public.webinar_manager_switch_off()
   to service_role;
 
