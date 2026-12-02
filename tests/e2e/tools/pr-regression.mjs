@@ -58,6 +58,46 @@ const results = new Map(required.map((id) => [id, []]));
 function visit(suite) {
   for (const spec of suite.specs ?? []) {
     for (const t of spec.tests ?? []) {
+      // Log only predefined labels and source locations from the trusted runner.
+      // Error messages, values, screenshots and the JSON report stay on the runner.
+      for (const attempt of t.results ?? []) {
+        if (!attempt.error) continue;
+        const message = attempt.error.message ?? "";
+        for (const [pattern, label] of [
+          [/WebSocket.*not supported|native WebSocket/i, "CI_NODE_WEBSOCKET"],
+          [/Invalid API key|invalid API key/i, "CI_SUPABASE_API_KEY"],
+          [/Could not list TEST users/, "CI_SUPABASE_LIST_USERS"],
+          [
+            /Could not create the throwaway TEST user/,
+            "CI_SUPABASE_CREATE_USER",
+          ],
+          [/Could not read entitlements/, "CI_SUPABASE_ENTITLEMENTS"],
+          [
+            /security code|stripe-signature/i,
+            "CI_STRIPE_CHECKOUT_OR_SIGNATURE",
+          ],
+        ]) {
+          if (pattern.test(message)) console.log("Check:", label);
+        }
+        for (const file of [
+          "test-supabase.ts",
+          "stripe.ts",
+          "auth.ts",
+          "candidate-fulfilment.setup.ts",
+          "cleanup.teardown.ts",
+          "purchase.spec.ts",
+          "checkout.spec.ts",
+          "shared.ts",
+        ]) {
+          const anchor = "/" + file + ":";
+          const stack = (attempt.error.stack ?? "").replaceAll("\\", "/");
+          const index = stack.indexOf(anchor);
+          if (index < 0) continue;
+          const line = /^\d{1,5}:/.exec(stack.slice(index + anchor.length));
+          if (line)
+            console.log("CI source:", file + ":" + parseInt(line[0], 10));
+        }
+      }
       if (!setupProjects.has(t.projectName)) continue;
       const passed =
         t.expectedStatus === "passed" &&
