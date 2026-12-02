@@ -64,7 +64,7 @@ function visit(suite) {
         if (!attempt.error) continue;
         const message = attempt.error.message ?? "";
         const checkoutCode =
-          /\bCI_CHECKOUT_(?:HTTP_[1-5]\d\d|REQUEST_MISSING|NOT_JSON|BODY_UNAVAILABLE|MISSING_URL|INVALID_URL|ALREADY_OWNED|INTERNAL_URL|OTHER_HOST|UNEXPECTED_STRIPE_PATH|NAVIGATION)\b/.exec(
+          /\bCI_CHECKOUT_(?:HTTP_[1-5]\d\d|REQUEST_MISSING|NOT_JSON|ALREADY_OWNED|INTERNAL_URL|OTHER_HOST|UNEXPECTED_STRIPE_PATH|NAVIGATION)\b/.exec(
             message,
           );
         if (checkoutCode) console.log("Check:", checkoutCode[0]);

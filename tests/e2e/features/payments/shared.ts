@@ -76,7 +76,9 @@ export async function startCheckout(
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
     "Go all the way.",
   );
-  const [id] = await Promise.all([
+  // Observe the real browser request. Chromium can discard the preceding JSON
+  // response body as soon as the page navigates to a different process.
+  const [response, navigation] = await Promise.all([
     page
       .waitForResponse(
         (r) =>
@@ -86,48 +88,38 @@ export async function startCheckout(
       )
       .catch(() => {
         throw new Error("CI_CHECKOUT_REQUEST_MISSING");
-      })
-      .then(async (response) => {
-        if (response.status() !== 200)
-          throw new Error("CI_CHECKOUT_HTTP_" + response.status());
-        if (!response.headers()["content-type"]?.includes("application/json"))
-          throw new Error("CI_CHECKOUT_NOT_JSON");
-        const result = await response.json().catch(() => {
-          throw new Error("CI_CHECKOUT_BODY_UNAVAILABLE");
-        });
-        if (typeof result?.url !== "string")
-          throw new Error("CI_CHECKOUT_MISSING_URL");
-        let returned;
-        try {
-          returned = new URL(result.url);
-        } catch {
-          throw new Error("CI_CHECKOUT_INVALID_URL");
-        }
-        if (returned.origin === target.origin) {
-          throw new Error(
-            returned.pathname === "/account"
-              ? "CI_CHECKOUT_ALREADY_OWNED"
-              : "CI_CHECKOUT_INTERNAL_URL",
-          );
-        }
-        if (returned.origin !== "https://checkout.stripe.com")
-          throw new Error("CI_CHECKOUT_OTHER_HOST");
-        const sessionId = sessionIdFromUrl(returned.href);
-        if (!sessionId || !STRIPE_CHECKOUT.test(returned.href))
-          throw new Error("CI_CHECKOUT_UNEXPECTED_STRIPE_PATH");
-        return sessionId;
       }),
+    page
+      .waitForRequest(
+        (r) => r.isNavigationRequest() && r.frame() === page.mainFrame(),
+        { timeout: 30_000 },
+      )
+      .catch(() => null),
     page.getByRole("button", { name: BUY }).first().click(),
   ]);
+  if (response.status() !== 200)
+    throw new Error("CI_CHECKOUT_HTTP_" + response.status());
+  if (!response.headers()["content-type"]?.includes("application/json"))
+    throw new Error("CI_CHECKOUT_NOT_JSON");
+  if (!navigation) throw new Error("CI_CHECKOUT_NAVIGATION");
+  const destination = new URL(navigation.url());
+  if (destination.origin === target.origin) {
+    throw new Error(
+      destination.pathname === "/account"
+        ? "CI_CHECKOUT_ALREADY_OWNED"
+        : "CI_CHECKOUT_INTERNAL_URL",
+    );
+  }
+  if (destination.origin !== "https://checkout.stripe.com")
+    throw new Error("CI_CHECKOUT_OTHER_HOST");
+  const id = sessionIdFromUrl(destination.href);
+  if (!id) throw new Error("CI_CHECKOUT_UNEXPECTED_STRIPE_PATH");
   recordFixture({ kind: "stripe-session", ref: id, createdBy });
   await page
     .waitForURL(
       (url) =>
-        STRIPE_CHECKOUT.test(url.href) && sessionIdFromUrl(url.href) === id,
-      {
-        waitUntil: "commit",
-        timeout: 30_000,
-      },
+        url.origin === destination.origin && sessionIdFromUrl(url.href) === id,
+      { waitUntil: "commit", timeout: 30_000 },
     )
     .catch(() => {
       throw new Error("CI_CHECKOUT_NAVIGATION");
