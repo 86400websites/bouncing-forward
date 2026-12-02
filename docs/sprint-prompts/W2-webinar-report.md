@@ -106,3 +106,30 @@ Candidate: node --test tests/unit/webinar-campaign.test.mjs tests/unit/webinar-r
 ## Report
 
 Return outcome, changed paths, exact commands/results with skips, baseline/head, manual and Preview evidence, issues and owner actions, branch and actual commit/push state, suggested commit message and tracker status. Keep implementation, isolated verification, real operator rehearsal and production activation as distinct statuses. Before merge, fill the paired review brief with the actual PR, immutable merge-base/head, diff, checks and deployment. Independent APPROVE on that head and refreshed review after substantive edits are required. After owner merge, record the authorized read-only production smoke.
+
+## Independent review round (Codex, 2 December 2026)
+
+Codex reviewed PR #58 at `932378f` and returned REQUEST CHANGES with two Blocking findings. Both were confirmed in the code and fixed in the e2e harness. No app code, SQL, dependency or lockfile changed.
+
+1. **The report password could go to a movable alias, and the preflight sent the bypass before its Vercel lookup** (`tests/e2e/features/webinar-report/shared.ts:1038`). Confirmed: the guard accepted any `vercelApi` record, `aliasInUse: true` included, and `preflight.setup.ts` sent `x-vercel-protection-bypass` in its step 1, before the step-3 lookup.
+   - The preflight now reads Vercel's record first (step 0), before any request that could carry a secret. Its checks are unchanged; the record gains `vercelApi.checkedBeforeBypass: true`.
+   - `reportPasswordRefusal` (new `tests/e2e/features/webinar-report/guards.ts`) releases the password only when the record was written for this target (mode, address, expected commit), the lookup came before any secret, and `PLAYWRIGHT_BASE_URL` is the deployment's own address (`url` equals the host, `aliasInUse` false). Every request of a run is relative to that address, so the run is pinned to one deployment that cannot move. The sign-in page and the start-again form are checked to be on it before the password is typed.
+   - Kept, on purpose: the gate's own runs target the branch alias (`tests/e2e/README.md`, "Running the gate again later": the Stripe sandbox webhook reaches only that alias), and the token stays optional. So the preflight still sends the bypass to an alias it has verified, and still runs without a token. Refusing aliases or requiring the token there would change T2/T3's merged contract, which is an owner decision. W2's own credential, and so every W2 line that signs in, refuses an alias and names the address to use.
+2. **WB-023's successful reset could erase another rehearsal's TEST counts** (`tests/e2e/features/webinar-report/report.spec.ts:433`). Confirmed: `webinar_report_reset` deletes the campaign's whole period once the marker matches, and the marker proves only that nothing changed since the page opened, not whose rows they are.
+   - `expectVisitStored` keeps, in the worker's memory, the visits this run saw stored, by key.
+   - `resetOwnershipRefusal` (guards.ts) allows a real reset only when the period's marker shows no sign-up record (the run's test addresses are never counted) and its visits equal this run's, in total and row by row. The real resets are the stale case, the reset and the repeat. Otherwise they are not sent, WB-023 notes why, and nothing is deleted.
+   - The refusals still run. They now carry `0.0.0.0`, which can only match an empty period, so even a build that failed to refuse could not delete a row.
+   - Residual risk: only a foreign reset during the run, followed by visits that re-create this run's counts row by row, could pass. The harness already serialises shared resources (ENVIRONMENT-PARITY §10). A failed test restarts the worker and empties its count, and WB-023 then leaves the period alone (the safe direction).
+
+**Files.** In the allowlist: `tests/e2e/features/webinar-report/guards.ts` (new), `shared.ts`, `report.spec.ts` and `counting.spec.ts` (a comment); `tests/unit/webinar-report.test.mjs` (§12, three tests); and this record. `tests/e2e/harness/preflight.setup.ts` is allowed "only for exact deployment/egress verification", which is what this change does.
+
+**Explicit exception:** `tests/e2e/README.md`, outside the allowlist. One paragraph documents the lookup-first order and the deployment's-own-address rule for `E2E_REPORT_PASSWORD`. `run-record.ts` is unchanged: guards.ts reads the new field through its own type.
+
+**Checks** (local, Windows, Node v24.15.0, pnpm 10.34.5):
+
+- `pnpm typecheck`, `pnpm lint`, `pnpm exec prettier --check --end-of-line auto .` and `git diff --check` pass.
+- `pnpm run test:unit`: 243 tests, 243 pass (240 before, plus §12).
+- `pnpm test:e2e:list`: 171 tests in 52 files; WB-017…WB-024 still listed (12 entries).
+- `pnpm build` passes.
+
+**Not run:** the Preview e2e. It needs a W2 Preview with the owner's fixtures and `E2E_REPORT_PASSWORD`. To run the report lines, set `VERCEL_TOKEN` and `VERCEL_PROJECT_ID`, and set `PLAYWRIGHT_BASE_URL` to the deployment's own `…vercel.app` address, not the branch alias.
