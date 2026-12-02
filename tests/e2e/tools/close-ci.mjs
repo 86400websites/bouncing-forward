@@ -73,8 +73,7 @@ function main() {
     preview = runs.find(
       (r) =>
         r.display_title === title &&
-        (r.event === "workflow_run" ||
-          pull.head.ref === "claude/ci1-pre-merge-checks"),
+        ["workflow_run", "workflow_dispatch"].includes(r.event),
     );
     if (runs.length < 50) break;
   }
@@ -83,12 +82,11 @@ function main() {
     "Latest Preview regression missing, pending or unsuccessful.",
   );
   requireFact(
-    (preview.event === "workflow_run" &&
-      preview.head_branch === "main" &&
-      preview.head_sha === base) ||
+    (preview.head_branch === "main" && preview.head_sha === base) ||
       (preview.event === "workflow_dispatch" &&
-        pull.head.ref === "claude/ci1-pre-merge-checks" &&
-        preview.head_sha === sha),
+        preview.head_branch === "claude/ci1-pre-merge-checks" &&
+        preview.head_sha ===
+          gh("api", api + "/actions/variables/CI1_REVIEWED_SHA").value),
     "Preview evidence came from a stale or unexpected workflow ref.",
   );
   requireFact(

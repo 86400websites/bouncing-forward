@@ -313,7 +313,35 @@ setup(
 
     if (process.env.CI_PREVIEW_REGRESSION === "1") {
       expect(target.mode).toBe("preview");
+      expect(health.stripeMode, "CI_STRIPE_TEST_WIRING").toBe("test");
+      expect(
+        health.stripePriceConfigured && health.webhookSecretConfigured,
+        "CI_STRIPE_TEST_WIRING",
+      ).toBe(true);
+      expect(health.mailchimpConfigured, "CI_MAILCHIMP_WIRING").toBe(true);
       const callback = stripeCallbackOrigin(target);
+      const delivery = await request.get(callback + "/api/health", {
+        headers: target.bypassSecret
+          ? { "x-vercel-protection-bypass": target.bypassSecret }
+          : {},
+        maxRedirects: 0,
+      });
+      expect(delivery.status(), "CI_GATE_BRANCH").toBe(200);
+      const receiver = (await delivery.json()) as Health;
+      expect(
+        receiver.environment === "preview" &&
+          receiver.branch === "claude/t1-gate-suite" &&
+          PRODUCTION_HOSTS.includes(
+            (receiver.productionUrl ?? "").toLowerCase(),
+          ) &&
+          receiver.stripeMode === "test" &&
+          receiver.webhookSecretConfigured === true &&
+          receiver.supabaseProjectRef === TEST_SUPABASE_REF &&
+          [TEST_SUPABASE_REF, "opaque"].includes(
+            receiver.privilegedSupabaseRef ?? "",
+          ),
+        "CI_GATE_BRANCH",
+      ).toBe(true);
       const endpoints = await listTestWebhookEndpoints(target);
       const ours = endpoints.filter(
         (e) =>
@@ -327,7 +355,7 @@ setup(
       );
       expect(
         ours.map((e) => [e.origin, e.livemode]),
-        "Stripe TEST must deliver checkout only to the verified Bouncing Forward CI callback.",
+        "CI_STRIPE_DESTINATION: Stripe TEST must deliver Bouncing Forward checkout to the existing gate branch.",
       ).toEqual([[callback, false]]);
     }
     writeRecord(record);

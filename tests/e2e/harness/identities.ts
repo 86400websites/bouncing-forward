@@ -40,6 +40,7 @@ export const RUN_SCOPED_IDENTITY_KINDS = [
   "reset",
   "unknown",
   "buyer-b",
+  "buyer-candidate",
   "buyer-visitor",
   "buyer-foreign",
   "buyer-paymentlink",

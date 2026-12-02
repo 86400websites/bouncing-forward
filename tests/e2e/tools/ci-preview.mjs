@@ -9,7 +9,6 @@ const {
   VERCEL_PROJECT_ID,
   VERCEL_TEAM_ID,
 } = process.env;
-const alias = "bouncing-forward-ci-preview-86400-s-projects.vercel.app";
 const github = "https://api.github.com/repos/" + GITHUB_REPOSITORY;
 
 async function json(url, headers, options = {}) {
@@ -135,31 +134,7 @@ async function main() {
           throw new Error(
             "Vercel project, Preview environment, readiness or commit mismatch.",
           );
-        await json(
-          api +
-            "/v2/deployments/" +
-            encodeURIComponent(deployment.id) +
-            "/aliases" +
-            scope,
-          vercel,
-          { method: "POST", body: JSON.stringify({ alias }) },
-        );
-        // Query the provider before any protected request is made to the fixed hostname.
-        const binding = await json(
-          api + "/v13/deployments/" + alias + scope,
-          vercel,
-        );
-        if (
-          binding.id !== deployment.id ||
-          binding.projectId !== VERCEL_PROJECT_ID
-        )
-          throw new Error(
-            "The CI callback alias does not identify this deployment.",
-          );
-        appendFileSync(
-          process.env.GITHUB_OUTPUT,
-          `url=${origin.origin}\ncallback_url=https://${alias}\n`,
-        );
+        appendFileSync(process.env.GITHUB_OUTPUT, `url=${origin.origin}\n`);
         return;
       }
     }

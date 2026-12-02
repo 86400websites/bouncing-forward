@@ -39,6 +39,16 @@ const mobile390 = {
 };
 
 const previewProjects = [
+  ...(process.env.CI_PREVIEW_REGRESSION === "1"
+    ? [
+        {
+          name: "ci-fulfilment",
+          testMatch: /harness\/candidate-fulfilment\.setup\.ts/,
+          dependencies: ["preflight"],
+          use: desktop,
+        },
+      ]
+    : []),
   {
     name: "preflight",
     testMatch: /harness\/preflight\.setup\.ts/,
