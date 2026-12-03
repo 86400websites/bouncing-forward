@@ -1,6 +1,6 @@
 # Codex review brief — W3-webinar-manager
 
-**Dispatch state: round 5, ready for independent review (3 December 2026).** The factual fields below were recorded by the builder from the PR; this brief carries no verdict. Round 4's returned record (REQUEST CHANGES at `708da01`) and the builder's response are at the end, after round 3's.
+**Review state: approved in round 5 (Codex, 3 December 2026).** The factual fields below were recorded by the builder from the PR at round 5's dispatch. Round 5's returned record (APPROVE at `f26088d`, no new findings; round 4's Should-fix stays deferred) is at the end, after round 4's record and the builder's response.
 
 ## Review target
 
@@ -229,3 +229,23 @@ The Blocking finding was confirmed against the code (Codex's copy counted as cur
 2. **Should-fix, deferred: concurrent Prepare actions can create duplicate drafts.** Deferred as Codex allowed: the owner runs one Prepare at a time until it is fixed. If two do race, Schedule refuses the duplicates and nothing is sent; the owner deletes the extra draft in Mailchimp.
 
 `f26088d` merges W2's round-5 head `52a682e` (W1's round-4 fix and W2's matching test change), with no conflict.
+
+## Round 5 — APPROVE at `f26088d` (Codex, 3 December 2026)
+
+The returned record, verbatim as the owner pasted it (the reviewer's link labels included):
+
+No new findings. The round‑4 hidden-button defect is fixed. The concurrent-Prepare Should-fix remains deferred under the owner’s one-Prepare-at-a-time decision.
+
+Range and scope. GitHub’s PR head matched 7528a22ecfed3cd93fec53c62cc724a81a0709e2. Its sole later commit changed exactly the W3 review brief, docs/PROJECT-STATUS.md and docs/ROADMAP.md, as authorized. I reviewed 708da01..f26088d, concentrating on the email comparator, its manager/mail tests and the sprint record, and accounted for the inherited W1 adapter and W2 test-fake changes. Pinned brief
+
+Fix verified. The comparator now checks each element and its attributes in document order, together with the surrounding words, style rules and Outlook comments. The email 04 regression changes the join CTA to display:none while retaining its URL, words and Outlook button. Status identifies the changed draft, Schedule refuses before writing, and Prepare repairs the affected email. A separate test confirms that supported formatting-only changes remain acceptable. Actual provider reformatting remains unobserved; a difference beyond the accepted formatting changes blocks scheduling. Comparator fix and tests
+
+Deferred Should-fix. Two simultaneous Prepare actions can still create duplicate drafts. The owner will run one Prepare at a time until the operations are serialized across server instances. This remains an operational constraint of this approval.
+
+Checks and evidence. On the detached reviewed head, typecheck, lint, Windows-adjusted Prettier, range git diff --check, both focused Node suites, the full unit suite, generated-template check, production build and Playwright discovery passed. Manager/mail passed 149/149 and campaign/report passed 246/246. The full suite passed 413/413 with zero skips. Discovery listed 173 tests in 52 files; the proposed WB‑025–032 lines still have no browser entries. GitHub confirmed successful Code Check and Preview deployment 8255615184. The stacked regression stopped at the expected main-target lookup. Manager-mode browser behavior and the first real Prepare remain unverified. No provider operation or database change was performed during review. Code Check · Stacked regression · Preview
+
+APPROVE — review base 52a682ea098a14d4bbf5c6a117568133db554ae1 · reviewed head f26088d9d011700e7aeda4c0266a765da2341c80
+
+### Builder's response
+
+No new findings, so no change. The deferred Should-fix stays an operating rule until it is fixed: one Prepare at a time, in one browser tab. Serialising Prepare across server instances is recorded as a follow-up. After #58 merged (main `f4343af`), this branch merged main. That brings only the docs-only commits that recorded round 5 in W1's and W2's briefs. The PR was then retargeted to main, so CI1's main-target Preview regression runs for W3 for the first time. The owner applied 004 to PROD on 3 December 2026, and the builder verified it read-only: its 8 functions and 2 tables match TEST's proven objects and the reviewed file, no right is left to `anon`, `authenticated` or `PUBLIC`, RLS is on with no policies, and the single "current" row exists, switched off. Manager mode in a browser and the first real Prepare are part of the owner's end-to-end test on the live site on 3 December 2026; the Fri 4 Dec test webinar is postponed. This commit appends this record, updates the brief's status line, and marks W1–W3 approved and merged in `docs/PROJECT-STATUS.md` and `docs/ROADMAP.md`; the reviewed head stays `f26088d`.

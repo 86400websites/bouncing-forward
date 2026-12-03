@@ -1,6 +1,50 @@
 # Bouncing Forward — Project Status
 
-_Last updated: 3 December 2026 (independent review round 5, a narrow check of round 4's fixes, ready for PRs #56, #58 and #60; sprint W3 — webinar manager, built, PR #60; sprint W2 — webinar report, built, PR #58; sprint W1 — webinar journey, PR #56)._
+_Last updated: 3 December 2026 (W1, W2 and W3 approved by Codex in round 5 and merged: #56 and #58 merged, #60 merged after this commit; 003 and 004 applied to PROD and verified read-only; the owner's end-to-end test on the live site the same evening)._
+
+## W1, W2 and W3 — approved and merged (3 Dec)
+
+- Codex round 5, 3 Dec (a narrow check of round 4's fixes): **APPROVE** on
+  all three, no new findings: W1 at `52fe6cf`, W2 at `52a682e`, W3 at
+  `f26088d`. The returned records are at the end of the three review briefs
+  (`docs/code-reviews/W1…W3-*.md`). W3's Should-fix (two Prepares at once can
+  create duplicate drafts) stays deferred: the owner runs one Prepare at a
+  time, in one browser tab, until Prepare is serialised across server
+  instances.
+- Merged by the owner with merge commits, each after `close-ci` printed CI
+  PASS at its PR head: #56 (W1) as `d875722`; #58 (W2) as `f4343af`,
+  after it merged main and was retargeted to main (its first main-target
+  Preview regression passed: run 47131858104); #60 (W3) the same way,
+  after this commit.
+- PROD database: the owner applied `003_webinar_report` and
+  `004_webinar_manager` in the PROD SQL Editor on 3 Dec, from the reviewed
+  files, in one paste. Verified read-only the same day: the 18 objects (4
+  tables, 1 sequence, 13 functions) match TEST's proven ones and the reviewed
+  files (function bodies compared without carriage returns); no right is left
+  to `anon`, `authenticated` or `PUBLIC`; RLS is on with no policies; the
+  only policy in `public` is still "own entitlements readable"; the
+  manager's single row exists, switched off; every table is empty.
+- Live site after #56: `/api/health` reports production on the PROD
+  database at `d875722`; `/conversation` answers 404 (dormant), as expected
+  with `BF_WEBINAR_STARTS_AT` unset.
+- The Fri 4 Dec 08:00 SAST test webinar is postponed (owner, 3 Dec). Instead
+  the owner runs an end-to-end test on the live site the same evening,
+  through the Webinar Manager: a new webinar with the owner's own Zoom
+  meeting, sign-ups through the tracked links with several addresses
+  (including a repeat sign-up and an address already on the newsletter list:
+  the first real Mailchimp PATCH), the reminders and post-webinar emails,
+  the report, then the reset for the next webinar.
+- Owner risks for that test: whether Mailchimp keeps each draft's HTML
+  exactly as sent is unverified (the first real Prepare shows it; if every
+  email is reported changed, Schedule refuses and nothing is sent), and no
+  real answer to a PATCH has been seen yet.
+- Still open with the owner: the PROPOSED words and W2's GO question listed
+  in the round-4 section below, and W3's round-4 Prepare wording (round-5
+  section below).
+- Follow-ups recorded, not done: serialise Prepare across server instances
+  (W3's deferred Should-fix); the ops tool's live self-test guard still
+  allows only PUT (W1's round-4 residual); the `</head>` launch-check fix
+  (W1's round-3 residual, fails closed).
 
 ## Independent review of #56, #58 and #60 — round 5 (3 Dec)
 
