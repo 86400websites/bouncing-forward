@@ -260,8 +260,11 @@ test("signed buyer webhook keeps access granted on tag failure and succeeds on r
   const grants = new Map();
   let failTag = true;
   let tagAttempts = 0;
-  const mailchimp = load("lib/mailchimp.ts", {}, async (url) => {
+  const mailchimp = load("lib/mailchimp.ts", {}, async (url, init) => {
     if (url.endsWith("/tags")) {
+      assert.deepEqual(JSON.parse(init.body).tags, [
+        { name: "premium", status: "active" },
+      ]);
       tagAttempts++;
       assert.equal(
         grants.size,

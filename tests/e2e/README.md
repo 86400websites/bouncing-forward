@@ -52,6 +52,7 @@ moved to another deployment, so they refuse it and name the address to use.
 | `E2E_LEGACY_ACCESS_CODE`                                                              | one legacy access code for the shared-code lines (shared with Production by owner decision); never printed                                                                                         | `.env.e2e.local` / GitHub Actions secrets |
 | `E2E_MAILCHIMP_API_KEY` / `E2E_MAILCHIMP_AUDIENCE_ID` / `E2E_MAILCHIMP_SERVER_PREFIX` | read-back and cleanup of the test identity in the shared audience (owner decision); server prefix only if needed                                                                                   | `.env.e2e.local` / GitHub Actions secrets |
 | `E2E_REPORT_PASSWORD`                                                                 | the Preview's `BF_REPORT_PASSWORD`, for the webinar-report lines that sign in to `/report` (TEST-backed Preview only; sent only after the preflight confirmed the deployment through Vercel's API) | `.env.e2e.local` / GitHub Actions secrets |
+| `E2E_REPORT_RESET_RESERVED`                                                           | `<EVENT.id>@<first 7 of PLAYWRIGHT_EXPECTED_SHA>` lets one run of WB-023's clearing proof delete in the shared TEST report store ("Running the gate again later"); unset, it is skipped (unproven) | shell, for one run only                   |
 | `MORNING_TEST_EMAIL` / `MORNING_TEST_PASSWORD`                                        | dedicated least-privilege Production login for the approved morning check only                                                                                                                     | GitHub Actions secrets                    |
 | `PRODUCTION_URL`                                                                      | morning-check target — must be exactly `https://www.bouncing-forward.com`                                                                                                                          | GitHub Actions variable                   |
 | `E2E_KEEP_TEST_USERS`                                                                 | optional switch (`1`): the `cleanup` project keeps the run's throwaway TEST users for manual evidence (MN-004 / MN-008); remove them later with `--project=cleanup`                                | shell, for one run only                   |
@@ -192,6 +193,28 @@ branch `claude/t1-gate-suite`** —
   because Stripe delivers webhooks only to the gate address. To run the
   payment lines on another Preview, point the Stripe sandbox destination at
   that Preview for the duration and back again afterwards.
+- **The webinar report's numbers** (W2): on a Preview where WB-017 runs
+  (campaign open, counting on), each run adds eight visits to this
+  webinar's numbers in the TEST store, and the `cleanup` project leaves
+  them. They stay until "Start again" clears them: by hand on the
+  Preview's `/report`, or by WB-023's clearing proof on a run that reserves
+  the store. To reserve a run: if `/report` shows any visits or sign-ups for
+  this webinar, clear them by hand at least 15 minutes before the run (that
+  sign-in and reset count against the report's 10 password attempts per 15
+  minutes from one connection). Then set
+  `E2E_REPORT_RESET_RESERVED` in the shell for that run only — the
+  webinar's id, `@` and the first 7 characters of `PLAYWRIGHT_EXPECTED_SHA`,
+  for example `webinar-2026-12-04@0123abc` — and unset it afterwards. Do so
+  only while nobody else uses this webinar's numbers in TEST: every Preview
+  shares them, and the harness cannot check that. Unset or another value,
+  or with the campaign not open with counting on, the clearing proof is
+  skipped (unproven) and nothing is deleted. When the period's counts
+  differ from what this run stored, it is skipped (unproven) before its
+  next real reset, and nothing more is deleted (if it stops at the
+  repeat's check, only the clear, of this run's counted rows, deleted
+  anything). It cannot tell
+  another rehearsal's rows from its own when the counts match; the
+  reservation vouches for that.
 - Nothing else needs re-creating between runs: the fixture accounts, the
   bypass secret and the local variables stay; the `cleanup` project removes
   the run's throwaway data.

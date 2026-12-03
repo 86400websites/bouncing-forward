@@ -954,8 +954,8 @@ export async function newDeviceContext(
 /**
  * The visits this worker saw stored — each 204 from the arrival address, by
  * the key the page sent — since its last "start again". Memory only. WB-023
- * sends a real reset only while a period holds exactly these
- * (resetOwnershipRefusal, guards.ts). Playwright starts a new worker after a
+ * sends a real reset only while a period's counts match these, row by row
+ * (resetOwnershipRefusal, guards.ts; ownership rests on the reservation). Playwright starts a new worker after a
  * failed test, which empties it; WB-023 then leaves the period alone.
  */
 const visitsStored = new Map<string, number>();

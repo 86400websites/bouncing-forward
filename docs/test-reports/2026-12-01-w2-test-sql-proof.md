@@ -72,6 +72,50 @@ literals were typed `::text` and the full run above passed.
 - Cleanup removed the one committed proof row. Afterwards both report tables
   held 0 rows and `entitlements` was unchanged (1 row).
 
+## Addendum, 2 December 2026 (19:25 UTC): the applied version and a rolled-back rollback rehearsal
+
+Added after the independent review (Codex, round 2). It noted that this record did not
+establish the applied file version, a rehearsed rollback or two overlapping sessions.
+Everything below ran through the `supabase-dev` MCP on TEST only.
+
+- **Applied version.** The reviewed file is Git blob
+  `6deac1d3332ff1a3d5791bdaf0aaae9396820c22`, unchanged since. Each of the five
+  stored function bodies equals that blob's body byte for byte, apart from line
+  endings: the MD5 of each body written with CRLF line endings equals the MD5 of
+  the stored `prosrc` (5 of 5). The file was pasted from a Windows checkout, so the
+  stored bodies carry CRLF. PostgreSQL reads `\r` (carriage return) as whitespace, and no string
+  literal in these bodies spans a line, so the behaviour is identical. Anyone
+  comparing hashes on PROD should strip carriage returns first
+  (`md5(replace(prosrc, chr(13), ''))` against the file's LF body).
+- **Rollback rehearsal (P9), rolled back.** One `do` block ran three steps.
+  - It ran the committed down file's statements (without its `begin`, `commit` and
+    `notify`). Then it checked that nothing named `webinar_report%` remained: 0
+    functions and 0 relations. Every drop succeeded without CASCADE, so nothing
+    else depends on these objects.
+  - It ran the whole up file again, then checked:
+    - 5 functions, and their bodies equal the file's;
+    - none is SECURITY DEFINER or has another `search_path`;
+    - RLS is on for both tables, with 0 policies;
+    - `anon` and `authenticated` have no table right, no EXECUTE and no sequence
+      usage;
+    - `service_role` has EXECUTE on all 5.
+  - It then raised an exception carrying those results, so PostgreSQL rolled the
+    whole block back.
+
+  It was rolled back rather than committed because the stamp sequence must never
+  be reset (its own comment says so). A committed down and up would restart it.
+  Afterwards TEST was unchanged: the original CRLF bodies, `webinar_report_stamp`
+  at 5425, and both tables still empty. A committed P9 remains optional and needs
+  the owner's approval.
+
+- **Not demonstrated: two overlapping sessions.** The MCP runs one call at a time.
+  The design rests on the advisory lock in the bodies above:
+  - every writer takes the campaign's shared lock;
+  - a reset takes the exclusive lock, then reads a fresh marker, so it cannot
+    overlap a writer of the same campaign.
+
+  The committed-data check above shows the stale refusal in sequence only.
+
 ## The proof script
 
 ```sql

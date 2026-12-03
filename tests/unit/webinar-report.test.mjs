@@ -6771,7 +6771,7 @@ test("§12 report password: sent only to the deployment's own address, after the
   }
 });
 
-test("§12 start again: a real reset only for a period whose every row this run stored", () => {
+test("§12 start again: a real reset only for a period whose counts match, row by row, what this run stored", () => {
   const rows = (counts = {}) =>
     Object.fromEntries(E2E_ROWS.map((key) => [key, counts[key] ?? 0]));
   const refusal = (marker, shown, stored) =>
@@ -6858,16 +6858,24 @@ test("§12 static: the preflight reads Vercel's record before its first request 
   );
 
   const spec = codeOnly("../tests/e2e/features/webinar-report/report.spec.ts");
-  const resets = [...spec.matchAll(/await submitReset\(\)/g)].map(
-    (m) => m.index,
-  );
-  assert.equal(resets.length, 2, "the stale case and the reset");
+  // The real resets: the stale case and the clear through the page's form,
+  // then the repeat, which re-sends the cleared page's own marker. (Every
+  // use of the reset's address, file-wide, is listed in the round-3 second
+  // check below.)
+  const resets = [
+    ...spec.matchAll(
+      /await submitReset\(\w+\)|postReportForm\(\s*session,\s*RESET_PATH,\s*\{\s*password,/g,
+    ),
+  ].map((m) => m.index);
+  assert.equal(resets.length, 3, "the stale case, the clear and the repeat");
+  let previous = spec.indexOf("const requireOwnPeriod =");
+  assert.ok(previous > 0, "the ownership guard");
   for (const at of resets) {
-    const step = spec.lastIndexOf("test.step(", at);
     assert.ok(
-      spec.slice(step, at).includes("if (!periodIsOurs("),
-      "a real reset only for a period this run stored",
+      spec.lastIndexOf("requireOwnPeriod(", at) > previous,
+      "the ownership check runs again before each real reset",
     );
+    previous = at;
   }
   const submit = spec.slice(spec.indexOf("const submitReset = async"));
   assert.ok(
@@ -6876,16 +6884,620 @@ test("§12 static: the preflight reads Vercel's record before its first request 
     "the start-again page is checked before the password is typed",
   );
   assert.equal(
-    spec.split("RESET_PATH, fields").length - 1,
+    spec.split("marker: toClear.marker").length - 1,
     1,
-    "the first page's own marker is sent once, by the repeat",
+    "the cleared page's own marker is sent once more, by the repeat",
   );
-  const repeat = spec.indexOf("RESET_PATH, fields");
+});
+
+test("§12 Codex W2 round 3 #1: a real reset only on a report store reserved for this webinar and this run's commit — E2E_REPORT_RESET_RESERVED set to exactly its id, “@” and the commit's first 7 characters", () => {
+  const id = EVENT.id;
+  const sha = "0123abcdef".repeat(4);
+  const value = `${id}@0123abc`;
+  const refusal = (setting, eventId = id, expectedSha = sha) =>
+    guards.resetReservationRefusal(setting, eventId, expectedSha);
+  const notNamed = (eventId = id, commit = "0123abc") =>
+    `E2E_REPORT_RESET_RESERVED does not name this webinar and this run's commit (${eventId}@${commit}), so the report store is not reserved for this run`;
+  assert.equal(guards.RESET_RESERVED_VARIABLE, "E2E_REPORT_RESET_RESERVED");
+
+  // Reserved: exactly the webinar's id, "@" and the commit's first 7
+  // characters, trimmed like every harness setting; the commit's letters
+  // may be in either case, in the setting or in the expected commit.
+  for (const setting of [
+    value,
+    `  ${value}  `,
+    `\t${value}\r\n`,
+    `${id}@0123ABC`,
+  ]) {
+    assert.equal(refusal(setting), null, JSON.stringify(setting));
+  }
+  assert.equal(refusal(value, id, sha.toUpperCase()), null);
+  // Unset or blank: not reserved.
+  for (const setting of [undefined, "", "   ", "\n"]) {
+    assert.equal(
+      refusal(setting),
+      "E2E_REPORT_RESET_RESERVED is not set, so the report store is not reserved for this run",
+      JSON.stringify(setting),
+    );
+  }
+  // A bare switch, the webinar's id alone (round 3's first form, which a
+  // value left in a shell or a file kept armed for the whole campaign),
+  // another webinar or commit, a longer or shorter commit, or a near miss
+  // never counts.
+  for (const setting of [
+    "1",
+    "true",
+    "yes",
+    "on",
+    id,
+    `${id}@`,
+    "@0123abc",
+    "0123abc",
+    "webinar-2026-11-05@0123abc",
+    "webinar-2027-01-27@0123abc",
+    `${id}@0123abd`,
+    `${id}@0123ab`,
+    `${id}@0123abcd`,
+    `${id}@${sha}`,
+    `${id.toUpperCase()}@0123abc`,
+    `${id} @0123abc`,
+    `${id}@ 0123abc`,
+    `${id}@@0123abc`,
+    `${id}@0123abc@0123abc`,
+    `x${id}@0123abc`,
+    `${id}x@0123abc`,
+    `${value},${value}`,
+  ]) {
+    assert.equal(refusal(setting), notNamed(), JSON.stringify(setting));
+  }
+  // The value is never quoted back; the refusal names the value that counts.
+  assert.ok(!refusal("launch-gate-not-this@0123abc").includes("launch-gate"));
+  // No expected commit (no Preview run has none): nothing can be reserved.
+  for (const expectedSha of [
+    null,
+    "",
+    "0123abc",
+    "g".repeat(40),
+    sha.slice(1),
+  ]) {
+    assert.equal(
+      refusal(value, id, expectedSha),
+      "this run has no expected commit (PLAYWRIGHT_EXPECTED_SHA), so the report store cannot be reserved for it",
+      JSON.stringify(expectedSha),
+    );
+  }
+  // The webinar and the commit are the caller's, not ones the guard knows:
+  // a setting left over from an earlier push or an earlier webinar is
+  // refused for the next one, and the next one's own setting is accepted. A
+  // guard that compared the setting with a fixed id or commit would pass
+  // every case above.
+  const nextSha = "fedcba9876".repeat(4);
+  assert.equal(refusal(value, id, nextSha), notNamed(id, "fedcba9"));
+  assert.equal(refusal(`${id}@fedcba9`, id, nextSha), null);
+  const later = "webinar-2027-01-27";
+  const leftover = refusal(value, later);
+  assert.equal(leftover, notNamed(later));
+  assert.ok(!leftover.includes(id), "never quoted back");
+  assert.equal(refusal(`${later}@0123abc`, later), null);
+
+  // Codex's sequence: this worker stored one LinkedIn visit, an operator
+  // cleared the period, then another rehearsal stored one LinkedIn visit.
+  // The counts match, so the ownership check alone accepts rows this run
+  // never stored...
+  const rows = (counts = {}) =>
+    Object.fromEntries(E2E_ROWS.map((key) => [key, counts[key] ?? 0]));
+  assert.equal(
+    guards.resetOwnershipRefusal(
+      { marker: "9001.1.0.0", visits: rows({ linkedin: 1 }) },
+      { linkedin: 1 },
+    ),
+    null,
+  );
+  // ...so on a shared store, with no reservation, nothing is sent.
+  assert.notEqual(refusal(undefined), null);
+});
+
+test("§12 Codex W2 round 3 #1 and #2 (static): WB-023's refusals never send a real reset; its clearing proof is a test of its own, checks the reservation before it signs in and the ownership guard before each real reset, and is skipped — never passed — when either refuses", () => {
+  const spec = codeOnly("../tests/e2e/features/webinar-report/report.spec.ts");
+  // The file's tests in the order they run; each title starts with its ID.
+  const starts = [...spec.matchAll(/\btest\(\s*"(WB-\d{3}) /g)].map((m) => ({
+    id: m[1],
+    at: m.index,
+  }));
+  assert.deepEqual(
+    starts.map((s) => s.id),
+    ["WB-022", "WB-023", "WB-023", "WB-021"],
+    "WB-023's refusals, then its clearing proof, both before WB-021's limit probe",
+  );
+  const body = (i) => spec.slice(starts[i].at, starts[i + 1].at);
+  const refusals = body(1);
+  const proof = body(2);
+
+  // The refusals: every reset they post carries the empty period's marker.
+  assert.ok(!refusals.includes("submitReset"), "no reset through the form");
+  assert.ok(refusals.includes("marker: EMPTY_PERIOD_MARKER"));
+  assert.ok(refusals.includes("marker: refusal.marker"), "the unticked one");
+  const posts = [
+    ...refusals.matchAll(/postReportForm\(\s*\w+,\s*RESET_PATH,\s*([^,)]+)/g),
+  ].map((m) => m[1].trim());
+  assert.equal(
+    posts.length,
+    5,
+    "without a session, from another site's page (twice), without the tick, a wrong password",
+  );
+  for (const fields of posts) {
+    assert.match(fields, /^(?:refusal|unticked|\{\s*\.\.\.refusal\b)/, fields);
+  }
+  // The page's own form too. Its hidden marker is the period shown, and only
+  // the browser's required tick stops its button sending it, so the refusals
+  // overwrite that field with the empty period's marker, and check that it
+  // took, before anything on the page can submit the form (a click, Enter or
+  // a script), with no new page load in between.
   assert.ok(
-    spec.lastIndexOf("if (!resetDone)", repeat) >
-      spec.lastIndexOf("test.step(", repeat),
-    "the repeat only after this run's own reset",
+    spec.includes(
+      `markerField: () => resetForm().locator('input[type="hidden"][name="marker"]'),`,
+    ),
+    "the hidden marker of the form the page's button submits",
   );
+  assert.match(
+    refusals,
+    /const \{[^}]*\bmarkerField\b[^}]*\} = startAgainPage\(page\);/,
+    "the refusals use that field",
+  );
+  const overwrite =
+    /await markerField\(\)\.evaluate\(\(field, empty\) => \{\s*field\.value = empty;\s*\}, EMPTY_PERIOD_MARKER\);\s*await expect\(markerField\(\), "[^"]*"\)\.toHaveValue\(EMPTY_PERIOD_MARKER\);/.exec(
+      refusals,
+    );
+  assert.ok(overwrite, "the overwrite, and the check that it took");
+  const checked = overwrite.index + overwrite[0].length;
+  const pageSubmits = [
+    ...refusals.matchAll(
+      /\.(?:click|dblclick|tap|press|pressSequentially|type|dispatchEvent|requestSubmit|submit)\(|\bsubmitAndFollow\(/g,
+    ),
+  ].map((m) => m.index);
+  assert.ok(pageSubmits.length > 0, "the page's own button is tried");
+  for (const at of pageSubmits) {
+    assert.ok(at > checked, "an on-page submit comes after the overwrite");
+    assert.doesNotMatch(
+      refusals.slice(overwrite.index, at),
+      /\bpage\.(?:goto|reload|goBack|goForward|setContent)\(|\bopen(?:StartAgain|Period)\(/,
+      "with no new page load in between",
+    );
+  }
+
+  // The clearing proof: the reservation first, before anything is signed in
+  // or sent; an unreserved store skips the test. Which way each guard
+  // decides is pinned, not only that it is there: an inverted or narrowed
+  // check (=== for !==, or "&& a local run") passed this test before the
+  // independent check of the round-3 fix (#1).
+  const reservation = proof.indexOf(
+    "resetReservationRefusal(process.env[RESET_RESERVED_VARIABLE], EVENT.id, target.expectedSha)",
+  );
+  const signIn = proof.indexOf("openSignedInReport(");
+  assert.ok(reservation > 0 && signIn > reservation, "before the sign-in");
+  assert.ok(proof.indexOf("reportPassword(") > reservation);
+  assert.match(
+    proof.slice(0, signIn),
+    /const unreserved = resetReservationRefusal\(process\.env\[RESET_RESERVED_VARIABLE\], EVENT\.id, target\.expectedSha\);\s*if \(unreserved !== null\) \{\s*test\.skip\(true, /,
+    "any reason (not null) skips the test at once, whatever the target",
+  );
+  // Without an open campaign with counting on, the test is skipped before
+  // the sign-in too: a pass always includes the stale case, whose visit
+  // also keeps the period at the clear from being empty.
+  const condition = proof.indexOf(
+    'if (campaignState.state !== "open" || collection.state !== "on") {',
+  );
+  assert.ok(condition > reservation && condition < signIn);
+  assert.match(
+    proof.slice(condition),
+    /^if \(campaignState\.state !== "open" \|\| collection\.state !== "on"\) \{\s*test\.skip\(true, /,
+  );
+  // The ownership guard, on the period shown and this worker's own count:
+  // null (the period's counts are this run's) is its only go-ahead, and any
+  // reason ends in a skip. It never just returns.
+  const guard = proof.slice(
+    proof.indexOf("const requireOwnPeriod ="),
+    proof.indexOf("const opened ="),
+  );
+  assert.match(
+    guard,
+    /^const requireOwnPeriod = \(period, next\) => \{\s*const why = resetOwnershipRefusal\(\{ marker: period\.marker, visits: visitsByRow\(period\.shown\) \}, visitsStoredHere\(\)\);\s*if \(why === null\)\s*return;\s*testInfo\.annotations\.push\(/,
+    "decision 2, and only null goes ahead",
+  );
+  assert.equal(guard.match(/\breturn\b/g)?.length, 1, "one go-ahead only");
+  assert.match(
+    guard,
+    /\btest\.skip\(true, `[^`]*`\);\s*\};\s*$/,
+    "any other answer ends in a skip",
+  );
+  // Nothing else in the clearing proof can end it early or swallow a skip:
+  // its only returns are submitReset's answer and the guard's go-ahead, and
+  // nothing catches.
+  assert.ok(proof.includes("return submitAndFollow(page, target, RESET_PATH,"));
+  assert.equal(proof.match(/\breturn\b/g)?.length, 2, "no other return");
+  assert.doesNotMatch(proof, /\bcatch\b/, "nothing swallows a skip");
+  // Each real reset: guarded since the one before, and no return in its
+  // step before it. (Where each guard and step sit, and that no step can
+  // skip itself, is checked on the parsed spec in the round-3 second check.)
+  const resets = [
+    ...proof.matchAll(
+      /await submitReset\(\w+\)|postReportForm\(\s*session,\s*RESET_PATH,/g,
+    ),
+  ].map((m) => m.index);
+  assert.equal(resets.length, 3, "the stale case, the clear and the repeat");
+  let previous = reservation;
+  for (const at of resets) {
+    assert.ok(proof.lastIndexOf("requireOwnPeriod(", at) > previous);
+    const step = proof.lastIndexOf("test.step(", at);
+    assert.ok(step > previous, "each real reset runs in a step of its own");
+    assert.doesNotMatch(proof.slice(step, at), /\breturn\b/, "no early return");
+    previous = at;
+  }
+});
+
+/**
+ * A spec's code (comments and types removed), parsed. Where a statement sits
+ * — at the top of a test's body, inside an `if`, a loop or a callback —
+ * decides whether it always runs, and a text search cannot see that: the
+ * second independent check of the round-3 fix found guards that a wrapping
+ * `if` made conditional while every text check still passed.
+ */
+const parsedSpec = (path) =>
+  ts.createSourceFile(
+    "spec.js",
+    codeOnly(path),
+    ts.ScriptTarget.ES2022,
+    true,
+    ts.ScriptKind.JS,
+  );
+
+/** A node's code on one line: whitespace collapsed, trailing commas gone. */
+const flat = (node) =>
+  node
+    .getText()
+    .replace(/\s+/g, " ")
+    .replace(/,\s*([}\])])/g, (_, close) => (close === "}" ? " }" : close));
+
+/** Every node under `root`, in source order. */
+function nodesUnder(root) {
+  const found = [];
+  const visit = (node) => {
+    found.push(node);
+    ts.forEachChild(node, visit);
+  };
+  ts.forEachChild(root, visit);
+  return found;
+}
+
+/** The file's top-level `test("<ID> …", …, async (…) => {…})` calls, as "<ID> #<n>". */
+function specTests(file) {
+  const seen = {};
+  return file.statements.flatMap((statement) => {
+    const call = ts.isExpressionStatement(statement)
+      ? statement.expression
+      : null;
+    if (!call || !ts.isCallExpression(call)) return [];
+    if (call.expression.getText() !== "test") return [];
+    const [title, , body] = call.arguments;
+    const id = /^[A-Z]{2}-\d{3}/.exec(
+      title && ts.isStringLiteral(title) ? title.text : "",
+    )?.[0];
+    if (!id || !body || !ts.isArrowFunction(body) || !ts.isBlock(body.body)) {
+      return [];
+    }
+    seen[id] = (seen[id] ?? 0) + 1;
+    return [{ name: `${id} #${seen[id]}`, statement, block: body.body }];
+  });
+}
+
+test("§12 Codex W2 round 3, second independent check #1–#3 (static, parsed): every use of the reset's address is on a fixed list; WB-023's refusals never keep or send the period's own marker; the reservation opens the clearing proof, and each real reset is a step of its own right after its own ownership check, on the period it sends; no step can end silently", () => {
+  const file = parsedSpec(
+    "../tests/e2e/features/webinar-report/report.spec.ts",
+  );
+  const nodes = nodesUnder(file);
+  const tests = specTests(file);
+  const named = (name) => tests.find((t) => t.name === name).block;
+  const placeOf = (node) => {
+    let top = node;
+    while (!ts.isSourceFile(top.parent)) top = top.parent;
+    if (ts.isImportDeclaration(top)) return "import";
+    if (ts.isFunctionDeclaration(top)) return top.name.text;
+    return tests.find((t) => t.statement === top)?.name ?? "elsewhere";
+  };
+  const callsTo = (root, callee) =>
+    nodesUnder(root).filter(
+      (node) => ts.isCallExpression(node) && flat(node.expression) === callee,
+    );
+  const refusals = named("WB-023 #1");
+  const proof = named("WB-023 #2");
+
+  // #1. Every use of the reset's address, file-wide, in the order written,
+  // with its whole call: a new one anywhere (another test posting to it,
+  // with any client) or a changed argument (a refusal given the period's
+  // own marker) fails here. Nothing spells the address out instead.
+  const uses = nodes
+    .filter((node) => ts.isIdentifier(node) && node.text === "RESET_PATH")
+    .map((node) => {
+      let use = node.parent;
+      while (
+        !ts.isCallExpression(use) &&
+        !ts.isTemplateExpression(use) &&
+        !ts.isForOfStatement(use) &&
+        !ts.isImportDeclaration(use)
+      ) {
+        use = use.parent;
+      }
+      return ts.isImportDeclaration(use)
+        ? "import"
+        : `${placeOf(node)}: ${flat(use)}`;
+    });
+  assert.deepEqual(uses, [
+    "import",
+    'startAgainPage: `form[action="${RESET_PATH}"]`',
+    "WB-023 #1: postReportForm(api, RESET_PATH, refusal)",
+    "WB-023 #1: postReportForm(session, RESET_PATH, refusal, { origin: FOREIGN_ORIGIN })",
+    "WB-023 #1: postReportForm(session, RESET_PATH, refusal, { origin: null })",
+    "WB-023 #1: `${target.origin}${RESET_PATH}`",
+    "WB-023 #1: postReportForm(session, RESET_PATH, unticked)",
+    "WB-023 #1: postReportForm(session, RESET_PATH, { ...refusal, password: WRONG_PASSWORD })",
+    "WB-023 #2: submitAndFollow(page, target, RESET_PATH, () => deleteButton().click())",
+    'WB-023 #2: postReportForm(session, RESET_PATH, { password, campaign: toClear.campaign, marker: toClear.marker, confirm: "yes" })',
+    'WB-021 #1: for (const path of [LOGIN_PATH, LOGOUT_PATH, RESET_PATH]) { await expectPlainRefusal(await postReportForm(api, path, { password: WRONG_PASSWORD }, { origin: FOREIGN_ORIGIN }), 403, "responses.forbidden", `POST ${path} from another site\'s page`); }',
+  ]);
+  assert.doesNotMatch(
+    codeOnly("../tests/e2e/features/webinar-report/report.spec.ts"),
+    /\/reset\b/,
+    "the reset's address is never spelled out",
+  );
+  // The page's own form is pressed only twice: by the refusals, once its
+  // marker is the empty period's (the round-3 test above), and by
+  // submitReset. Its tick, password box and button are found only there.
+  assert.deepEqual(callsTo(file, "deleteButton").map(placeOf), [
+    "WB-023 #1",
+    "WB-023 #2",
+  ]);
+  assert.deepEqual(callsTo(file, "startAgainPage").map(placeOf), [
+    "WB-023 #1",
+    "WB-023 #2",
+  ]);
+  for (const key of [
+    "startAgain.submit",
+    "startAgain.confirm",
+    "startAgain.password",
+  ]) {
+    const where = nodes
+      .filter((node) => ts.isStringLiteral(node) && node.text === key)
+      .map(placeOf);
+    assert.deepEqual(where, ["startAgainPage"], key);
+  }
+
+  // #1. The refusals keep only the page's campaign, and their one reset
+  // object carries the empty period's marker. No other marker can be read,
+  // built or put in: "marker" appears only as a field set to that marker or
+  // to refusal.marker, nothing is assigned but the page field's
+  // overwrite, and nothing names "marker" in a string or merges objects.
+  const refusalTop = refusals.statements.map(flat);
+  assert.ok(
+    refusalTop.includes(
+      "const { campaign } = await openStartAgain(await readReportNumbers(page));",
+    ),
+    "only the campaign is kept from the confirmation page",
+  );
+  assert.ok(
+    refusalTop.includes(
+      'const refusal = { password, campaign, marker: EMPTY_PERIOD_MARKER, confirm: "yes" };',
+    ),
+  );
+  assert.equal(callsTo(refusals, "openStartAgain").length, 1);
+  const inRefusals = nodesUnder(refusals);
+  for (const node of inRefusals) {
+    if (ts.isIdentifier(node) && node.text === "marker") {
+      const parent = node.parent;
+      const field = ts.isPropertyAssignment(parent) && parent.name === node;
+      const copied =
+        ts.isPropertyAccessExpression(parent) &&
+        flat(parent) === "refusal.marker" &&
+        ts.isPropertyAssignment(parent.parent) &&
+        parent.parent.initializer === parent;
+      assert.ok(field || copied, `marker in ${flat(parent)}`);
+      if (field) {
+        assert.ok(
+          ["EMPTY_PERIOD_MARKER", "refusal.marker"].includes(
+            flat(parent.initializer),
+          ),
+          flat(parent),
+        );
+      }
+    }
+    if (ts.isStringLiteralLike(node)) {
+      assert.notEqual(node.text, "marker", "no field named in a string");
+    }
+    if (ts.isIdentifier(node)) {
+      assert.ok(!["Object", "Reflect"].includes(node.text), node.text);
+    }
+  }
+  const assigned = inRefusals.filter(
+    (node) =>
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment,
+  );
+  assert.deepEqual(assigned.map(flat), ["field.value = empty"]);
+
+  // #2. The clearing proof opens with the reservation, at the top of its
+  // body, after only the timeout and the Preview check: no condition can
+  // wrap it, and any reason skips the test at once.
+  assert.deepEqual(proof.statements.slice(0, 3).map(flat), [
+    "test.setTimeout(240_000);",
+    'requireTestDbTarget(target, "WB-023");',
+    "const unreserved = resetReservationRefusal(process.env[RESET_RESERVED_VARIABLE], EVENT.id, target.expectedSha);",
+  ]);
+  assert.match(
+    flat(proof.statements[3]),
+    /^if \(unreserved !== null\) \{ test\.skip\(true, `[^`]*`\); \}$/,
+  );
+  // submitReset sends only the period it is given: the form must still carry
+  // that period's marker before anything is ticked, typed or clicked, so a
+  // reload or another page between the guard and the click fails there.
+  const proofTop = proof.statements.map(flat);
+  assert.ok(
+    proofTop.includes(
+      "const { openPeriod, markerField, confirmBox, passwordBox, deleteButton, notice } = startAgainPage(page);",
+    ),
+  );
+  assert.equal(
+    proofTop.filter((s) => /^const submitReset = /.test(s)).length,
+    1,
+  );
+  assert.match(
+    proofTop.find((s) => /^const submitReset = /.test(s)),
+    /^const submitReset = async \(period\) => \{ expectOnTarget\(page, target, "the start-again form"\); expect\(await markerField\(\)\.inputValue\(\), "[^"]*"\)\.toBe\(period\.marker\); await confirmBox\(\)\.check\(\); await fillQuietly\(passwordBox\(\), password, "report password"\); return submitAndFollow\(page, target, RESET_PATH, \(\) => deleteButton\(\)\.click\(\)\); \};$/,
+  );
+  // Each real reset is a step of its own at the top of the proof's body,
+  // sent by a statement at the top of the step, right after a statement of
+  // its own that runs the ownership check on the very period it sends: a
+  // check made conditional, moved, or run on another period fails here.
+  const guards = proof.statements.filter(
+    (s) =>
+      ts.isExpressionStatement(s) &&
+      ts.isCallExpression(s.expression) &&
+      flat(s.expression.expression) === "requireOwnPeriod",
+  );
+  assert.equal(guards.length, 3, "three checks, each a statement of its own");
+  assert.equal(callsTo(proof, "requireOwnPeriod").length, 3, "and no other");
+  const sends = proof.statements.flatMap((statement, at) =>
+    nodesUnder(statement)
+      .filter(
+        (node) =>
+          ts.isCallExpression(node) &&
+          (flat(node.expression) === "submitReset" ||
+            (flat(node.expression) === "postReportForm" &&
+              flat(node.arguments[1]) === "RESET_PATH")),
+      )
+      .map((node) => ({ node, at })),
+  );
+  assert.deepEqual(
+    sends.map(({ node }) => flat(node).slice(0, 34)),
+    [
+      "submitReset(opened)",
+      "submitReset(toClear)",
+      "postReportForm(session, RESET_PATH",
+    ],
+    "the stale case, the clear and the repeat",
+  );
+  for (const { node, at } of sends) {
+    const step = proof.statements[at];
+    const stepCall =
+      ts.isExpressionStatement(step) &&
+      ts.isAwaitExpression(step.expression) &&
+      ts.isCallExpression(step.expression.expression)
+        ? step.expression.expression
+        : null;
+    assert.ok(stepCall && flat(stepCall.expression) === "test.step");
+    const callback = stepCall.arguments[1];
+    assert.ok(ts.isArrowFunction(callback) && ts.isBlock(callback.body));
+    // The statement that sends it, reached only through links that always
+    // run (an await, a call's argument, a declaration): no `if`, `?:`, `&&`,
+    // loop or callback around it.
+    let statement = node;
+    while (
+      !ts.isExpressionStatement(statement) &&
+      !ts.isVariableStatement(statement)
+    ) {
+      statement = statement.parent;
+      assert.ok(
+        ts.isAwaitExpression(statement) ||
+          ts.isCallExpression(statement) ||
+          ts.isVariableDeclaration(statement) ||
+          ts.isVariableDeclarationList(statement) ||
+          ts.isExpressionStatement(statement) ||
+          ts.isVariableStatement(statement),
+        `sent unconditionally, not inside ${ts.SyntaxKind[statement.kind]}`,
+      );
+    }
+    assert.equal(
+      statement.parent,
+      callback.body,
+      "sent by a statement at the top of its step",
+    );
+    const guard = proof.statements[at - 1];
+    assert.ok(guards.includes(guard), "right after its ownership check");
+    const checked = flat(guard.expression.arguments[0]);
+    if (flat(node.expression) === "submitReset") {
+      assert.equal(node.arguments.length, 1);
+      assert.equal(flat(node.arguments[0]), checked, "the period checked");
+      assert.equal(
+        flat(proof.statements[at - 2]),
+        `const ${checked} = await openPeriod();`,
+      );
+    } else {
+      assert.equal(checked, "await openPeriod()", "the period now shown");
+    }
+  }
+
+  // #3. Nothing can end either WB-023 test, or one of its steps, silently. A
+  // step's skip() ends only its step and the test goes on and can pass, so
+  // no step callback takes its step; the only skip is test.skip(true, …),
+  // which reports the whole test skipped; nothing marks a test as expected
+  // to fail or to be fixed.
+  for (const [name, block] of [
+    ["the refusals", refusals],
+    ["the clearing proof", proof],
+  ]) {
+    for (const step of callsTo(block, "test.step")) {
+      const callback = step.arguments[1];
+      assert.ok(
+        (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) &&
+          callback.parameters.length === 0,
+        `${name}: ${flat(step).slice(0, 60)}`,
+      );
+    }
+    for (const node of nodesUnder(block)) {
+      if (!ts.isIdentifier(node)) continue;
+      if (!["skip", "fixme", "fail"].includes(node.text)) continue;
+      const call = node.parent.parent;
+      assert.ok(
+        flat(node.parent) === "test.skip" &&
+          ts.isCallExpression(call) &&
+          call.expression === node.parent &&
+          call.arguments[0]?.kind === ts.SyntaxKind.TrueKeyword,
+        `${name}: ${flat(node.parent)}`,
+      );
+    }
+  }
+});
+
+test("§12 Codex W2 round 3, independent check of the fix #2 (static): when no row shows “—”, WB-021's row in the gate's report says so and where “—” is proven — that note goes ahead of the line's own", () => {
+  // The gate's report shows a passing line's first note, and Playwright
+  // lists a test's own annotation before any it adds while running.
+  const rowsTool = readFileSync(
+    new URL("tests/e2e/tools/report-rows.mjs", ROOT),
+    "utf8",
+  );
+  assert.ok(
+    rowsTool.includes('annotations.find((a) => a.type === "note")'),
+    "the gate's report reads a passing line's first note",
+  );
+  const spec = codeOnly("../tests/e2e/features/webinar-report/report.spec.ts");
+  const wb021 = spec.slice(spec.indexOf('test("WB-021 '));
+  assert.match(
+    wb021,
+    /^test\("WB-021 [^"]*", \{\s*tag: \[[^\]]*\],\s*annotation: \{\s*type: "note",/,
+    "WB-021 has a note of its own",
+  );
+  // "—" seen: noted after the line's own note. Not seen (every row has
+  // visits on a run that did not clear the period): noted ahead of it, with
+  // where "—" is proven instead and which run shows it.
+  const note =
+    /if \(empty\.length > 0\) \{\s*testInfo\.annotations\.push\(\{\s*type: "note",\s*description: `“—” shown for the \$\{empty\.length\} row\(s\) with no visits\.`,\s*\}\);\s*\}\s*else \{\s*testInfo\.annotations\.unshift\(\{\s*type: "note",\s*description: `Every row had visits on this run, so no row showed “—”: here “—” for no visits rests on the unit suite \(([^)]*)\)\. A run whose WB-023 clearing proof clears the period \(it needs \$\{RESET_RESERVED_VARIABLE\}\) shows it\./.exec(
+      wb021,
+    );
+  assert.ok(note, "the gap goes first, only when no row showed “—”");
+  // The unit tests it names are in this file.
+  const self = readFileSync(new URL(import.meta.url), "utf8");
+  for (const name of note[1].split(", ")) {
+    assert.ok(self.includes(`\ntest("${name}`), `${name}: a test here`);
+  }
 });
 
 // ── Static checks ───────────────────────────────────────────────────────────

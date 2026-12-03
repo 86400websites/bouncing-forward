@@ -29,6 +29,13 @@ export const APP_MARKER = "bouncing-forward";
 /** A marker that belongs to "another site" on the shared account. */
 export const OTHER_SITE_MARKER = "launch-gate-other-site";
 
+/** PR checkouts return to the candidate; Stripe delivers to the longstanding sandbox gate. */
+export function stripeCallbackOrigin(target: ResolvedTarget): string {
+  return process.env.CI_PREVIEW_REGRESSION === "1" && target.mode === "preview"
+    ? "https://bouncing-forward-git-claude-t1-gate-suite-86400-s-projects.vercel.app"
+    : target.origin;
+}
+
 export function stripeTest(target: ResolvedTarget): Stripe {
   const key = target.testStripe.secretKey;
   if (!key) {
@@ -458,10 +465,11 @@ export async function listTestWebhookEndpoints(
 ): Promise<SanitisedWebhookEndpoint[]> {
   let endpoints: Stripe.WebhookEndpoint[];
   try {
-    const list = await stripeTest(target).webhookEndpoints.list({
+    endpoints = [];
+    for await (const endpoint of stripeTest(target).webhookEndpoints.list({
       limit: 100,
-    });
-    endpoints = list.data;
+    }))
+      endpoints.push(endpoint);
   } catch (err) {
     const status =
       err instanceof Stripe.errors.StripeError ? err.statusCode : undefined;
