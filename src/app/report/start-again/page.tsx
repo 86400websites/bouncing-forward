@@ -7,10 +7,16 @@ import {
   labelClass,
   SECONDARY_CTA_CLASS,
 } from "@/app/conversation/form-parts";
+import {
+  hasNoLiveWebinar,
+  loadCampaignContext,
+  type CampaignContext,
+} from "@/lib/webinar-campaign/event-source";
 import { REPORT_COPY } from "@/lib/webinar-campaign/report-copy";
 import {
   loadReport,
   REPORT_PATH,
+  reportSessionGate,
   type ReportDeps,
   type ReportState,
 } from "@/lib/webinar-campaign/report-handlers";
@@ -57,8 +63,14 @@ const PASSWORD_MAX_LENGTH = 256;
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-function reportDeps(): ReportDeps {
-  return { env: process.env, now: () => new Date(), fetch };
+/** The report reads the request's campaign (event-source.ts). */
+function reportDeps(context: CampaignContext): ReportDeps {
+  return {
+    env: context.settings,
+    now: () => new Date(),
+    fetch,
+    definition: context.definition,
+  };
 }
 
 export default async function StartAgainPage({
@@ -67,7 +79,19 @@ export default async function StartAgainPage({
   searchParams: SearchParams;
 }) {
   const [params, requestHeaders] = await Promise.all([searchParams, headers()]);
-  const state = await loadReport(reportDeps(), requestHeaders.get("cookie"));
+  const cookie = requestHeaders.get("cookie");
+  const contextDeps = { env: process.env, fetch, now: () => new Date() };
+  // W3: not signed in (or the report off) → back to /report before the
+  // webinar is loaded, so such a request never reaches the webinar store
+  // (Codex W3 round 3).
+  if (reportSessionGate(contextDeps.env, cookie, new Date()) !== "signed-in") {
+    redirect(REPORT_PATH);
+  }
+  const context = await loadCampaignContext(contextDeps);
+  // W3: manager mode with no live webinar has nothing to start again
+  // (/report says so); its context's id is event.ts's, for shapes only.
+  if (hasNoLiveWebinar(context)) redirect(REPORT_PATH);
+  const state = await loadReport(reportDeps(context), cookie);
   if (state.kind === "off" || state.kind === "signed-out") {
     redirect(REPORT_PATH);
   }

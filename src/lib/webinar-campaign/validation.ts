@@ -13,6 +13,11 @@ import type { ResolvedCampaign } from "./config";
  * "other". It never refuses a sign-up and never reaches Mailchimp. A body
  * without it gives exactly W1's submission (no `source`).
  *
+ * W3 adds one more optional key, `webinar`: the webinar the form showed
+ * (timing.ts sessionBinding, never a tag), passed on as sent (trimmed) for
+ * the handler to compare with the current session. A body without it gives
+ * a submission without `webinar`.
+ *
  * Pure. Its only value import is attribution.ts (the source keys), itself
  * pure, browser-safe and import-free; the others are type-only. So the
  * client form imports the constants and isValidEmail()/isValidName() to run
@@ -52,6 +57,11 @@ export type SeatSubmission = {
    * "other".
    */
   source?: SourceKey;
+  /**
+   * W3: the webinar the form showed (`webinar`, trimmed), present only when
+   * the body sent it; the handler compares it with the current session.
+   */
+  webinar?: string;
 };
 
 export type Submission = SeatSubmission;
@@ -72,7 +82,7 @@ export type ParseResult =
  * Every key the form may send; any other key is refused. `source` is the
  * report's attribution key (a string, like every key; see parseSubmission).
  * W1 alone accepts it too, so a page built with W2 keeps working if the site
- * is ever rolled back to W1.
+ * is ever rolled back to W1. `webinar` (W3) is the webinar the form showed.
  */
 const ALLOWED_KEYS: readonly string[] = [
   "intent",
@@ -83,6 +93,7 @@ const ALLOWED_KEYS: readonly string[] = [
   "session",
   HONEYPOT_FIELD,
   "source",
+  "webinar",
 ];
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -200,7 +211,8 @@ function refuse(error: SubmissionError, field: string | null): ParseResult {
  * → email → first name → last name → country → session. A filled honeypot
  * answers "bot" before any field rule, and no refusal ever names the
  * honeypot field (`field` is null), so the trap is never revealed. The
- * optional `source` (W2) is refused only when it is not a string.
+ * optional `source` (W2) and `webinar` (W3) are refused only when they are
+ * not strings.
  */
 export function parseSubmission(
   body: unknown,
@@ -266,6 +278,8 @@ export function parseSubmission(
       sessionId: session.id,
       // W2: only when sent, so a W1 client's submission stays exactly W1's.
       ...(fields.has("source") ? { source: sourceKeyOf(text("source")) } : {}),
+      // W3: only when sent; the handler compares it with the current session.
+      ...(fields.has("webinar") ? { webinar: text("webinar") } : {}),
     },
   };
 }

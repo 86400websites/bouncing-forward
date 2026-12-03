@@ -15,9 +15,16 @@ import {
 } from "@/app/conversation/form-parts";
 import { SITE_URL } from "@/lib/site";
 import { cn } from "@/lib/utils";
+import {
+  hasNoLiveWebinar,
+  loadCampaignContext,
+  type CampaignContext,
+} from "@/lib/webinar-campaign/event-source";
+import { MANAGER_COPY } from "@/lib/webinar-campaign/manager-copy";
 import { REPORT_COPY } from "@/lib/webinar-campaign/report-copy";
 import {
   loadReport,
+  reportSessionGate,
   START_AGAIN_PATH,
   type ReportDeps,
   type ReportState,
@@ -70,8 +77,14 @@ const PASSWORD_MAX_LENGTH = 256;
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-function reportDeps(): ReportDeps {
-  return { env: process.env, now: () => new Date(), fetch };
+/** The report reads the request's campaign (event-source.ts). */
+function reportDeps(context: CampaignContext): ReportDeps {
+  return {
+    env: context.settings,
+    now: () => new Date(),
+    fetch,
+    definition: context.definition,
+  };
 }
 
 export default async function ReportPage({
@@ -80,8 +93,37 @@ export default async function ReportPage({
   searchParams: SearchParams;
 }) {
   const [params, requestHeaders] = await Promise.all([searchParams, headers()]);
-  const state = await loadReport(reportDeps(), requestHeaders.get("cookie"));
   const code = typeof params.m === "string" ? params.m : null;
+  const cookie = requestHeaders.get("cookie");
+  const contextDeps = { env: process.env, fetch, now: () => new Date() };
+  // W3: the report's own settings and session come first, as in W2, so a
+  // request that is not signed in never reaches the webinar store (in
+  // manager mode, loading the webinar reads it) (Codex W3 round 3).
+  const session = reportSessionGate(contextDeps.env, cookie, new Date());
+  if (session === "off") return <SwitchedOff />;
+  if (session === "signed-out") {
+    return <SignIn notice={reportNotice(code, false)} />;
+  }
+  const context = await loadCampaignContext(contextDeps);
+  // W3: in manager mode with no live webinar there is no campaign to report
+  // on. Say which (with the way to the manager) and read nothing: "dormant"
+  // means nothing is published or the page is switched off; any other kind
+  // means the webinar database couldn't be read just now (never "publish
+  // one", which would send the owner the wrong way).
+  if (hasNoLiveWebinar(context)) {
+    return context.config.kind === "dormant" ? (
+      <NoLiveWebinar
+        heading={MANAGER_COPY.report.noLiveHeading}
+        body={MANAGER_COPY.report.noLiveBody}
+      />
+    ) : (
+      <NoLiveWebinar
+        heading={MANAGER_COPY.failed.heading}
+        body={MANAGER_COPY.failed.body}
+      />
+    );
+  }
+  const state = await loadReport(reportDeps(context), cookie);
 
   if (state.kind === "off") return <SwitchedOff />;
   if (state.kind === "signed-out") {
@@ -173,6 +215,35 @@ function SwitchedOff() {
   );
 }
 
+/**
+ * W3, manager mode with no live webinar (nothing published, switched off,
+ * or the webinar database unreadable just now): no numbers, the reason, and
+ * the way to the manager.
+ */
+function NoLiveWebinar({ heading, body }: { heading: string; body: string }) {
+  return (
+    <Shell>
+      <Eyebrow />
+      <div className="border-border bg-card mt-6 rounded-xl border p-6 sm:p-8">
+        <h1 className="text-2xl leading-tight font-extrabold sm:text-3xl">
+          {heading}
+        </h1>
+        <p className="text-muted-foreground mt-3 leading-relaxed">{body}</p>
+      </div>
+      <div className="mt-8 flex flex-wrap items-center gap-3">
+        <a href="/report/webinar" className={SECONDARY_CTA_CLASS}>
+          {MANAGER_COPY.report.manageLink}
+        </a>
+        <form method="post" action={LOGOUT_ACTION}>
+          <button type="submit" className={SECONDARY_CTA_CLASS}>
+            {REPORT_COPY.actions.signOut}
+          </button>
+        </form>
+      </div>
+    </Shell>
+  );
+}
+
 // ── Signed out ────────────────────────────────────────────────────────────
 
 function SignIn({ notice }: { notice: Notice | null }) {
@@ -239,6 +310,12 @@ function Report({
           {line}
         </p>
       ))}
+      {/* W3: the private Webinar Manager, behind the same sign-in. */}
+      <p className="mt-4">
+        <a href="/report/webinar" className={SECONDARY_CTA_CLASS}>
+          {MANAGER_COPY.report.manageLink}
+        </a>
+      </p>
       {state.kind === "loaded" ? (
         <CountingLine collecting={state.collecting} />
       ) : null}

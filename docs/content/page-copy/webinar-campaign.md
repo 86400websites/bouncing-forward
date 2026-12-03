@@ -6,6 +6,9 @@ owner approved this webinar's landing-page words and facts first
 same evening, everything else in this file ("approve all"): the offer words
 (the Book Package at its normal price, no code), the replay page's "You’ll
 find this offer here until …" line, and the shared strings for every webinar.
+Two strings added on 2 December 2026 (W3) are **PROPOSED**, awaiting the
+owner's approval: `errors.changed` and `api.changed`, the answer to a form left
+open while the webinar's date or time changed.
 
 **How this file works.** It has two parts:
 
@@ -253,6 +256,10 @@ Event ID `webinar-2026-12-04` · 1 session(s) · 60 minutes · meeting mode `joi
 
 > That session has started. Reload the page to choose another session, or use the joining link in your email.
 
+#### errors.changed
+
+> This page is out of date — the date or time has changed. Reload the page, then save your seat again.
+
 #### errors.rateLimited
 
 > Too many attempts from here. Please wait a few minutes, then try again.
@@ -448,6 +455,10 @@ Event ID `webinar-2026-12-04` · 1 session(s) · 60 minutes · meeting mode `joi
 #### api.closed
 
 > Registration has closed.
+
+#### api.changed
+
+> This page is out of date. Please reload it.
 
 #### api.upstream
 

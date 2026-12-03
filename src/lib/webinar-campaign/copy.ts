@@ -64,6 +64,8 @@ export const COPY = {
       "Registration has closed — the conversation has started. Reload the page to see how to join.",
     sessionClosed:
       "That session has started. Reload the page to choose another session, or use the joining link in your email.",
+    changed:
+      "This page is out of date — the date or time has changed. Reload the page, then save your seat again.",
     rateLimited:
       "Too many attempts from here. Please wait a few minutes, then try again.",
     providerLimited:
@@ -132,6 +134,7 @@ export const COPY = {
     unavailable:
       "Registration is busy right now. Please try again in a moment.",
     closed: "Registration has closed.",
+    changed: "This page is out of date. Please reload it.",
     upstream:
       "Sorry, something went wrong on our side. Please try again in a moment.",
     method_not_allowed: "Method not allowed.",

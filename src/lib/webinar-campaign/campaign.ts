@@ -85,6 +85,11 @@ export const SETTINGS = {
   replayUrl: "BF_WEBINAR_REPLAY_URL",
   offerEndsAt: "BF_WEBINAR_OFFER_ENDS_AT",
   offerCode: "BF_WEBINAR_OFFER_CODE",
+  /**
+   * W3: "on" = the webinar comes from the Webinar Manager's database, and
+   * every other BF_WEBINAR_* setting is ignored (event-source.ts).
+   */
+  manager: "BF_WEBINAR_MANAGER",
   rateLimitUrl: "UPSTASH_REDIS_REST_URL",
   rateLimitToken: "UPSTASH_REDIS_REST_TOKEN",
   mailchimpApiKey: "MAILCHIMP_API_KEY",

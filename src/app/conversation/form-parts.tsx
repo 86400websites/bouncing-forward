@@ -68,10 +68,12 @@ function failed(message: string): SignupOutcome {
 /**
  * What an answer from the sign-up address means for the form. Success needs
  * a 200 whose body confirms it (`ok`, `accepted` and a boolean `emailable`)
- * — never the status alone. 409 → closed; 429 → rate-limited, or the
- * provider's own limit; 404 (switched off since the page loaded) and 503 →
- * not configured; a 400 that names a field → that field; any other 400 →
- * "check the form"; 502 and anything unexpected → "try again".
+ * — never the status alone. 409 → closed, or with the code "changed" (W3:
+ * the webinar changed while the page was open) → "reload the page"; 429 →
+ * rate-limited, or the provider's own limit; 404 (switched off since the
+ * page loaded) and 503 → not configured; a 400 that names a field → that
+ * field; any other 400 → "check the form"; 502 and anything unexpected →
+ * "try again".
  */
 export function readSignupResponse(
   status: number,
@@ -96,7 +98,12 @@ export function readSignupResponse(
       ? { kind: "field", field }
       : failed(COPY.errors.invalidRequest);
   }
-  if (status === 409) return { kind: "closed" };
+  // W3: the webinar changed while the page was open (reload, then retry).
+  if (status === 409) {
+    return code === "changed"
+      ? failed(COPY.errors.changed)
+      : { kind: "closed" };
+  }
   if (status === 429) {
     return failed(
       code === "provider_limited"

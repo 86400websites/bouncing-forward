@@ -43,6 +43,10 @@ import {
  * calendar file) and Google Calendar, whose entry also carries the BF
  * joining link — never a meeting address. W2: the body also carries the
  * tab's source key when one is stored (arrival-tab.ts), and only the key.
+ * W3: with `previewNote` (the Webinar Manager's preview of a draft) the
+ * submit button is disabled, that one-line note says so, and nothing is ever
+ * sent. The note comes in as a prop, so the public form never imports the
+ * manager's words (which would ship them in /conversation's script).
  */
 
 type Values = {
@@ -126,7 +130,15 @@ function focusId(
   return chosen ? sessionInputId(chosen.id) : IDS.session;
 }
 
-export function SeatForm({ view }: { view: SeatFormView }) {
+export function SeatForm({
+  view,
+  previewNote,
+}: {
+  view: SeatFormView;
+  /** The manager's preview: its note, shown under the disabled button. */
+  previewNote?: string;
+}) {
+  const preview = previewNote !== undefined;
   const [values, setValues] = useState<Values>(() => ({
     firstName: "",
     lastName: "",
@@ -171,7 +183,7 @@ export function SeatForm({ view }: { view: SeatFormView }) {
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (inFlight.current) return;
+    if (preview || inFlight.current) return;
     // Read the form before the first await (React clears currentTarget).
     const trap = readHoneypot(event.currentTarget);
     const submitted = values;
@@ -201,6 +213,8 @@ export function SeatForm({ view }: { view: SeatFormView }) {
         last_name: submitted.lastName.trim(),
         country: submitted.country,
         session: session.id,
+        // W3: the webinar this form showed; refused if it has changed since.
+        webinar: session.binding,
         [HONEYPOT_FIELD]: trap,
         ...(source === null ? {} : { source }),
       });
@@ -393,15 +407,40 @@ export function SeatForm({ view }: { view: SeatFormView }) {
           <p className="text-muted-foreground mt-2 text-sm leading-relaxed">
             {view.recording}
           </p>
-          <SubmitButton
-            sending={sending}
-            label={view.submit}
-            sendingLabel={COPY.seat.sending}
-          />
+          {preview ? (
+            <PreviewSubmit label={view.submit} note={previewNote ?? ""} />
+          ) : (
+            <SubmitButton
+              sending={sending}
+              label={view.submit}
+              sendingLabel={COPY.seat.sending}
+            />
+          )}
           <StatusMessage message={status} />
         </form>
       )}
     </section>
+  );
+}
+
+/**
+ * The manager's preview: the same button, disabled (so neither a click nor
+ * the Enter key can submit), and a one-line note saying so.
+ */
+function PreviewSubmit({ label, note }: { label: string; note: string }) {
+  return (
+    <>
+      <button
+        type="submit"
+        disabled
+        className="bg-primary text-primary-foreground mt-5 inline-flex min-h-12 w-full items-center justify-center rounded-full px-7 py-3 font-[family-name:var(--font-display)] text-base font-bold opacity-60 disabled:cursor-not-allowed"
+      >
+        {label}
+      </button>
+      <p className="text-muted-foreground mt-3 text-sm leading-relaxed">
+        {note}
+      </p>
+    </>
   );
 }
 

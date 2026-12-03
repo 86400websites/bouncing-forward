@@ -16,6 +16,7 @@ import {
   isSessionOpen,
   offerState,
   replayState,
+  sessionBinding,
 } from "./timing";
 
 /**
@@ -53,6 +54,11 @@ export type SessionView = {
   readonly icsPath: string;
   /** Google Calendar "add event" link; null when the site URL is unusable. */
   readonly googleCalendarUrl: string | null;
+  /**
+   * The webinar this form shows (timing.ts sessionBinding), sent back as
+   * `webinar` so the sign-up refuses a page left open while it changed.
+   */
+  readonly binding: string;
 };
 
 export type HeroView = {
@@ -175,6 +181,7 @@ function sessionView(
     googleCalendarUrl: siteOrigin(siteUrl)
       ? googleCalendarUrl({ campaign, session, siteUrl })
       : null,
+    binding: sessionBinding(campaign, session),
   };
 }
 

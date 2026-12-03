@@ -48,7 +48,10 @@ import {
  * never signs in to /report.
  */
 
-/** Every field the W1 seat form sends (WB-009). */
+/**
+ * Every field the seat form sends besides the tab's key (WB-009): W1's,
+ * and W3's `webinar` (the webinar the form shows, never a tag).
+ */
 const W1_FIELDS = [
   "bf_trap",
   "country",
@@ -57,6 +60,7 @@ const W1_FIELDS = [
   "intent",
   "last_name",
   "session",
+  "webinar",
 ];
 
 test(

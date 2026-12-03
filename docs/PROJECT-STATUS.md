@@ -1,6 +1,171 @@
 # Bouncing Forward — Project Status
 
-_Last updated: 2 December 2026 (sprint W2 — webinar report, built; sprint W1 — webinar journey, in progress)._
+_Last updated: 3 December 2026 (W1, W2 and W3 approved by Codex in round 5 and merged: #56 and #58 merged, #60 merged after this commit; 003 and 004 applied to PROD and verified read-only; the owner's end-to-end test on the live site the same evening)._
+
+## W1, W2 and W3 — approved and merged (3 Dec)
+
+- Codex round 5, 3 Dec (a narrow check of round 4's fixes): **APPROVE** on
+  all three, no new findings: W1 at `52fe6cf`, W2 at `52a682e`, W3 at
+  `f26088d`. The returned records are at the end of the three review briefs
+  (`docs/code-reviews/W1…W3-*.md`). W3's Should-fix (two Prepares at once can
+  create duplicate drafts) stays deferred: the owner runs one Prepare at a
+  time, in one browser tab, until Prepare is serialised across server
+  instances.
+- Merged by the owner with merge commits, each after `close-ci` printed CI
+  PASS at its PR head: #56 (W1) as `d875722`; #58 (W2) as `f4343af`,
+  after it merged main and was retargeted to main (its first main-target
+  Preview regression passed: run 47131858104); #60 (W3) the same way,
+  after this commit.
+- PROD database: the owner applied `003_webinar_report` and
+  `004_webinar_manager` in the PROD SQL Editor on 3 Dec, from the reviewed
+  files, in one paste. Verified read-only the same day: the 18 objects (4
+  tables, 1 sequence, 13 functions) match TEST's proven ones and the reviewed
+  files (function bodies compared without carriage returns); no right is left
+  to `anon`, `authenticated` or `PUBLIC`; RLS is on with no policies; the
+  only policy in `public` is still "own entitlements readable"; the
+  manager's single row exists, switched off; every table is empty.
+- Live site after #56: `/api/health` reports production on the PROD
+  database at `d875722`; `/conversation` answers 404 (dormant), as expected
+  with `BF_WEBINAR_STARTS_AT` unset.
+- The Fri 4 Dec 08:00 SAST test webinar is postponed (owner, 3 Dec). Instead
+  the owner runs an end-to-end test on the live site the same evening,
+  through the Webinar Manager: a new webinar with the owner's own Zoom
+  meeting, sign-ups through the tracked links with several addresses
+  (including a repeat sign-up and an address already on the newsletter list:
+  the first real Mailchimp PATCH), the reminders and post-webinar emails,
+  the report, then the reset for the next webinar.
+- Owner risks for that test: whether Mailchimp keeps each draft's HTML
+  exactly as sent is unverified (the first real Prepare shows it; if every
+  email is reported changed, Schedule refuses and nothing is sent), and no
+  real answer to a PATCH has been seen yet.
+- Still open with the owner: the PROPOSED words and W2's GO question listed
+  in the round-4 section below, and W3's round-4 Prepare wording (round-5
+  section below).
+- Follow-ups recorded, not done: serialise Prepare across server instances
+  (W3's deferred Should-fix); the ops tool's live self-test guard still
+  allows only PUT (W1's round-4 residual); the `</head>` launch-check fix
+  (W1's round-3 residual, fails closed).
+
+## Independent review of #56, #58 and #60 — round 5 (3 Dec)
+
+- Round 4 (Codex, 3 Dec): W1 REQUEST CHANGES (one Blocking), W2 APPROVE
+  (no findings), W3 REQUEST CHANGES (one Blocking, one Should-fix). The owner
+  chose to fix the Blocking findings before merge. Both were confirmed and
+  fixed, and each fix was checked by independent reviewers before commit:
+  - W1 `52fe6cf`: a contact found by the read is only ever updated
+    (Mailchimp's PATCH), never re-created by the add-or-update PUT without
+    its `webinar` exclusion.
+  - W3 `9863199`: the stored-email check compares the whole email (every
+    tag and attribute, styles, a `<title>`'s words, comments) and tolerates
+    formatting only, so a hidden join button never counts as current.
+  - W2 `696cc8a` (test-only): its report tests' fake Mailchimp learns the
+    same update-only PATCH, so W2 and W3 pass with W1's fix merged in.
+  - Stack: W2 merged W1 (`52a682e`), W3 merged W2 (`f26088d`), no
+    conflicts. Code Check green on each (unit tests 141, 264 and 413);
+    CI1's Preview regression passed for W1's code head (run 47100581599).
+- W3's Should-fix (concurrent Prepares can create duplicate drafts) is not
+  small, so it is deferred, as Codex allowed: the owner runs one Prepare at
+  a time until it is fixed.
+- Round 5 is a narrow review of these fixes only (each brief's "This
+  round's delta"). The returned round-4 records and the builder's
+  responses are at the end of the three review briefs
+  (`docs/code-reviews/W1…W3-*.md`).
+- Owner risk, wider than before: whether Mailchimp stores a draft's HTML
+  exactly as sent is unverified. If it changes more than formatting, the
+  manager's Prepare reports it for every email and Schedule refuses (fails
+  closed). The first real Prepare is the first evidence. Nothing has yet
+  sent Mailchimp a real PATCH either: the owner's end-to-end test should
+  include a repeat sign-up and an address already on the list.
+- The test webinar of Fri 4 Dec 08:00 SAST: on 3 Dec the owner proposed
+  postponing it in favour of the owner's own end-to-end test after merge.
+- New PROPOSED words (W3, in its sprint record's round-4 section, not
+  applied): a clearer Prepare read-back line and update line, and a new
+  runbook §22.9 row. They wait on the owner.
+
+## Independent review of #56, #58 and #60 — round 4 (3 Dec)
+
+- Round 3 (Codex, 3 Dec): REQUEST CHANGES on all three PRs: W1 one Blocking
+  and two Should-fix, W2 one Blocking and one Should-fix, W3 two Blocking.
+  Every finding was confirmed and fixed, and each fix was checked again by
+  independent reviewers before commit (W1 `5879634`, W2 `a4fbeef`, W3
+  `6cd0d35`; each sprint record's "Independent review round 3"). The
+  returned records are in the three review briefs
+  (`docs/code-reviews/W1…W3-*.md`).
+- main moved: CI1 (PR #57) merged at `58019b1`. W1 merged it (`3d615ae`),
+  W2 merged W1 (`2cf00f3`; the preflight and FEATURE-LIST conflicts
+  resolved as its brief says), and W3 merged W2 (`708da01`).
+- Round 4 dispatched 3 Dec at W1 `3d615ae`, W2 `2cf00f3`, W3 `708da01`:
+  Code Check green on each (unit tests 137, 260 and 407), a Preview
+  built for each, local checks and gitleaks clean. CI1's Preview regression
+  passed for W1's code head (run 47067433928). It marks #58 and #60 failed by
+  design, because they target their parent branches, not main.
+- TEST database: unchanged since round 3. 004 is proven there, 73/73, with its
+  down file rehearsed; 003's stored bodies match the reviewed file, and its
+  down file was rehearsed inside a block that rolled itself back. Neither is
+  applied to PROD.
+- The owner finished the Mailchimp and Vercel setup on 3 Dec. The owner's
+  webinar guide (outside the repo) now tells the owner what to do when a
+  friend's confirmation says "We can't send email to … right now".
+- Waiting on the owner:
+  - The round-4 review.
+  - The PROPOSED words:
+    - W1: WB-009 and WB-010, the runbook's Archived row, the server warning
+      and three Outlook findings messages.
+    - W2: the four counting strings, WB-023's wording, the README additions
+      and the gate-report notes.
+    - W3: the manager's words, the public `errors.changed` and `api.changed`,
+      and WB-025…WB-032.
+  - Whether GO needs one reserved run whose WB-023 clearing proof passes (W2).
+  - Whether the gate's preflight should also refuse branch aliases for the
+    Vercel bypass (W2).
+
+## W3 Webinar Manager — built, not merged (2 Dec)
+
+- Owner decision, 2 Dec (~03:30 IST): a private page to run every webinar
+  without code changes — details, NEW words each time (preview; publishing is
+  the owner's approval), Mailchimp prepare/schedule for emails 02–07, start a
+  new webinar, clear an earlier webinar's numbers — and run Friday's test
+  webinar through it, with W1 + W2 as the backup. Later the same day: the test
+  uses a compressed schedule (02 Thu 3 Dec 18:00; 03 07:00; 04 08:00; 05 11:00;
+  06 13:00; 07 15:00 SAST on Fri 4 Dec), so the page also takes the owner's own
+  send times for 05, 06 and 07 (03 and 04 stay tied to the start).
+- Built on `claude/w3-webinar-manager`: the manager `5f9b76c` plus three
+  review-fix rounds (`2087f69`, `42d7269`, `1f6b40d`) on W2's `5c9bf6a`, then Codex's round-2 fixes (`e975c51`)
+  and W2's head merged in (`4a387fe`), then Codex's round-3 fixes (`6cd0d35`)
+  and W2's new head merged in (`708da01`); PR #60 is stacked on W2's PR #58. Sprint record:
+  `docs/sprint-prompts/W3-webinar-manager.md`; runbook:
+  `docs/WEBINAR-CAMPAIGN.md` §22.
+- It ships switched off: with `BF_WEBINAR_MANAGER` unset the site is W1 + W2
+  exactly. With it on, every webinar route reads the published webinar from
+  the database and ignores every `BF_WEBINAR_*` setting.
+- Database: `004_webinar_manager` applied to **TEST** through the
+  `supabase-dev` MCP on 2 Dec, refreshed there after the review (finding 5)
+  and proven, **73 PASS / 0 FAIL**, the down file rehearsed
+  (`docs/test-reports/2026-12-02-w3-test-sql-proof.md`). **Not applied to
+  PROD** (the owner's step, after the review; then Claude verifies read-only).
+- Checks at `708da01` (Windows, Node 24, and Code Check run 47067210183 on
+  Node 22): typecheck, lint, format, unit tests **407/407**, build, the
+  email-templates check, gitleaks over the full history (no leaks). Before
+  that: three builder reviews, a five-lens verification and Codex's rounds 2
+  and 3, all findings fixed or recorded (sprint record). Preview of the head and the review
+  target: `docs/code-reviews/W3-webinar-manager-review.md`.
+- PROPOSED, awaiting the owner: the manager's own words
+  (`docs/content/page-copy/webinar-manager.md`, five more from the review
+  round), the public `errors.changed` and `api.changed`
+  (`docs/content/page-copy/webinar-campaign.md`) and feature lines WB-025…WB-032
+  (`docs/test-reports/2026-12-02-w3-feature-lines-proposed.md`).
+- Owner decisions, 2 Dec (evening): clearing an earlier webinar's numbers on the
+  manager needs the tick only, no password retype; **no new costs**: Upstash on
+  its free plan (checked before every webinar, since a free database idle for
+  ~30 days is archived), Zoom's free plan (40-minute sessions, so the test runs
+  08:00–08:40 and the page's words say 40 minutes; local recording, replay
+  uploaded to YouTube as Unlisted). Mailchimp stays on its existing paid plan,
+  which scheduling and journeys need.
+- **Owner steps left:** independent review and merge of #56 → #58 → #60;
+  `003` then `004` in the PROD SQL Editor; Production settings (Upstash ×2,
+  `BF_REPORT_PASSWORD`, `BF_REPORT_SECRET`, `BF_REPORT_COLLECT=on`,
+  `BF_WEBINAR_MANAGER=on`) and a redeploy (runbook §22.2); then the test
+  webinar in the manager (§22.4–§22.5).
 
 ## W2 webinar report — built, not merged (2 Dec)
 
