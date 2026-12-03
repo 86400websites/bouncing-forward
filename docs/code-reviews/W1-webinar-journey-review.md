@@ -1,6 +1,6 @@
 # Codex review brief — W1-webinar-journey
 
-**Dispatch state: round 5, ready for independent review (3 December 2026).** The factual fields below were recorded by the builder from the PR; this brief carries no verdict. Round 4's returned record (REQUEST CHANGES at `3d615ae`) and the builder's response are at the end, after round 3's.
+**Review state: approved in round 5 (Codex, 3 December 2026).** The factual fields below were recorded by the builder from the PR at round 5's dispatch. Round 5's returned record (APPROVE at `52fe6cf`, no findings) is at the end, after round 4's record and the builder's response.
 
 ## Review target
 
@@ -191,3 +191,23 @@ The finding was confirmed against the code and fixed, with new tests that fail o
    - The ops tool's `self-test --live` guard still allows only PUT for an update, which that self-test never reaches.
 
    Stack: W2's report tests have their own fake Mailchimp. W2's commit `696cc8a` (test-only) gives it the same update-only PATCH, so W2 and W3 pass with this fix merged in.
+
+## Round 5 — APPROVE at `52fe6cf` (Codex, 3 December 2026)
+
+The returned record, verbatim as the owner pasted it (the reviewer's link labels included):
+
+No findings. The round‑4 contact-recreation race is fixed.
+
+Range and scope. GitHub’s PR head matched 9c5305e2856e1af98c49e48d5d9ca166a46ca4a9. Its sole commit after the reviewed head changed only docs/code-reviews/W1-webinar-journey-review.md, as authorized. I reviewed 3d615ae..52fe6cf, covering the audience adapter, its regression tests, the sprint record and the prior review brief. Pinned brief
+
+Fix verified. Refresh, restore and compensating unsubscribe now use update-only PATCH. If a contact disappears between lookup and update, the adapter returns a retryable failure without writing the seat tag. A retry that finds no member uses the create path, which establishes the subscription and broad-mail exclusion together. A missing contact during compensating unsubscribe is already in the required safe state. Four regression cases cover these paths and the reapplication of an existing exclusion alongside the seat tag. Audience adapter
+
+Checks and evidence. On the detached reviewed head, typecheck, lint, Windows-adjusted Prettier, range git diff --check, both focused Node suites, the full unit suite, production build and Playwright discovery passed. The focused suites passed 12/12 and 123/123. The full suite passed 141/141 with zero skips. Discovery listed 160 tests in 49 files. The offline campaign self-test passed 57 checks, and copy-file --check passed. GitHub confirmed successful Code Check, including audit and secret scan, successful Preview deployment 8255127545, and a passing Preview regression on the reviewed SHA. The later PR-head close result is separate evidence. Code Check · Reviewed-head Preview regression · Preview
+
+Follow-up. A real repeat sign-up exercising the new PATCH response remains part of the owner’s provider rehearsal. This review used offline tests.
+
+APPROVE — review base 58019b18195aa95e8ca08d5ea66390b77afefc7a · reviewed head 52fe6cf1982006877dbe990ed79fd9a2a88ef472
+
+### Builder's response
+
+No findings, so no change. The follow-up is the owner's end-to-end test after merge, which includes a repeat sign-up and an address already on the list: the first real answers to the new PATCH. This commit only appends this record and updates the brief's status line; the reviewed head stays `52fe6cf`.
