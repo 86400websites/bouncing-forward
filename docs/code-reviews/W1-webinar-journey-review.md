@@ -1,43 +1,36 @@
 # Codex review brief — W1-webinar-journey
 
-**Dispatch state: round 4, ready for independent review (3 December 2026).** The factual fields below were recorded by the builder from the PR; this brief carries no verdict. Round 3's returned record (REQUEST CHANGES at `d0d267b`) and the builder's response are at the end, after round 2's.
+**Dispatch state: round 5, ready for independent review (3 December 2026).** The factual fields below were recorded by the builder from the PR; this brief carries no verdict. Round 4's returned record (REQUEST CHANGES at `3d615ae`) and the builder's response are at the end, after round 3's.
 
 ## Review target
 
 Repository 86400websites/bouncing-forward. Branch claude/w1-webinar-journey. Sprint record docs/sprint-prompts/W1-webinar-journey.md. Recorded at dispatch (3 December 2026):
 
 - **PR:** #56 — https://github.com/86400websites/bouncing-forward/pull/56
-- **Merge-base (origin/main):** `58019b18195aa95e8ca08d5ea66390b77afefc7a`. main moved after round 3: CI1 (PR #57) merged there, and `3d615ae` merges it into this branch.
-- **Reviewed head:** `3d615ae45bd8f4887f996a642b66df7235106128`. This is the code head. The only later commit on the branch updates this brief; check with `git diff --stat 3d615ae..HEAD`.
-- **Range:** `git diff --name-status 58019b18195aa95e8ca08d5ea66390b77afefc7a..3d615ae45bd8f4887f996a642b66df7235106128`: 55 paths (49 added, 6 modified). That is round 3's 56 paths less `package.json`, because main (CI1) now carries the same change.
-- **Since round 3** (`git log --oneline d0d267b..3d615ae`):
-  - `5fba7ad`: round 3's brief.
-  - `5879634`: the fixes, in `src/lib/webinar-campaign/audience.ts`, `scripts/webinar-campaign.mjs`, `tests/unit/webinar-campaign.test.mjs`, `tests/e2e/features/webinar-campaign/seat-signup.spec.ts`, `docs/WEBINAR-CAMPAIGN.md`, `docs/FEATURE-LIST.md` (PROPOSED lines and their change log) and the sprint record.
-  - `3d615ae`: the merge of main at `58019b1`. No conflict. main and W1 both changed `docs/FEATURE-LIST.md`, `docs/PROJECT-STATUS.md` and `docs/ROADMAP.md`, which merged on their own, and made the same change to `package.json`.
-- **Code Check** (GitHub Actions run 47067237782, head 3d615ae, Node v22.23.5): typecheck, lint, format ("All matched files use Prettier code style!"), unit tests `# tests 137 # pass 137 # fail 0 # skipped 0`, build, audit and gitleaks ("no leaks found"). All pass.
-- **Preview regression** (CI1's check of main's critical journeys against this head's Preview): run 47067433928, "Preview regression 3d615ae45bd8f4887f996a642b66df7235106128", success: job "Verified Preview regression" passed, and the head's "Preview regression" commit status is success and points at that run.
-- **Preview deployment** for the head: https://bouncing-forward-lk0qxr7dh-86400-s-projects.vercel.app (deployment 8250659072, state success). The owner finished the Mailchimp and Vercel setup on 3 December 2026; reviewers do not change it.
+- **Merge-base (origin/main):** `58019b18195aa95e8ca08d5ea66390b77afefc7a`, unchanged since round 4.
+- **Reviewed head:** `52fe6cf1982006877dbe990ed79fd9a2a88ef472`. This is the code head. The only later commit on the branch updates this brief; check with `git diff --stat 52fe6cf..HEAD`.
+- **Range:** `git diff --name-status 58019b18195aa95e8ca08d5ea66390b77afefc7a..52fe6cf1982006877dbe990ed79fd9a2a88ef472`: 55 paths (49 added, 6 modified), the same paths as round 4.
+- **This round's delta** (`git log --oneline 3d615ae..52fe6cf`; `git diff --stat 3d615ae..52fe6cf`):
+  - `03761fb`: round 4's brief.
+  - `52fe6cf`: the fix, in `src/lib/webinar-campaign/audience.ts`, `tests/unit/webinar-campaign.test.mjs` and the sprint record (its new section "Independent review round 4 (Codex, 3 December 2026)").
+- **Code Check** (GitHub Actions run 47100334480, head 52fe6cf, Node v22.23.5): typecheck, lint, format ("All matched files use Prettier code style!"), unit tests `# tests 141 # pass 141 # fail 0 # skipped 0`, build, audit and gitleaks ("no leaks found"). All pass.
+- **Preview regression** (CI1's check of main's critical journeys against this head's Preview): run 47100581599, "Preview regression 52fe6cf1982006877dbe990ed79fd9a2a88ef472", success: job "Verified Preview regression" passed, and the head's "Preview regression" commit status is success and points at that run.
+- **Preview deployment** for the head: https://bouncing-forward-74bqksyd6-86400-s-projects.vercel.app (deployment 8255127545, state success). The owner finished the Mailchimp and Vercel setup on 3 December 2026; reviewers do not change it.
 - **Local checks** at the head (Windows, Node 24): all pass.
   - typecheck, lint, `prettier --check --end-of-line auto .` and `git diff --check`
-  - `pnpm run test:unit` 137/137 (webinar-campaign 119, critical-fixes 7, webinar-registration 5, and main's ci-browser-guards 3, ci-regression-report 1, live-mailchimp-verdict 1, sitemap 1)
+  - `pnpm run test:unit` 141/141 (webinar-campaign 123, critical-fixes 7, webinar-registration 5, and main's ci-browser-guards 3, ci-regression-report 1, live-mailchimp-verdict 1, sitemap 1)
   - `node scripts/webinar-campaign.mjs self-test` PASS (57 checks), and `copy-file --check` (100 strings)
   - `pnpm build`
   - `pnpm test:e2e:list`: 160 tests in 49 files; 22 webinar-campaign entries for WB-001…WB-016
   - gitleaks over every branch's history: no leaks
 - **Owner decisions** that change the planning brief, all recorded in docs/PROJECT-STATUS.md:
   - No toolkit: one seat form and seven emails.
-  - The test webinar is Fri 4 Dec 2026 08:00 SAST.
   - "Approve all" of the words, the emails and WB-001…WB-016 (1 Dec).
   - G2, webinar-only people never get broad sends, and G3, the privacy fixes and the recording notice (both decided 2 Dec).
-  - On 3 Dec the owner asked for every Blocking finding to be fixed, and the Should-fix findings too where small.
+  - On 3 Dec the owner asked for every Blocking finding to be fixed, and the Should-fix findings too where small. After round 4 the owner chose to fix its Blocking findings before merge, and proposed postponing the test webinar of Fri 4 Dec 2026 08:00 SAST in favour of the owner's own end-to-end test after merge.
 - **Still open:**
-  - Round 3's PROPOSED words, listed in the sprint record's round-3 section:
-    - WB-010's last clause and its test column, and WB-009's test column
-    - the FEATURE-LIST change-log entry
-    - the runbook's "Archived" row
-    - the server warning
-    - the three Outlook findings messages
-  - Not yet done: the Preview e2e with owner fixtures and the real-provider rehearsal (WB-015 and WB-016 MANUAL).
+  - Round 3's PROPOSED words, unchanged (listed in the sprint record's round-3 section). This round adds no new words.
+  - Not yet done: the Preview e2e with owner fixtures and the real-provider rehearsal (WB-015 and WB-016 MANUAL). Mailchimp has not yet answered a real PATCH; the owner's end-to-end test after merge includes a repeat sign-up.
 
 Compare all paths against the sprint allowlist; document explicit owner exceptions. Verify deployment, CI and review refer to that head. Return a mismatch before reviewing if they disagree.
 
@@ -55,17 +48,8 @@ Run pnpm typecheck, pnpm lint, pnpm format:check, git diff --check, node --test 
 
 ## Hunt list
 
-- **Round 3's findings at the new head:**
-  - An archived contact is left archived with no write and gets the honest "can't email" answer (`audience.ts`, `leaveArchived`).
-  - The already-subscribed path trusts Mailchimp's answer to its own update (`refreshSubscribed`).
-  - Only a destination a reader can click counts, in the browser view and in Outlook's (`clickableHrefs` and `scanDraftContent` in `scripts/webinar-campaign.mjs`).
-
-  Confirm each fix and that none opens a new path to broad mail. Confirm the seven approved emails still pass `launch-check` as rendered.
-
-- Trace legacy /webinar (ended/noindex) and /api/webinar (410), October sessions, existing newsletter journal, Full Assessment/All In and Premium delivery. Confirm eligible BF purchases still grant access and existing retryable webhook failures still ask Stripe to retry.
-- Follow the seat sign-up (the toolkit was dropped by the owner on 1 Dec 2026) through actual tag assignment, consent, confirmation and delivery. Check restored/archived/suppressed contacts, repeated submissions, session-specific Zoom registration and stable join/calendar links. Verify no duplicate journey, accidental broad-send enrollment or late sales send to an excluded buyer.
-- Review distributed abuse controls, dormant/closed boundaries, provider failure responses, replay and offer deadline, idempotent setup, content/recipient verification and scoped cleanup. Confirm no site or CI path can send/schedule a live campaign as a side effect.
-  Inspect input validation, secret/log/client exposure, error hygiene, access and deploy boundaries, copy/design and scope. Identify only regressions introduced or worsened by the range. Never open live-value env files or echo a discovered value.
+- **This round is narrow.** Review this round's delta (`3d615ae..52fe6cf`) only. Confirm round 4's Blocking finding is fixed at the new head and that the delta adds no new Blocking issue. Report a problem outside the delta only if it is Blocking; list anything else as a follow-up, not a finding. Rounds 1–4 covered the whole range; their hunt lists are in the git history of this brief.
+- **Round 4's finding at the new head:** a contact found by the read is only ever updated, never created (`refreshSubscribed`, `restore` and `undoRestore` in `audience.ts`, now Mailchimp's update-only PATCH). A contact gone by then gets a 404, nothing more is written and the answer is "upstream"; the undo counts a 404 as done. Confirm that no path re-creates a contact without `webinar`, and that the exclusion re-sent with the seat tag never reaches a contact the read showed without it (A9).
 
 ## Returned record
 
@@ -168,3 +152,42 @@ All three findings were confirmed against the code and fixed. Each has new tests
    - An answer that cannot be read gets "upstream" (try again) and no tag.
 
    Test: "WB-010 (Codex W1 round 3 #3) an opt-out that lands between the read and the update: …".
+
+## Round 4 — REQUEST CHANGES at `3d615ae` (Codex, 3 December 2026)
+
+The returned record, verbatim as the owner pasted it (the reviewer's link labels included):
+
+Range and scope. GitHub’s PR head matched 03761fb3594037e25dd8954c47cf5ed25d8ef28d. The sole commit after the reviewed head changed only docs/code-reviews/W1-webinar-journey-review.md, as authorized. The verified range from the new main contains 55 paths, 49 added and 6 modified. I reviewed registration, consent and audience updates, abuse controls, join/calendar/replay routes, email templates, operator checks, tests and runbook. CI1’s package.json change is already in the base. Branch brief
+
+Round‑3 disposition. All three reported scenarios are fixed. A contact read as archived receives the non-emailable confirmation without a provider write. A commented-out anchor no longer satisfies the required join destination. An existing-member update that returns unsubscribed no longer triggers the journey or promises an email. A separate race remains when the contact disappears after the initial lookup.
+
+Blocking — An existing-member update can recreate a webinar-only contact without its broad-mail exclusion.
+
+- Location: src/lib/webinar-campaign/audience.ts:646, existing-subscriber registration. The restore path also uses a create-capable update at :812. Reviewed source
+- Issue: The update sets status_if_new to subscribed. If it creates the member, the following write applies only the seat tag. The adapter derives its excluded result from the member it read before the update.
+- Failure scenario: An offline check with the pinned adapter started with a subscribed, webinar-only contact carrying the exclusion. The contact was removed between lookup and update. The upsert recreated it as subscribed, the seat-tag write succeeded, and the adapter reported excluded: true. The recreated member had no exclusion and was eligible for broad mail.
+- Suggested fix: Use an existing-member-only update for a member found by lookup. If it disappears, fail closed or restart through the new-member path that creates the subscription and exclusion together. Apply the same rule to restoration and retain the interleaving as a regression test.
+- Confidence: High. Fix before merge.
+
+Checks and evidence. On the detached code head, pnpm typecheck, pnpm lint, pnpm exec prettier --check --end-of-line auto ., range git diff --check, both focused Node suites, pnpm run test:unit, pnpm build and pnpm test:e2e:list passed. The focused suites passed 12/12 and 119/119. The full suite passed 137/137 with zero skips. Discovery listed 160 tests in 49 files. The offline campaign self-test passed 57 checks, and copy-file --check passed. GitHub confirmed successful Code Check, including audit and secret scan, successful deployment 8250659072, and a passing CI1 Preview regression at the reviewed code head. The later PR-head close result is separate. The W1 fixture-based Preview gate and WB‑015/WB‑016 rehearsal remain unverified by this review. Code Check · Reviewed-head Preview regression · Preview
+
+REQUEST CHANGES — review base 58019b18195aa95e8ca08d5ea66390b77afefc7a · reviewed head 3d615ae45bd8f4887f996a642b66df7235106128
+
+### Builder's response (commit `52fe6cf`)
+
+The finding was confirmed against the code and fixed, with new tests that fail on the reviewed code. No visitor-facing or operator-facing words changed: the visitor sees the existing "try again" words, and the server's log lines keep their step-and-status form (for example "update 404 upstream"). Before commit, two independent reviewers checked the fix: one ran some 770,000 interleavings of outside changes (removal, archiving, opt-out, tag loss) and failed or lost answers against both versions of the adapter, and the other killed all 14 mutants of the fix. A follow-up corrected the sprint record's wording, and a final reviewer checked the result again. Everything is in the sprint record, "Independent review round 4 (Codex, 3 December 2026)", with the residuals.
+
+1. **Blocking: an existing-member update could re-create a webinar-only contact without its exclusion.**
+   - A contact found by the read is only ever updated, never created (Codex's suggestion). The update, the restore and the compensating undo now use Mailchimp's "Update list member" (PATCH) instead of the create-capable "Add or update" (PUT), and the adapter's method type rules PUT out at compile time. Each sends what it sent before, without the create-only `status_if_new` and the address.
+   - A contact gone by then answers 404: nothing more is written and the answer is "upstream", so the visitor is asked to try again. The retry finds nobody and takes the new-contact path, which creates the subscription and `webinar` in one call.
+   - The compensating undo counts a 404 as done: a contact that no longer exists is not subscribed. The 404 is still logged as a warning.
+   - Belt and braces: on the already-subscribed path, the exclusion the read showed is sent again with the seat tag, as the restore already did. A contact that comes back without its tags before that call (archived and unarchived in between) still ends excluded. A contact the read showed without `webinar` never gets it (A9).
+
+   Tests: four new tests named "WB-010 (Codex W1 round 4) …", one for each point above. Each fails on `3d615ae` and passes now. The fake Mailchimp models PATCH as update-only and PUT as add-or-update.
+
+   Residuals, recorded:
+   - Mailchimp's real answers to PATCH have not been seen yet; the owner's end-to-end test after merge includes a repeat sign-up.
+   - `webinar` taken off by hand in the second between the read and the tag call comes back. This fails safe: less mail, never more.
+   - The ops tool's `self-test --live` guard still allows only PUT for an update, which that self-test never reaches.
+
+   Stack: W2's report tests have their own fake Mailchimp. W2's commit `696cc8a` (test-only) gives it the same update-only PATCH, so W2 and W3 pass with this fix merged in.
