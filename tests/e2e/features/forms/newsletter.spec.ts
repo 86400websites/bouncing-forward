@@ -87,6 +87,36 @@ test(
 );
 
 test(
+  "the journal form sends the newsletter request and shows the download on success",
+  { tag: ["@CI-JOURNAL", "@desktop-only"] },
+  async ({ page, target, api }) => {
+    const email = "journal@example.invalid";
+    const requests: unknown[] = [];
+    await page.route(target.origin + "/api/newsletter", async (route) => {
+      if (route.request().method() === "POST")
+        requests.push(route.request().postDataJSON());
+      await route.fulfill({ json: { ok: true } });
+    });
+    await page.goto("/");
+    const region = signup(page);
+    await region.getByLabel("First name").fill("Journal test");
+    await region.getByLabel("Email address").fill(email);
+    await region.getByRole("button", { name: SUBMIT }).click();
+    await expect(region.getByText(WELCOME)).toBeVisible();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      email,
+      firstName: "Journal test",
+      source: "newsletter",
+    });
+    await expect(
+      region.getByRole("link", { name: /Download the 7 Step Journal/ }),
+    ).toHaveAttribute("href", JOURNAL_PDF);
+    await expectPdf(api, JOURNAL_PDF);
+  },
+);
+
+test(
   "FM-002 a valid sign-up shows the welcome box with the 7 Step Journal download, and the address lands in Mailchimp tagged newsletter",
   {
     tag: ["@FM-002", "@forms", "@desktop-only"],
@@ -116,7 +146,7 @@ test(
     );
     await region.getByRole("button", { name: SUBMIT }).click();
     const res = await apiResponse;
-    expect(res.status()).toBe(200);
+    expect(res.status(), "CI_NEWSLETTER_HTTP_" + res.status()).toBe(200);
     expect(await res.json()).toEqual({ ok: true });
     await expect(region.getByText(WELCOME)).toBeVisible({ timeout: 15_000 });
     await expect(
