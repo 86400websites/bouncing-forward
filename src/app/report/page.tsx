@@ -20,11 +20,11 @@ import {
   loadCampaignContext,
   type CampaignContext,
 } from "@/lib/webinar-campaign/event-source";
-import { readManagerAccess } from "@/lib/webinar-campaign/manager";
 import { MANAGER_COPY } from "@/lib/webinar-campaign/manager-copy";
 import { REPORT_COPY } from "@/lib/webinar-campaign/report-copy";
 import {
   loadReport,
+  reportSessionGate,
   START_AGAIN_PATH,
   type ReportDeps,
   type ReportState,
@@ -93,25 +93,24 @@ export default async function ReportPage({
   searchParams: SearchParams;
 }) {
   const [params, requestHeaders] = await Promise.all([searchParams, headers()]);
-  const context = await loadCampaignContext({
-    env: process.env,
-    fetch,
-    now: () => new Date(),
-  });
+  const code = typeof params.m === "string" ? params.m : null;
+  const cookie = requestHeaders.get("cookie");
+  const contextDeps = { env: process.env, fetch, now: () => new Date() };
+  // W3: the report's own settings and session come first, as in W2, so a
+  // request that is not signed in never reaches the webinar store (in
+  // manager mode, loading the webinar reads it) (Codex W3 round 3).
+  const session = reportSessionGate(contextDeps.env, cookie, new Date());
+  if (session === "off") return <SwitchedOff />;
+  if (session === "signed-out") {
+    return <SignIn notice={reportNotice(code, false)} />;
+  }
+  const context = await loadCampaignContext(contextDeps);
   // W3: in manager mode with no live webinar there is no campaign to report
-  // on. Signed in, say which (with the way to the manager) and read nothing:
-  // "dormant" means nothing is published or the page is switched off; any
-  // other kind means the webinar database couldn't be read just now (never
-  // "publish one", which would send the owner the wrong way). Signed out or
-  // switched off, loadReport answers as always, reading nothing.
-  if (
-    hasNoLiveWebinar(context) &&
-    readManagerAccess(
-      context.settings,
-      requestHeaders.get("cookie"),
-      new Date(),
-    ).kind === "signed-in"
-  ) {
+  // on. Say which (with the way to the manager) and read nothing: "dormant"
+  // means nothing is published or the page is switched off; any other kind
+  // means the webinar database couldn't be read just now (never "publish
+  // one", which would send the owner the wrong way).
+  if (hasNoLiveWebinar(context)) {
     return context.config.kind === "dormant" ? (
       <NoLiveWebinar
         heading={MANAGER_COPY.report.noLiveHeading}
@@ -124,11 +123,7 @@ export default async function ReportPage({
       />
     );
   }
-  const state = await loadReport(
-    reportDeps(context),
-    requestHeaders.get("cookie"),
-  );
-  const code = typeof params.m === "string" ? params.m : null;
+  const state = await loadReport(reportDeps(context), cookie);
 
   if (state.kind === "off") return <SwitchedOff />;
   if (state.kind === "signed-out") {

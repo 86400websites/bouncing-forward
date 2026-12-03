@@ -5,6 +5,7 @@ import {
 import {
   handleReportLogin,
   handleReportOtherMethod,
+  reportLoginGate,
   type ReportDeps,
 } from "@/lib/webinar-campaign/report-handlers";
 
@@ -36,6 +37,11 @@ function deps(context: CampaignContext): ReportDeps {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  // W3: another site's request is refused before the webinar is loaded (in
+  // manager mode that reads the store), as sign-in's own first step
+  // (Codex W3 round 3).
+  const refused = reportLoginGate(request);
+  if (refused !== null) return refused;
   const context = await loadCampaignContext({
     env: process.env,
     fetch,

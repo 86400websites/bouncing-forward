@@ -83,11 +83,25 @@ import {
  * HTML comment before </body> holding the SHA-256 of the rendered email
  * (campaignHtml), a marker for people only. A campaign carries the current
  * words when its stored HTML equals what was sent (line endings aside), or,
- * with any fingerprint comment set aside, says the same words with the same
- * links, images, alternative texts and Outlook-only parts (substanceOf): so
+ * with any fingerprint comment set aside (one standing on its own: inside a
+ * tag it is part of that tag), reads as the same email: the same visible
+ * words, the same links, images, form addresses and alternative texts, each
+ * on its own element and in its own place among the words, each link's
+ * start and end tags in their places too, and the same Outlook-only parts
+ * (substanceOf); and holds the same merge tags, written alike and in the
+ * same order (mergeTagsOf), because Mailchimp's merge pass acts on the raw
+ * HTML before any mail program reads it, wherever a merge tag stands. So
  * the check still holds if Mailchimp reformats the HTML it stores
- * (UNVERIFIED either way), while a copy edited in Mailchimp never passes,
- * whatever fingerprint it still carries.
+ * (UNVERIFIED either way), while a copy with any of those changed, two
+ * links exchanged included, never passes, whatever fingerprint it still
+ * carries; nor does a copy holding markup that a mail program could read
+ * differently. Not compared: styles and classes (a button hidden or
+ * recoloured, words a stylesheet adds), other attributes (a tooltip, say),
+ * where the other tags stand (a table cell, say), and where an Outlook-only
+ * part sits among the words. A copy changed only in those still passes,
+ * even where a mail program then nests the words otherwise: moved table
+ * cells can still end a link before its </a>, or keep an earlier link open
+ * past its own, so that words land in another link or in none.
  *
  * Mailchimp Marketing API references (read 2 December 2026), in addition to
  * the operations tool's list:
@@ -255,7 +269,12 @@ export const LATE_REPLAY_LEAD_MS = 15 * MINUTE_MS;
 export const GOING_OUT_MS = 15 * MINUTE_MS;
 
 const FINGERPRINT_LABEL = "bf-webinar-manager content";
-const FINGERPRINT = /<!--\s*bf-webinar-manager content ([0-9a-f]{64})\s*-->/g;
+/**
+ * The words inside the fingerprint comment campaignHtml writes. The content
+ * check sets aside only a comment of its own that holds them, never the
+ * same characters inside a tag (round 3 polish).
+ */
+const FINGERPRINT = /^\s*bf-webinar-manager content [0-9a-f]{64}\s*$/;
 
 const MISSING_SETTINGS =
   "Mailchimp's settings are missing or malformed here (MAILCHIMP_API_KEY and MAILCHIMP_AUDIENCE_ID, and MAILCHIMP_SERVER_PREFIX when the key has no data-centre suffix): nothing was requested";
@@ -414,7 +433,14 @@ export function campaignHtml(html: string): string {
     : `${html.slice(0, at)}${mark}${html.slice(at)}`;
 }
 
-/** Named entities decoded by the content check; any other stays as written. */
+/**
+ * Named entities decoded by the content check; any other stays as written,
+ * so a copy that uses one makes the email read as changed. Beyond the
+ * markup's own, the typographic ones a mail program may write in place of a
+ * character: "→" is in the words of all seven emails, so a copy that spells
+ * it &rarr; must still count as current (round 3 polish). Each code point is
+ * the one the HTML standard's table of named character references gives.
+ */
 const NAMED_ENTITIES: ReadonlyMap<string, string> = new Map([
   ["amp", "&"],
   ["lt", "<"],
@@ -437,6 +463,25 @@ const NAMED_ENTITIES: ReadonlyMap<string, string> = new Map([
   ["copy", "©"],
   ["reg", "®"],
   ["trade", "™"],
+  ["larr", "←"],
+  ["uarr", "↑"],
+  ["rarr", "→"],
+  ["darr", "↓"],
+  ["harr", "↔"],
+  ["laquo", "«"],
+  ["raquo", "»"],
+  ["lsaquo", "‹"],
+  ["rsaquo", "›"],
+  ["sbquo", "‚"],
+  ["bdquo", "„"],
+  // Three spaces that look alike: U+2002, U+2003 and U+2009, in this order.
+  ["ensp", " "],
+  ["emsp", " "],
+  ["thinsp", " "],
+  ["euro", "€"],
+  ["pound", "£"],
+  ["deg", "°"],
+  ["times", "×"],
 ]);
 
 function decodeEntities(value: string): string {
@@ -458,55 +503,216 @@ function decodeEntities(value: string): string {
 }
 
 const collapse = (value: string) => value.replace(/\s+/g, " ").trim();
-/** A tag, quoted attribute values (which may hold ">") included. */
-const HTML_TAG = /<(?:[^>"']|"[^"]*"|'[^']*')*>/g;
-/** The link, image and alternative-text attributes inside one tag. */
-const SUBSTANCE_ATTRIBUTE =
-  /\s(href|src|alt)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
-/** Parts of a document no reader sees as text. */
-const UNSEEN_BLOCKS =
-  /<(head|style|script|title)\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/\1\s*>/gi;
+/**
+ * An attribute's value with its white space collapsed the way the HTML
+ * parser counts it: tab, line feed, form feed, carriage return and space
+ * only. JavaScript's \s also takes a no-break space, which a mail program
+ * keeps as part of a link.
+ */
+const tidy = (value: string) =>
+  value.replace(/[\t\n\f\r ]+/g, " ").replace(/^ | $/g, "");
+/** A name as the HTML parser folds it: ASCII capitals only. */
+const asciiLower = (value: string) =>
+  value.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+/**
+ * The next comment (its words in group 1), tag (quoted attribute values,
+ * which may hold ">", "<!--" or "<style>", included) or a "<" that starts
+ * neither, read from left to right as the parser reads them: a comment or
+ * a <style> written inside an attribute's value stays part of that tag.
+ */
+const TOKEN = /<!--([\s\S]*?)-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|</g;
+/**
+ * A tag that every reader parses alike, browsers and mail programs: a
+ * doctype, or a name (group 2) after an optional slash (group 1), then its
+ * attributes (group 3), each after white space, each value in double
+ * quotes, single quotes or none (then without white space, quotes, "=",
+ * "<", ">" or a backtick), and an optional slash before ">". White space is
+ * the parser's own (tab, line feed, form feed, carriage return, space), so a
+ * no-break space stays part of a name, as a mail program reads it. Any
+ * other tag can be read in more than one way (Codex W3 round 3): an
+ * attribute after a slash or run into a quoted value, an unquoted value
+ * holding "=", a quote inside a name.
+ */
+const CANONICAL_TAG =
+  /^<(?:!doctype[\t\n\f\r ][^>]*|(\/?)([A-Za-z][^\t\n\f\r />"'<=`]*)((?:[\t\n\f\r ]+[^\t\n\f\r />"'<=`]+(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r "'<=>`]+))?)*)[\t\n\f\r ]*\/?)>$/i;
+/** One attribute of a canonical tag: its name, then its value in one of three forms. */
+const ATTRIBUTE =
+  /[\t\n\f\r ]+([^\t\n\f\r />"'<=`]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r "'<=>`]+)))?/g;
+/**
+ * The attributes compared: where a click goes (a link, an SVG link, a
+ * form's address), which image shows (a source, a set of sources, a
+ * background, a video's poster, an object's data) and the words they hold
+ * (alternative text, a form field's value or placeholder). The rendered
+ * emails use href, src and alt only.
+ */
+const COMPARED_ATTRIBUTES: ReadonlySet<string> = new Set([
+  "href",
+  "xlink:href",
+  "action",
+  "formaction",
+  "src",
+  "srcset",
+  "background",
+  "poster",
+  "data",
+  "alt",
+  "value",
+  "placeholder",
+]);
+/** Elements whose words no reader sees, each up to its own end tag. */
+const UNSEEN_ELEMENTS: ReadonlyMap<string, RegExp> = new Map([
+  ["style", /<\/style(?=[\t\n\f\r />])/gi],
+  ["title", /<\/title(?=[\t\n\f\r />])/gi],
+]);
+/**
+ * Elements the rendered emails never use that change how what follows them
+ * is read, or that a browser and a mail program read differently: a script
+ * and the others whose words a browser does not read as markup (noscript,
+ * frames, a text area, xmp, plaintext), SVG and MathML (read by other
+ * rules), a template (never shown). A copy holding one is never current.
+ */
+const UNREAD_ELEMENTS: ReadonlySet<string> = new Set([
+  "script",
+  "noscript",
+  "iframe",
+  "noembed",
+  "noframes",
+  "textarea",
+  "xmp",
+  "plaintext",
+  "svg",
+  "math",
+  "template",
+]);
 
 /**
- * What an email says and where it points, whatever Mailchimp does to the
- * markup: its visible words (entities decoded, white space collapsed), every
- * link, image and alternative text (sorted), and each HTML comment as
- * written (Outlook's conditional parts, with their own buttons and links,
- * live in comments). Quotes, attribute order, letter case of tags, entity
- * spelling, line endings, indentation and anything added to <head> without a
- * link do not change it.
+ * What an email says and where it points, read the way a mail program reads
+ * it, whatever Mailchimp does to the markup: every tag carrying a compared
+ * attribute (COMPARED_ATTRIBUTES), and every link's start and end tag (<a>,
+ * </a>) with or without one, in document order, as its name (lower case,
+ * with the slash of a closing tag) and those values (decoded, white space
+ * collapsed), sorted within the tag only, so a value never leaves its
+ * element; the visible words (entities decoded, white space collapsed) in
+ * runs cut at each of those tags, so each link, its end and each image keep
+ * their places among the words; and each HTML comment as written, in order
+ * (Outlook's conditional parts, with their own buttons and links, live in
+ * comments), except a fingerprint comment (FINGERPRINT): one standing on its
+ * own is set aside, while the same characters inside a tag stay part of its
+ * value. The words inside <style> and <title> are left out. Merge tags are
+ * compared apart from this, as Mailchimp finds them (mergeTagsOf).
+ *
+ * Exchanging two links, moving a link or its </a> to other words, or
+ * deleting or adding either changes it (Codex W3 round 3); quotes,
+ * attribute order within a tag, letter case of names, entity spelling, line
+ * endings, indentation, a fingerprint comment, and other tags without a
+ * compared attribute (a <meta> or <style> added to <head>, say) do not. Not
+ * compared: styles and classes, other attributes (a tooltip, say), where
+ * those other tags stand (a table cell, say), and where a comment sits
+ * among the words. Those tags decide how a mail program nests what lies
+ * between them, so a copy that moves table cells can still make it end a
+ * link before its </a>, or keep an earlier link open past its own: words
+ * then land in another link or in none.
+ *
+ * Null when the HTML holds anything a mail program could read differently
+ * from this: a tag that is not canonical (CANONICAL_TAG), a "<" that starts
+ * neither a comment nor a tag, an element in UNREAD_ELEMENTS, a <style> or
+ * <title> left open, or a comment that a parser ends elsewhere ("<!-->",
+ * "<!--->" or "--!>" inside).
  */
 function substanceOf(html: string): {
-  readonly text: string;
-  readonly attributes: readonly string[];
+  readonly words: readonly string[];
+  readonly tags: readonly string[];
   readonly comments: readonly string[];
-} {
+} | null {
+  const words: string[] = [];
+  const tags: string[] = [];
   const comments: string[] = [];
-  const markup = html.replace(/<!--([\s\S]*?)-->/g, (_whole, body: string) => {
-    comments.push(collapse(body));
-    return " ";
-  });
-  const attributes: string[] = [];
-  for (const tag of markup.matchAll(HTML_TAG)) {
-    for (const attribute of tag[0].matchAll(SUBSTANCE_ATTRIBUTE)) {
-      const value = attribute[2] ?? attribute[3] ?? attribute[4] ?? "";
-      attributes.push(
-        `${attribute[1].toLowerCase()}=${collapse(decodeEntities(value))}`,
-      );
+  const token = new RegExp(TOKEN);
+  let run = "";
+  let from = 0;
+  for (let found = token.exec(html); found; found = token.exec(html)) {
+    run += `${html.slice(from, found.index)} `;
+    from = token.lastIndex;
+    if (found[1] !== undefined) {
+      if (/^-?>|--!>/.test(found[1])) return null;
+      // The fingerprint is set aside only here, standing as a comment of its
+      // own. Written inside a tag (into a link's address, say), it is part
+      // of that tag's value and compared with it: the link is broken.
+      if (!FINGERPRINT.test(found[1])) comments.push(collapse(found[1]));
+      continue;
     }
+    const tag = CANONICAL_TAG.exec(found[0]);
+    if (tag === null) return null;
+    const name = asciiLower(tag[2] ?? "");
+    if (UNREAD_ELEMENTS.has(name)) return null;
+    // The words of a <style> or <title> are not markup: they run to its own
+    // end tag, where reading goes on.
+    const end = tag[1] === "" ? UNSEEN_ELEMENTS.get(name) : undefined;
+    if (end !== undefined) {
+      end.lastIndex = from;
+      const close = end.exec(html);
+      if (close === null) return null;
+      from = close.index;
+      token.lastIndex = close.index;
+    }
+    const values = [...(tag[3] ?? "").matchAll(ATTRIBUTE)]
+      .filter((attribute) => COMPARED_ATTRIBUTES.has(asciiLower(attribute[1])))
+      .map(
+        (attribute) =>
+          `${asciiLower(attribute[1])}=${tidy(
+            decodeEntities(attribute[2] ?? attribute[3] ?? attribute[4] ?? ""),
+          )}`,
+      );
+    // A link's start and end tags count even without a compared attribute:
+    // they decide which words a reader can click. A deleted </a> can leave
+    // its link open over the words after it, the join button's included;
+    // an <a> without an address ends the link before it, so the words after
+    // it lead nowhere.
+    if (values.length === 0 && name !== "a") continue;
+    words.push(collapse(decodeEntities(run)));
+    tags.push(JSON.stringify([`${tag[1]}${name}`, ...values.sort()]));
+    run = "";
   }
-  const text = collapse(
-    decodeEntities(markup.replace(UNSEEN_BLOCKS, " ").replace(HTML_TAG, " ")),
-  );
-  return { text, attributes: attributes.sort(), comments };
+  words.push(collapse(decodeEntities(`${run}${html.slice(from)}`)));
+  return { words, tags, comments };
+}
+
+/**
+ * A Mailchimp merge tag as Mailchimp's merge pass finds it in the raw HTML:
+ * "*|" up to the next "|*". A bar written %7C, as a link's address may
+ * carry it, counts too: whether Mailchimp reads that form is UNVERIFIED,
+ * and counting it can only make a copy read as changed.
+ */
+const MERGE_TAG = /\*(?:\||%7[cC])[\s\S]*?(?:\||%7[cC])\*/g;
+
+/**
+ * Every merge tag in an email's HTML, in order, exactly as written (Codex
+ * W3 round 3 polish). Mailchimp replaces them in the raw HTML before any
+ * mail program reads it, wherever they stand: in the words and links that
+ * substanceOf compares, and also where it does not look (a <title> or
+ * <style>, an attribute's name or a value it does not compare, the
+ * doctype). A conditional block there, from *|IF:...|* or *|IFNOT:...|* to
+ * *|END:IF|*, removes everything between, tags included, so a copy that
+ * reads as the same email could still reach readers with its join button
+ * gone or leading to the unsubscribe link. A merge tag spelled with an
+ * entity (the bar as &#124;) is no merge tag to Mailchimp, which leaves it
+ * as written, while substanceOf decodes it into one.
+ */
+function mergeTagsOf(html: string): readonly string[] {
+  return html.match(MERGE_TAG) ?? [];
 }
 
 /**
  * True when Mailchimp's stored HTML is the rendered email this run would
- * send: exactly what was sent (line endings aside), or the same words,
- * links, images and Outlook parts once any fingerprint comment is set aside
- * (substanceOf), so a reformatted copy still counts and an edited one never
- * does, whatever fingerprint it carries.
+ * send: exactly what was sent (line endings aside), or, once any
+ * fingerprint comment standing on its own is set aside (substanceOf: one
+ * inside a tag stays part of it), the same words, links, images and Outlook
+ * parts, each in its place, with the same merge tags in the same order
+ * (mergeTagsOf), so a reformatted copy still counts. A copy with any of
+ * those changed never counts, whatever fingerprint it carries, and neither
+ * does one holding markup a mail program could read differently
+ * (substanceOf is null); a copy changed only in what substanceOf leaves out
+ * still does.
  */
 function contentCurrent(
   stored: string | null | undefined,
@@ -515,11 +721,14 @@ function contentCurrent(
   if (typeof stored !== "string") return false;
   const normalised = stored.replace(/\r\n?/g, "\n");
   if (normalised === campaignHtml(html)) return true;
-  const kept = substanceOf(normalised.replace(FINGERPRINT, " "));
+  const kept = substanceOf(normalised);
   const sent = substanceOf(html);
   return (
-    kept.text === sent.text &&
-    sameList(kept.attributes, sent.attributes) &&
+    kept !== null &&
+    sent !== null &&
+    sameList(mergeTagsOf(normalised), mergeTagsOf(html)) &&
+    sameList(kept.words, sent.words) &&
+    sameList(kept.tags, sent.tags) &&
     sameList(kept.comments, sent.comments)
   );
 }

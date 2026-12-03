@@ -67,6 +67,13 @@ import { checkThrottle, clientIp, type ThrottleDecision } from "./throttling";
  * only while its marker still matches: done → /report?m=reset-done; changed
  * since the page opened → ?m=stale; no answer → ?m=failed.
  *
+ * W3: reportSessionGate, reportLoginGate and reportResetGate are those
+ * first checks on their own, without the body, for the pages and routes to
+ * run before they load the webinar: in manager mode that load reads the
+ * webinar store, so a request from another site, or (pages and reset) one
+ * that is not signed in, never reaches it (Codex W3 round 3). The handlers
+ * and loadReport then check everything again, in their own order.
+ *
  * Every answer carries `Cache-Control: private, no-store` and
  * `X-Robots-Tag: noindex, nofollow`. Redirects go to fixed relative paths
  * with fixed `m` codes, never echoing input. Text bodies come from
@@ -386,6 +393,23 @@ export async function handleReportLogin(
   }
 }
 
+/**
+ * POST /report/login's first step on its own, for the route to run before
+ * it loads the webinar: another site's request → 403, as handleReportLogin
+ * answers; null otherwise. Only this step, so every answer keeps sign-in's
+ * order (the form's type and size come before the report's settings).
+ * Every other POST, whatever its body, still loads the live webinar before
+ * the form's type and size, the report's settings, the attempt limits and
+ * the password are checked (its campaign keys the attempt limits). This
+ * step reads headers only, which a client other than a browser can send to
+ * match. The load reads only the published record that an anonymous visit
+ * to /conversation reads, through the same cache, and nothing with the
+ * report off.
+ */
+export function reportLoginGate(request: Request): Response | null {
+  return isSameOriginRequest(request.headers) ? null : forbidden();
+}
+
 // ── Sign out ────────────────────────────────────────────────────────────
 
 /** POST /report/logout: clears the session cookie. */
@@ -466,6 +490,32 @@ export async function handleReportReset(
   }
 }
 
+/**
+ * POST /report/reset's checks that need no body, with handleReportReset's
+ * answers: another site → 403; the report off → 303 /report (its problems
+ * logged by name); no valid session → 303 /report?m=expired; null when all
+ * pass. The route runs it in manager mode before it loads the webinar, so
+ * a refused request never reaches the store. It never reads the body, so
+ * it puts the session before the form's type and size: classic mode, which
+ * reads no store, keeps the handler's own order.
+ */
+export function reportResetGate(
+  request: Request,
+  env: Env,
+  now: Date,
+): Response | null {
+  if (!isSameOriginRequest(request.headers)) return forbidden();
+  const access = readReportAccess(env);
+  if (access.kind !== "ready") {
+    logOff(access, env);
+    return seeOther(reportLocation());
+  }
+  if (!hasValidSession(access, request.headers.get("cookie"), now)) {
+    return seeOther(reportLocation("expired"));
+  }
+  return null;
+}
+
 // ── Other methods ───────────────────────────────────────────────────────
 
 /** Any method but POST on the report's form handlers. */
@@ -506,6 +556,31 @@ export type ReportState =
        */
       readonly collecting: boolean;
     };
+
+/** Whether a request may see the report: loadReport's first two answers. */
+export type ReportSession = "off" | "signed-out" | "signed-in";
+
+/**
+ * The report's settings and the session cookie, before anything is read:
+ * "off" (the problems logged by name, as loadReport logs them), "signed-out"
+ * or "signed-in". The pages run it before they load the webinar, so a
+ * request that is not signed in never reaches the store; loadReport checks
+ * both again (the same settings: none of them is a BF_WEBINAR_* value).
+ */
+export function reportSessionGate(
+  env: Env,
+  cookieHeader: string | null | undefined,
+  now: Date,
+): ReportSession {
+  const access = readReportAccess(env);
+  if (access.kind !== "ready") {
+    logOff(access, env);
+    return "off";
+  }
+  return hasValidSession(access, cookieHeader, now)
+    ? "signed-in"
+    : "signed-out";
+}
 
 /** The store's host name (and port, locally), for the "data from" line. */
 function hostOf(origin: string): string {

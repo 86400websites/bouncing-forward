@@ -1,5 +1,6 @@
 import {
   hasNoLiveWebinar,
+  isManagerMode,
   loadCampaignContext,
   type CampaignContext,
 } from "@/lib/webinar-campaign/event-source";
@@ -7,6 +8,7 @@ import {
   handleReportOtherMethod,
   handleReportReset,
   REPORT_PATH,
+  reportResetGate,
   type ReportDeps,
 } from "@/lib/webinar-campaign/report-handlers";
 
@@ -39,11 +41,16 @@ function deps(context: CampaignContext): ReportDeps {
 }
 
 export async function POST(request: Request): Promise<Response> {
-  const context = await loadCampaignContext({
-    env: process.env,
-    fetch,
-    now: () => new Date(),
-  });
+  const contextDeps = { env: process.env, fetch, now: () => new Date() };
+  // W3: in manager mode, loading the webinar reads the store, so another
+  // site, the report off and a missing session are answered first, without
+  // reading the body (Codex W3 round 3). Classic mode reads no store and
+  // keeps W2's order (the form's type and size before the session).
+  if (isManagerMode(contextDeps.env)) {
+    const refused = reportResetGate(request, contextDeps.env, new Date());
+    if (refused !== null) return refused;
+  }
+  const context = await loadCampaignContext(contextDeps);
   // W3: manager mode with no live webinar has no campaign to reset (its
   // context carries event.ts's id for shapes only): back to /report, which
   // says so. Nothing is read or written.

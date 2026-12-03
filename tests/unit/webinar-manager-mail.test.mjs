@@ -2086,8 +2086,10 @@ test("§3e the content check compares the words, links, images and Outlook parts
   );
   assert.equal(again.writes.length, 0, "a rerun still changes nothing");
   // Mailchimp writes the markup its own way and drops the fingerprint:
-  // other quotes, capital tags, entities as characters and characters as
-  // entities, no indentation. The words and links are the same: current.
+  // other quotes, the link or image source last inside its tag, capital
+  // tags, entities as characters and characters as entities (the "→" in
+  // every email's words as &rarr;), no indentation. The words and links are
+  // the same, each in its place: current.
   const reserialised = managerFake({
     store: (html) =>
       outsideComments(
@@ -2095,12 +2097,14 @@ test("§3e the content check compares the words, links, images and Outlook parts
         (part) =>
           part
             .replace(/ (href|src|alt)="([^"']*)"/g, " $1='$2'")
+            .replace(/<(a|img) ((?:href|src)='[^']*') ([^>]*)>/g, "<$1 $3 $2>")
             .replace(
-              /<(\/?)(p|td|a|table)\b/g,
+              /<(\/?)(p|td|a|table|img)\b/g,
               (_whole, slash, name) => `<${slash}${name.toUpperCase()}`,
             )
             .replace(/&nbsp;/g, " ")
             .replace(/’/g, "&rsquo;")
+            .replace(/→/g, "&rarr;")
             .replace(/&amp;/g, "&#38;")
             .replace(/\n[ \t]+/g, "\n"),
       ),
@@ -2113,6 +2117,16 @@ test("§3e the content check compares the words, links, images and Outlook parts
   assert.ok(
     !stored03.includes("bf-webinar-manager") && stored03.includes("<P "),
     "the copy Mailchimp keeps differs from what was sent",
+  );
+  assert.match(
+    stored03,
+    /<IMG width="216" alt='Bouncing Forward' style="[^"]*" src='[^']*'>/,
+    "attributes in another order inside a tag",
+  );
+  assert.match(
+    stored03,
+    />Join on Zoom &rarr;<\/A>/,
+    "the join button's arrow written as an entity",
   );
   const rerun = await runOp(reserialised, () =>
     mm.prepare(MC_EVENT, LIVE, deps(reserialised)),
@@ -2217,6 +2231,541 @@ test("§3e a copy edited in Mailchimp is never current, whatever fingerprint it 
       label,
     );
   }
+});
+
+/** Replaces one match of `pattern` (which must be there) through `change`. */
+const replaceOnce = (html, pattern, change) => {
+  assert.match(html, pattern);
+  return html.replace(pattern, change);
+};
+/** Email 04's join button and its footer's unsubscribe link, as rendered. */
+const JOIN_BUTTON = /<a href="([^"]*)"( target="_blank" class="btn")/;
+const UNSUBSCRIBE =
+  /<a href="(\*\|UNSUB\|\*)"( target="_blank" style="[^"]*">)Unsubscribe<\/a>/;
+const LOGO = /<img src="[^"]*" width="216" alt="Bouncing Forward"[^>]*>/;
+
+test("Codex W3 round 3 #1: a copy whose links, image or alternative text changed places is never current, the same words and fingerprint notwithstanding (email 04's join button and its unsubscribe link exchanged; the logo moved to the footer; its alternative text moved onto the join button; the join words moved into the unsubscribe link): status flags it, schedule refuses with zero writes, prepare puts the email back", async () => {
+  const edits = [
+    [
+      "the join button's link and the unsubscribe link exchanged",
+      (html) => {
+        const join = JOIN_BUTTON.exec(html)[1];
+        const swapped = replaceOnce(
+          html,
+          JOIN_BUTTON,
+          (_whole, _href, rest) => `<a href="*|UNSUB|*"${rest}`,
+        );
+        return replaceOnce(
+          swapped,
+          UNSUBSCRIBE,
+          (_whole, _href, rest) => `<a href="${join}"${rest}Unsubscribe</a>`,
+        );
+      },
+    ],
+    [
+      "the logo moved to the footer",
+      (html) => {
+        const logo = LOGO.exec(html)[0];
+        return replaceOnce(
+          replaceOnce(html, LOGO, ""),
+          /(>)(Bouncing Forward<\/p>)/,
+          (_whole, open, rest) => `${open}${logo}${rest}`,
+        );
+      },
+    ],
+    [
+      "the logo's alternative text moved onto the join button",
+      (html) =>
+        replaceOnce(
+          replaceOnce(html, / alt="Bouncing Forward"/, ""),
+          JOIN_BUTTON,
+          (_whole, href, rest) =>
+            `<a href="${href}" alt="Bouncing Forward"${rest}`,
+        ),
+    ],
+    [
+      "the join words moved into the unsubscribe link (an empty join link left before it)",
+      (html) => {
+        const join = JOIN_BUTTON.exec(html)[1];
+        const moved = replaceOnce(
+          html,
+          JOIN_BUTTON,
+          (_whole, _href, rest) =>
+            `<a href="${join}" target="_blank" style="display:none"></a><a href="*|UNSUB|*"${rest}`,
+        );
+        return replaceOnce(moved, UNSUBSCRIBE, "Unsubscribe");
+      },
+    ],
+  ];
+  const rendered04 = renderedFor(MC_EVENT, LIVE)["04"].html;
+  for (const [label, edit] of edits) {
+    const fake = await preparedFake();
+    const [campaign04] = fake.titled("04");
+    assert.equal(campaign04.html, mm.campaignHtml(rendered04), label);
+    const edited = edit(campaign04.html);
+    assert.notEqual(edited, campaign04.html, `${label}: the edit applies`);
+    assert.match(
+      edited,
+      /<!-- bf-webinar-manager content [0-9a-f]{64} -->/,
+      `${label}: the fingerprint is still there`,
+    );
+    // The words a reader sees are the same, in the same order.
+    const words = (html) =>
+      html
+        .replace(/<!--[\s\S]*?-->/g, " ")
+        .replace(/<(head|style|title)\b[\s\S]*?<\/\1>/gi, " ")
+        .replace(/<[^>]*>/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+    assert.equal(words(edited), words(campaign04.html), `${label}: same words`);
+    fake.base.setContent(campaign04.id, edited);
+    const { report: seen } = await runOp(fake, () =>
+      mm.status(MC_EVENT, LIVE, deps(fake)),
+    );
+    assert.deepEqual(
+      seen.emails.map((row) => [row.id, row.upToDate]),
+      IDS.map((id) => [id, id !== "04"]),
+      label,
+    );
+    await refusedSchedule(
+      fake,
+      LIVE,
+      NOW,
+      /04 We.re live: the draft ".*" does not carry the current words, subject, sender or segment: prepare first/,
+      label,
+    );
+    const { report, writes } = await runOp(fake, () =>
+      mm.prepare(MC_EVENT, LIVE, deps(fake)),
+    );
+    assert.equal(report.outcome, "done", `${label}: ${allText(report)}`);
+    assert.deepEqual(
+      writes.map((write) => `${write.method} ${write.path}`),
+      [`PUT /campaigns/${campaign04.id}/content`],
+      `${label}: only 04's words are written again`,
+    );
+    assert.equal(fake.titled("04")[0].html, mm.campaignHtml(rendered04), label);
+  }
+});
+
+/** Email 04's join button whole: its link, its style and its words. */
+const JOIN_WHOLE =
+  /<a href="([^"]*)" target="_blank" class="btn" style="([^"]*)">Join the conversation →<\/a>/;
+/** The logo's link to the site, and the logo's image source, as rendered. */
+const LOGO_LINK =
+  /<a href="(https:\/\/www\.bouncing-forward\.com)"( target="_blank")/;
+const LOGO_SOURCE = /<img src="([^"]*)"( width="216" alt="Bouncing Forward")/;
+/** The paragraph after email 04's join button. */
+const LATE_ARRIVALS = /<p [^>]*>Late arrivals are welcome\.<\/p>/;
+const ELSEWHERE_IMAGE = "https://elsewhere.example/other.png";
+const CANCELLED = "This webinar is cancelled; do not join.";
+
+/**
+ * Puts each edit of email 04's prepared copy (its fingerprint kept) in the
+ * fake Mailchimp, then expects: status flags 04 alone, schedule refuses
+ * with zero writes, and prepare writes 04's content back, alone.
+ */
+async function assertEdited04NeverCurrent(edits) {
+  const rendered04 = renderedFor(MC_EVENT, LIVE)["04"].html;
+  for (const [label, edit] of edits) {
+    const fake = await preparedFake();
+    const [campaign04] = fake.titled("04");
+    assert.equal(campaign04.html, mm.campaignHtml(rendered04), label);
+    const edited = edit(campaign04.html);
+    assert.notEqual(edited, campaign04.html, `${label}: the edit applies`);
+    assert.match(
+      edited,
+      /<!-- bf-webinar-manager content [0-9a-f]{64} -->/,
+      `${label}: the fingerprint is still there`,
+    );
+    fake.base.setContent(campaign04.id, edited);
+    const { report: seen } = await runOp(fake, () =>
+      mm.status(MC_EVENT, LIVE, deps(fake)),
+    );
+    assert.deepEqual(
+      seen.emails.map((row) => [row.id, row.upToDate]),
+      IDS.map((id) => [id, id !== "04"]),
+      label,
+    );
+    await refusedSchedule(
+      fake,
+      LIVE,
+      NOW,
+      /04 We.re live: the draft ".*" does not carry the current words, subject, sender or segment: prepare first/,
+      label,
+    );
+    const { report, writes } = await runOp(fake, () =>
+      mm.prepare(MC_EVENT, LIVE, deps(fake)),
+    );
+    assert.equal(report.outcome, "done", `${label}: ${allText(report)}`);
+    assert.deepEqual(
+      writes.map((write) => `${write.method} ${write.path}`),
+      [`PUT /campaigns/${campaign04.id}/content`],
+      `${label}: only 04's words are written again`,
+    );
+    assert.equal(fake.titled("04")[0].html, mm.campaignHtml(rendered04), label);
+  }
+}
+
+test("Codex W3 round 3 #1, a tag a mail program reads otherwise: a second link after a slash or run into a quoted value ahead of the join button's own, the logo's link unquoted holding \"=\", a second image source after a slash, a join button hidden from the check by a quote inside an attribute's name, a no-break space after the join button's name: email 04 is never current (status flags it, schedule refuses with zero writes, prepare puts the email back); a capital doctype, \"/>\" endings and plain unquoted values still are", async () => {
+  // How a browser reads each edit (Chromium, with the network blocked): the
+  // join button goes to *|UNSUB|* (the first of two links counts); the
+  // logo's link goes to elsewhere.example (the unquoted value runs past
+  // "="); the logo shows another image; a second "Join the conversation →"
+  // button goes to *|UNSUB|* while the real one is hidden; the join button
+  // is no link at all (its name runs on past the no-break space). The old
+  // check counted every one of them as current.
+  await assertEdited04NeverCurrent([
+    [
+      "a second link after a slash, before the join button's own",
+      (html) =>
+        replaceOnce(
+          html,
+          JOIN_BUTTON,
+          (_whole, href, rest) => `<a/href="*|UNSUB|*" href="${href}"${rest}`,
+        ),
+    ],
+    [
+      "a second link run into a quoted value, before the join button's own",
+      (html) =>
+        replaceOnce(
+          html,
+          JOIN_BUTTON,
+          (_whole, href, rest) =>
+            `<a title=""href="*|UNSUB|*" href="${href}"${rest}`,
+        ),
+    ],
+    [
+      'the logo\'s link unquoted, holding "="',
+      (html) =>
+        replaceOnce(
+          html,
+          LOGO_LINK,
+          (_whole, href, rest) => `<a href=${href}=@elsewhere.example/${rest}`,
+        ),
+    ],
+    [
+      "a second image source after a slash, before the logo's own",
+      (html) =>
+        replaceOnce(
+          html,
+          LOGO_SOURCE,
+          (_whole, src, rest) =>
+            `<img/src="${ELSEWHERE_IMAGE}" src="${src}"${rest}`,
+        ),
+    ],
+    [
+      "a join button to *|UNSUB|* hidden from the check by a quote inside an attribute's name (the real one hidden from the reader)",
+      (html) =>
+        replaceOnce(
+          html,
+          JOIN_WHOLE,
+          (_whole, href, style) =>
+            `<a href="${href}" target="_blank" class="btn" style="display:none">Join the conversation →</a>` +
+            `<b x"><a/href='*|UNSUB|*' target='_blank' class='btn' style='${style}'>Join the conversation →</a><i "y>`,
+        ),
+    ],
+    [
+      "a no-break space after the join button's name",
+      (html) =>
+        replaceOnce(
+          html,
+          JOIN_BUTTON,
+          (_whole, href, rest) => `<a x href="${href}"${rest}`,
+        ),
+    ],
+  ]);
+  // Markup that every reader reads alike still counts as current: a capital
+  // doctype, "/>" closing the empty tags, plain values without quotes.
+  const fake = await preparedFake();
+  const [campaign04] = fake.titled("04");
+  const alike = outsideComments(campaign04.html, (part) =>
+    part
+      .replace("<!doctype html>", "<!DOCTYPE html>")
+      .replace(/<(meta|link|img)\b([^>]*)>/g, "<$1$2 />")
+      .replace(
+        / (width|height|border|cellpadding|cellspacing)="([0-9]+%?)"/g,
+        " $1=$2",
+      ),
+  );
+  assert.match(
+    alike,
+    /<!DOCTYPE html>[\s\S]*<img src="[^"]*" width=216 [^>]* \/>/,
+  );
+  fake.base.setContent(campaign04.id, alike);
+  const { report: seen } = await runOp(fake, () =>
+    mm.status(MC_EVENT, LIVE, deps(fake)),
+  );
+  assert.deepEqual(
+    seen.emails.map((row) => row.upToDate),
+    [true, true, true, true, true, true],
+  );
+  const { writes } = await runOp(fake, () =>
+    mm.prepare(MC_EVENT, LIVE, deps(fake)),
+  );
+  assert.equal(writes.length, 0, "a copy read alike changes nothing");
+});
+
+test('Codex W3 round 3 #1, the links, images and words the check left out: the join words in a form or an SVG link to another address, another logo image through srcset, <picture> or a background, words hidden from the check behind "<style>" inside an attribute, inside <head> or after an SVG <style>, words in a form field, the join button inside <xmp>: email 04 is never current (status flags it, schedule refuses with zero writes, prepare puts the email back)', async () => {
+  // How a browser reads each edit (Chromium, with the network blocked): the
+  // join words go to elsewhere.example or to *|UNSUB|*; the logo shows
+  // another image; "This webinar is cancelled; do not join." shows; the
+  // join button shows as its own markup, no link. The old check counted
+  // every one of them as current.
+  await assertEdited04NeverCurrent([
+    [
+      "the join words in a form to another address (the join link emptied)",
+      (html) =>
+        replaceOnce(
+          html,
+          JOIN_WHOLE,
+          (_whole, href, style) =>
+            `<a href="${href}" target="_blank" class="btn" style="${style}"></a>` +
+            '<form action="https://elsewhere.example/"><button class="btn">Join the conversation →</button></form>',
+        ),
+    ],
+    [
+      "the join words in an SVG link to *|UNSUB|* (the join link emptied)",
+      (html) =>
+        replaceOnce(
+          html,
+          JOIN_WHOLE,
+          (_whole, href, style) =>
+            `<a href="${href}" target="_blank" class="btn" style="${style}"></a>` +
+            '<svg><a xlink:href="*|UNSUB|*"><text>Join the conversation →</text></a></svg>',
+        ),
+    ],
+    [
+      "another logo image through srcset",
+      (html) =>
+        replaceOnce(
+          html,
+          LOGO_SOURCE,
+          (_whole, src, rest) =>
+            `<img src="${src}" srcset="${ELSEWHERE_IMAGE} 1x"${rest}`,
+        ),
+    ],
+    [
+      "another logo image through <picture>",
+      (html) =>
+        replaceOnce(
+          html,
+          LOGO,
+          (logo) =>
+            `<picture><source srcset="${ELSEWHERE_IMAGE}">${logo}</picture>`,
+        ),
+    ],
+    [
+      "another image as the logo cell's background",
+      (html) =>
+        replaceOnce(
+          html,
+          /<td class="logo-cell"/,
+          `<td class="logo-cell" background="${ELSEWHERE_IMAGE}"`,
+        ),
+    ],
+    [
+      'words hidden from the check behind "<style>" inside an attribute',
+      (html) =>
+        replaceOnce(
+          html,
+          LATE_ARRIVALS,
+          (late) =>
+            `<p title="<style>">${CANCELLED}</p><p title="</style>"></p>${late}`,
+        ),
+    ],
+    [
+      "words inside <head>",
+      (html) => replaceOnce(html, /<\/head>/, `<p>${CANCELLED}</p></head>`),
+    ],
+    [
+      "words after an SVG <style>",
+      (html) =>
+        replaceOnce(
+          html,
+          LATE_ARRIVALS,
+          (late) => `<svg><style><p>${CANCELLED}</p></style></svg>${late}`,
+        ),
+    ],
+    [
+      "words in a form field",
+      (html) =>
+        replaceOnce(
+          html,
+          LATE_ARRIVALS,
+          (late) => `<input type="button" value="${CANCELLED}">${late}`,
+        ),
+    ],
+    [
+      "the join button inside <xmp>",
+      (html) =>
+        replaceOnce(html, JOIN_WHOLE, (button) => `<xmp>${button}</xmp>`),
+    ],
+  ]);
+});
+
+/** The fingerprint comment, and the line campaignHtml gives it before </body>. */
+const FINGERPRINT_COMMENT = /<!-- bf-webinar-manager content [0-9a-f]{64} -->/;
+const FINGERPRINT_LINE =
+  /<!-- bf-webinar-manager content [0-9a-f]{64} -->\n(?=<\/body>)/;
+
+test("Codex W3 round 3 #1, the fingerprint inside a link: copied into email 04's join link, or moved there from before </body>, it is part of that link's address, so the copy is never current (status flags it, schedule refuses with zero writes, prepare puts the email back)", async () => {
+  // A reader's join link then carries the comment's characters in its
+  // address, so it is broken. The old check removed every fingerprint
+  // comment, even one inside a link's value, before reading the copy, and
+  // counted both edits as current. The fingerprint where campaignHtml writes
+  // it is still set aside (the reformatted-copy test keeps it there).
+  const intoJoinLink = (html, fingerprint) =>
+    replaceOnce(
+      html,
+      JOIN_BUTTON,
+      (_whole, href, rest) => `<a href="${href}${fingerprint}"${rest}`,
+    );
+  await assertEdited04NeverCurrent([
+    [
+      "the fingerprint copied into the join button's link",
+      (html) => intoJoinLink(html, FINGERPRINT_COMMENT.exec(html)[0]),
+    ],
+    [
+      "the fingerprint moved into the join button's link",
+      (html) =>
+        intoJoinLink(
+          replaceOnce(html, FINGERPRINT_LINE, ""),
+          FINGERPRINT_COMMENT.exec(html)[0],
+        ),
+    ],
+  ]);
+});
+
+/** The logo's image and the </a> that closes its link, as rendered. */
+const LOGO_LINK_END =
+  /(<img src="[^"]*" width="216" alt="Bouncing Forward"[^>]*>)<\/a>/;
+/** Email 04's greeting, its merge tags as rendered. */
+const GREETING =
+  /\*\|IF:FNAME\|\*Hello \*\|FNAME\|\*,\*\|ELSE:\|\*Hello,\*\|END:IF\|\*/;
+
+test("Codex W3 round 3 #1, Mailchimp's merge pass: a conditional block where the check does not read (inside the join button's other attribute values or names, in two <title>s or two <style>s around it, from the logo's </a> to the join button's words), and merge tags spelled with \"&#124;\": email 04 is never current (status flags it, schedule refuses with zero writes, prepare puts the email back)", async () => {
+  // Mailchimp replaces merge tags in the raw HTML before any mail program
+  // reads it. *|IFNOT:EMAIL|* is false for every reader (each has an email
+  // address), so Mailchimp removes everything from it to its *|END:IF|*.
+  // How Chromium (network blocked) reads each edit after that: the join
+  // words lead to the unsubscribe link (the values or names); the join
+  // button is gone (the <title>s or <style>s); the join words lead to the
+  // homepage (from the logo's </a>). Spelled with &#124;, the merge tags are
+  // not Mailchimp's: the unsubscribe link goes to "*|UNSUB|*" as written and
+  // the greeting shows its merge tags. The previous check counted every one
+  // of them as current.
+  await assertEdited04NeverCurrent([
+    [
+      "a conditional block inside the join button's other attribute values",
+      (html) =>
+        replaceOnce(
+          html,
+          JOIN_BUTTON,
+          (_whole, href, rest) =>
+            `<a title="*|IFNOT:EMAIL|*" href="${href}" data-x='*|END:IF|*" href="*|UNSUB|*" data-y="'${rest}`,
+        ),
+    ],
+    [
+      "a conditional block inside the join button's attribute names",
+      (html) =>
+        replaceOnce(
+          html,
+          JOIN_BUTTON,
+          (_whole, href, rest) =>
+            `<a *|IFNOT:EMAIL|*="" href=${href} *|END:IF|*href="*|UNSUB|*"${rest}`,
+        ),
+    ],
+    [
+      "a conditional block in two <title>s around the join button",
+      (html) =>
+        replaceOnce(
+          html,
+          JOIN_WHOLE,
+          (button) =>
+            `<title>*|IFNOT:EMAIL|*</title>${button}<title>*|END:IF|*</title>`,
+        ),
+    ],
+    [
+      "a conditional block in two <style>s around the join button",
+      (html) =>
+        replaceOnce(
+          html,
+          JOIN_WHOLE,
+          (button) =>
+            `<style>*|IFNOT:EMAIL|*</style>${button}<style>*|END:IF|*</style>`,
+        ),
+    ],
+    [
+      "a conditional block in <title>s from the logo's </a> to the join button's words",
+      (html) =>
+        replaceOnce(
+          replaceOnce(
+            html,
+            LOGO_LINK_END,
+            (_whole, image) => `${image}<title>*|IFNOT:EMAIL|*</title></a>`,
+          ),
+          JOIN_WHOLE,
+          (_whole, href, style) =>
+            `<a href="${href}" target="_blank" class="btn" style="${style}"><title>*|END:IF|*</title>Join the conversation →</a>`,
+        ),
+    ],
+    [
+      'the unsubscribe link and the greeting\'s merge tags spelled with "&#124;"',
+      (html) =>
+        replaceOnce(
+          replaceOnce(
+            html,
+            /href="\*\|UNSUB\|\*"/,
+            'href="*&#124;UNSUB&#124;*"',
+          ),
+          GREETING,
+          "*&#124;IF:FNAME&#124;*Hello *&#124;FNAME&#124;*,*&#124;ELSE:&#124;*Hello,*&#124;END:IF&#124;*",
+        ),
+    ],
+  ]);
+});
+
+test("Codex W3 round 3 #1, where a link starts and ends: the logo's link left open over the join button's words (its </a> deleted, the markup up to the join button taken out, the join link emptied in a table of its own, its words after it), or an <a> without an address opened inside the join button: email 04 is never current (status flags it, schedule refuses with zero writes, prepare puts the email back)", async () => {
+  // How Chromium (network blocked) reads each edit: the join words lead to
+  // the homepage, the logo's link never closed (the join link inside its
+  // own table cell does not end it, and it opens again after that table);
+  // the join words lead nowhere, the <a> without an address having ended
+  // the join link before them. The words, links and image are the same,
+  // each in its place: the previous check counted both as current, and a
+  // check of each </a> alone would still count the second.
+  await assertEdited04NeverCurrent([
+    [
+      "the logo's link left open over the join button's words",
+      (html) => {
+        const logo = LOGO_LINK_END.exec(html);
+        const join = JOIN_WHOLE.exec(html);
+        assert.ok(logo && join && logo.index < join.index);
+        // Every tag between the logo and the join button goes (none of them
+        // carries a link or an image); the words and comments stay.
+        const between = outsideComments(
+          html.slice(logo.index + logo[0].length, join.index),
+          (part) => part.replace(/<[^>]*>/g, ""),
+        );
+        return (
+          html.slice(0, logo.index) +
+          logo[1] +
+          between +
+          `<table><tr><td><a href="${join[1]}" target="_blank" class="btn" style="${join[2]}"></a></td></tr></table>Join the conversation →` +
+          html.slice(join.index + join[0].length)
+        );
+      },
+    ],
+    [
+      "an <a> without an address opened inside the join button",
+      (html) =>
+        replaceOnce(
+          html,
+          JOIN_WHOLE,
+          (_whole, href, style) =>
+            `<a href="${href}" target="_blank" class="btn" style="${style}"><a>Join the conversation →</a>`,
+        ),
+    ],
+  ]);
 });
 
 test("§3e prepare refuses before any request when the webinar is not approved, has two sessions, or its settings or words are not ready", async () => {

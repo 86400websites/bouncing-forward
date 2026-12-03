@@ -4391,14 +4391,17 @@ function routeWorld({ env = WIRE_ENV, store = fakeStore(), mocks = {} } = {}) {
     log,
     counts,
     real,
-    /** One request on a cold cache: exactly one context load, and `reads` store reads. */
-    async request(run, { reads = 1 } = {}) {
+    /**
+     * One request on a cold cache: `loads` context loads (one, or none for
+     * a request the report refuses first), and `reads` store reads.
+     */
+    async request(run, { reads = 1, loads = 1 } = {}) {
       real.clearCampaignCache();
       counts.load = 0;
       counts.with = 0;
       const before = store.count("webinar_manager_live");
       const result = await run();
-      assert.equal(counts.load + counts.with, 1, "one context per request");
+      assert.equal(counts.load + counts.with, loads, "context loads");
       assert.equal(
         store.count("webinar_manager_live") - before,
         reads,
@@ -4784,8 +4787,9 @@ test("W3 §3c wiring, manager mode: /report and /report/start-again read the pub
   );
   assert.ok(textOf(html).includes(MANAGER_COPY.report.manageLink));
   cookie = undefined;
+  // Signed out, the webinar is never loaded (Codex W3 round 3).
   const signedOut = renderToStaticMarkup(
-    await w.request(() => reportPage.default(params)),
+    await w.request(() => reportPage.default(params), { loads: 0, reads: 0 }),
   );
   OUTPUTS.push(signedOut);
   assert.ok(
@@ -4921,7 +4925,7 @@ test("W3 §3c wiring, manager mode with NO live webinar (regression, review 2 De
 
   cookie = undefined;
   const signedOut = renderToStaticMarkup(
-    await w.request(() => reportPage.default(params)),
+    await w.request(() => reportPage.default(params), { loads: 0, reads: 0 }),
   );
   assert.ok(
     hasTag(signedOut, "form", { method: "post", action: "/report/login" }),
@@ -5038,6 +5042,221 @@ test("W3 §3c wiring, manager mode, the webinar database unreadable (verificatio
   assert.equal(refused.location, "/report");
   assert.equal(store.count("webinar_report_reset"), 0, "nothing reset");
   assert.ok(store.reports.has(DRAFT_ID) && store.reports.has(CAMPAIGN.id));
+});
+
+/** A form post from another site (a valid session cookie may ride along). */
+function crossSiteForm(path, body, { cookie } = {}) {
+  const headers = new Headers({
+    host: HOST,
+    origin: "https://elsewhere.example",
+    "sec-fetch-site": "cross-site",
+    "content-type": "application/x-www-form-urlencoded",
+    "x-real-ip": "203.0.113.9",
+  });
+  if (cookie !== undefined) headers.set("cookie", cookie);
+  return new Request(`${SITE}${path}`, { method: "POST", headers, body });
+}
+
+test("Codex W3 round 3 #2: the report's own settings and session come before the webinar store: on a cold cache, /report signed out or switched off, /report/start-again signed out, and POST /report/reset or /report/login from another site, or the reset without a session, never load the webinar or call the store (a live webinar or none); signed in, /report still reads the webinar once and shows its numbers", async () => {
+  const MARKER = "17.4.2.2";
+  const store = fakeStore({
+    summaries: {
+      [DRAFT_ID]: {
+        visits: { instagram: 3 },
+        registrations: { instagram: 2 },
+        people: 2,
+        marker: MARKER,
+      },
+    },
+  });
+  let cookie;
+  const mocks = {
+    "next/headers": {
+      headers: async () => new Headers(cookie === undefined ? {} : { cookie }),
+    },
+    "next/navigation": {
+      redirect: (to) => {
+        throw Object.assign(new Error("NEXT_REDIRECT"), { redirectTo: to });
+      },
+    },
+  };
+  const w = routeWorld({ store, mocks });
+  const { REPORT_COPY } = w.L("lib/webinar-campaign/report-copy.ts");
+  const headline = "Manager headline for the store-order check";
+  store.seed(withDraft((d) => (d.words.page.headline = headline)));
+  const params = { searchParams: Promise.resolve({}) };
+  const reportPage = w.L("app/report/page.tsx");
+  const startPage = w.L("app/report/start-again/page.tsx");
+  const resetRoute = w.L("app/report/reset/route.ts");
+  const loginRoute = w.L("app/report/login/route.ts");
+  const resetForm = form({
+    confirm: "yes",
+    password: PASSWORD,
+    campaign: DRAFT_ID,
+    marker: MARKER,
+  });
+
+  /** A refused request on a cold cache: the webinar never loaded, no store call. */
+  const coldRefusal = async (label, run, target = w) => {
+    target.real.clearCampaignCache();
+    const before = target.store.calls.length;
+    const loads = target.counts.load + target.counts.with;
+    const result = await run();
+    assert.deepEqual(
+      target.store.calls.slice(before).map((call) => call.fn),
+      [],
+      `${label}: no store call`,
+    );
+    assert.equal(
+      target.counts.load + target.counts.with,
+      loads,
+      `${label}: the webinar is not loaded`,
+    );
+    return result;
+  };
+  const refusals = async (live) => {
+    const when = live ? "a live webinar" : "no live webinar";
+    cookie = undefined;
+    const signedOut = renderToStaticMarkup(
+      await coldRefusal(`/report signed out, ${when}`, () =>
+        reportPage.default(params),
+      ),
+    );
+    OUTPUTS.push(signedOut);
+    assert.ok(
+      hasTag(signedOut, "form", { method: "post", action: "/report/login" }),
+    );
+    assert.ok(!signedOut.includes(headline), "no webinar words");
+    await coldRefusal(`/report/start-again signed out, ${when}`, () =>
+      assert.rejects(
+        startPage.default(params),
+        (error) => error.redirectTo === "/report",
+      ),
+    );
+    const crossReset = await snap(
+      await coldRefusal(`POST /report/reset from another site, ${when}`, () =>
+        resetRoute.POST(
+          crossSiteForm("/report/reset", resetForm, { cookie: liveCookie() }),
+        ),
+      ),
+    );
+    assert.equal(crossReset.status, 403, when);
+    assert.equal(header(crossReset, "cache-control"), "private, no-store");
+    const expired = await snap(
+      await coldRefusal(`POST /report/reset without a session, ${when}`, () =>
+        resetRoute.POST(formRequest("/report/reset", resetForm)),
+      ),
+    );
+    assert.equal(expired.status, 303, when);
+    assert.equal(expired.location, "/report?m=expired", when);
+    const crossLogin = await snap(
+      await coldRefusal(`POST /report/login from another site, ${when}`, () =>
+        loginRoute.POST(
+          crossSiteForm("/report/login", form({ password: PASSWORD })),
+        ),
+      ),
+    );
+    assert.equal(crossLogin.status, 403, when);
+    assert.deepEqual(crossLogin.setCookie, [], "no session");
+  };
+  await refusals(true);
+  assert.equal(store.count("webinar_report_reset"), 0, "nothing reset");
+  assert.equal(w.upstash.calls.length, 0, "no attempt counted");
+
+  // Switched off (a report setting missing): the notice, nothing loaded.
+  const offEnv = { ...WIRE_ENV };
+  delete offEnv.BF_REPORT_SECRET;
+  const off = routeWorld({ env: offEnv, store: fakeStore(), mocks });
+  off.store.seed(DRAFT);
+  cookie = liveCookie();
+  const offHtml = renderToStaticMarkup(
+    await coldRefusal(
+      "/report switched off",
+      () => off.L("app/report/page.tsx").default(params),
+      off,
+    ),
+  );
+  OUTPUTS.push(offHtml);
+  assert.ok(textOf(offHtml).includes(REPORT_COPY.off.heading));
+  // Switched off, POST /report/reset still answers another site first (403,
+  // as when it is on), and this site's request without a session goes back
+  // to /report: nothing loaded, nothing read.
+  const offReset = off.L("app/report/reset/route.ts");
+  const offCross = await snap(
+    await coldRefusal(
+      "POST /report/reset from another site, switched off",
+      () =>
+        offReset.POST(
+          crossSiteForm("/report/reset", resetForm, { cookie: liveCookie() }),
+        ),
+      off,
+    ),
+  );
+  assert.equal(offCross.status, 403, "another site, switched off");
+  assert.equal(header(offCross, "cache-control"), "private, no-store");
+  const offSignedOut = await snap(
+    await coldRefusal(
+      "POST /report/reset without a session, switched off",
+      () => offReset.POST(formRequest("/report/reset", resetForm)),
+      off,
+    ),
+  );
+  assert.equal(offSignedOut.status, 303, "this site, switched off");
+  assert.equal(offSignedOut.location, "/report");
+  assert.equal(off.upstash.calls.length, 0, "no attempt counted");
+
+  // Signed in, /report reads the webinar once and shows its numbers.
+  cookie = liveCookie();
+  const shown = renderToStaticMarkup(
+    await w.request(() => reportPage.default(params)),
+  );
+  OUTPUTS.push(shown);
+  assert.ok(shown.includes(`>${headline}</h1>`));
+  assert.deepEqual(
+    store.calls
+      .filter((call) => call.fn === "webinar_report_summary")
+      .map((call) => call.body),
+    [{ p_campaign: DRAFT_ID }],
+  );
+
+  // With no live webinar the same requests are refused the same way (the
+  // reset no longer answers "back to /report" before its own checks).
+  store.state.current = null;
+  await refusals(false);
+});
+
+test("Codex W3 round 3 #2, the order of answers: classic mode's POST /report/reset keeps W2's order (a body that is not a form → 415 before the session) and reads no store; manager mode answers the missing session first, without the body or the store", async () => {
+  const jsonReset = () =>
+    new Request(`${SITE}/report/reset`, {
+      method: "POST",
+      headers: {
+        host: HOST,
+        origin: SITE,
+        "sec-fetch-site": "same-origin",
+        "content-type": "application/json",
+      },
+      body: "{}",
+    });
+  const classic = providers();
+  const classicReset = loader({
+    env: { ...REPORT_ENV, ...LIMITER_ENV },
+    fetch: classic.fetch,
+  })("app/report/reset/route.ts");
+  const unsupported = await snap(await classicReset.POST(jsonReset()));
+  assert.equal(unsupported.status, 415, "classic: W2's order");
+  assert.equal(classic.store.calls.length + classic.upstash.calls.length, 0);
+  const w = routeWorld();
+  w.store.seed(DRAFT);
+  const resetRoute = w.L("app/report/reset/route.ts");
+  const expired = await snap(
+    await w.request(() => resetRoute.POST(jsonReset()), {
+      loads: 0,
+      reads: 0,
+    }),
+  );
+  assert.equal(expired.status, 303, "manager: the session first");
+  assert.equal(expired.location, "/report?m=expired");
+  assert.equal(w.store.calls.length + w.upstash.calls.length, 0);
 });
 
 test("W3 §3c wiring, classic mode: the same entry points answer from the environment as before — other methods and pages synchronously — and never read the store", async () => {
