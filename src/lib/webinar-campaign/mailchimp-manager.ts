@@ -85,23 +85,23 @@ import {
  * words when its stored HTML equals what was sent (line endings aside), or,
  * with any fingerprint comment set aside (one standing on its own: inside a
  * tag it is part of that tag), reads as the same email: the same visible
- * words, the same links, images, form addresses and alternative texts, each
- * on its own element and in its own place among the words, each link's
- * start and end tags in their places too, and the same Outlook-only parts
+ * words, every tag with all its attributes (links, images, styles and
+ * classes among them), the same <style> rules, <title> words and comments
+ * (Outlook's conditional parts), each in its own place among the words
  * (substanceOf); and holds the same merge tags, written alike and in the
  * same order (mergeTagsOf), because Mailchimp's merge pass acts on the raw
- * HTML before any mail program reads it, wherever a merge tag stands. So
- * the check still holds if Mailchimp reformats the HTML it stores
- * (UNVERIFIED either way), while a copy with any of those changed, two
- * links exchanged included, never passes, whatever fingerprint it still
- * carries; nor does a copy holding markup that a mail program could read
- * differently. Not compared: styles and classes (a button hidden or
- * recoloured, words a stylesheet adds), other attributes (a tooltip, say),
- * where the other tags stand (a table cell, say), and where an Outlook-only
- * part sits among the words. A copy changed only in those still passes,
- * even where a mail program then nests the words otherwise: moved table
- * cells can still end a link before its </a>, or keep an earlier link open
- * past its own, so that words land in another link or in none.
+ * HTML before any mail program reads it, wherever a merge tag stands. Only
+ * formatting is set aside (Codex W3 round 4): quotes, attribute order
+ * within a tag, letter case of names, entity spelling, line endings,
+ * indentation and other runs of white space, and the white space CSS
+ * ignores in a style. So a copy changed in anything a reader sees or can
+ * click (a button hidden, recoloured or wrapped in another element, a
+ * <style> rule, an Outlook part moved, two links exchanged) never passes,
+ * whatever fingerprint it still carries; nor does a copy holding markup
+ * that a mail program could read differently. Whether Mailchimp keeps the
+ * HTML as sent, or changes no more than that formatting, is UNVERIFIED: if
+ * it changes more (a tag of its own in <head>, say), Prepare's read-back
+ * reports it and Schedule refuses, so the check fails closed.
  *
  * Mailchimp Marketing API references (read 2 December 2026), in addition to
  * the operations tool's list:
@@ -502,7 +502,17 @@ function decodeEntities(value: string): string {
   );
 }
 
-const collapse = (value: string) => value.replace(/\s+/g, " ").trim();
+/**
+ * The visible words with their white space collapsed as a reader's browser
+ * lays them out (Codex W3 round 4): each run of tabs, line feeds, carriage
+ * returns and spaces is one space, and none counts at either end. Nothing
+ * else is white space here. JavaScript's \s also takes a no-break space, a
+ * wide space and the zero-width no-break space (U+FEFF), which can stand in
+ * for a space, join two words or push the join button off the screen, and
+ * Chromium draws a form feed in the words as a character of its own.
+ */
+const collapse = (value: string) =>
+  value.replace(/[\t\n\r ]+/g, " ").replace(/^ | $/g, "");
 /**
  * An attribute's value with its white space collapsed the way the HTML
  * parser counts it: tab, line feed, form feed, carriage return and space
@@ -539,26 +549,31 @@ const CANONICAL_TAG =
 const ATTRIBUTE =
   /[\t\n\f\r ]+([^\t\n\f\r />"'<=`]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r "'<=>`]+)))?/g;
 /**
- * The attributes compared: where a click goes (a link, an SVG link, a
- * form's address), which image shows (a source, a set of sources, a
- * background, a video's poster, an object's data) and the words they hold
- * (alternative text, a form field's value or placeholder). The rendered
- * emails use href, src and alt only.
+ * A style attribute's value without the white space CSS ignores around each
+ * ":" and ";" and at either end, and without its last ";" (Codex W3 round
+ * 4). Nothing else changes: the declarations keep their order and their
+ * values as written, white space inside them included (a font's quoted
+ * name, say). The templates' styles hold no ":" or ";" inside a quoted name
+ * or a url(), where white space would count. It runs in time linear in the
+ * value's length, however much white space a stored copy holds: each piece
+ * between the ":" and ";" is trimmed by a scan from each end, not by a
+ * pattern that would try every start in a long run of white space.
  */
-const COMPARED_ATTRIBUTES: ReadonlySet<string> = new Set([
-  "href",
-  "xlink:href",
-  "action",
-  "formaction",
-  "src",
-  "srcset",
-  "background",
-  "poster",
-  "data",
-  "alt",
-  "value",
-  "placeholder",
-]);
+const styleValue = (value: string) =>
+  value
+    .split(/([:;])/)
+    .map(trimParserSpace)
+    .join("")
+    .replace(/;$/, "");
+/** A piece without the parser's white space at either end (styleValue). */
+function trimParserSpace(piece: string): string {
+  const space = (index: number) => "\t\n\f\r ".includes(piece.charAt(index));
+  let start = 0;
+  let end = piece.length;
+  while (start < end && space(start)) start += 1;
+  while (end > start && space(end - 1)) end -= 1;
+  return piece.slice(start, end);
+}
 /** Elements whose words no reader sees, each up to its own end tag. */
 const UNSEEN_ELEMENTS: ReadonlyMap<string, RegExp> = new Map([
   ["style", /<\/style(?=[\t\n\f\r />])/gi],
@@ -586,32 +601,36 @@ const UNREAD_ELEMENTS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * What an email says and where it points, read the way a mail program reads
- * it, whatever Mailchimp does to the markup: every tag carrying a compared
- * attribute (COMPARED_ATTRIBUTES), and every link's start and end tag (<a>,
- * </a>) with or without one, in document order, as its name (lower case,
- * with the slash of a closing tag) and those values (decoded, white space
- * collapsed), sorted within the tag only, so a value never leaves its
- * element; the visible words (entities decoded, white space collapsed) in
- * runs cut at each of those tags, so each link, its end and each image keep
- * their places among the words; and each HTML comment as written, in order
- * (Outlook's conditional parts, with their own buttons and links, live in
- * comments), except a fingerprint comment (FINGERPRINT): one standing on its
- * own is set aside, while the same characters inside a tag stay part of its
- * value. The words inside <style> and <title> are left out. Merge tags are
- * compared apart from this, as Mailchimp finds them (mergeTagsOf).
+ * What an email shows and where it points, read the way a mail program reads
+ * it, whatever Mailchimp does to the formatting: every tag and every HTML
+ * comment, in document order, and the visible words (entities decoded,
+ * white space collapsed as a browser lays it out: collapse) in runs cut at
+ * each of them, so nothing moves among the words unnoticed (Codex W3 round
+ * 4). A tag is its name (lower case, with the slash of a closing tag) and
+ * all its attributes, each as its name (lower case) and value (decoded;
+ * white space collapsed, or a style's as styleValue gives it), sorted
+ * within the tag only, so a value never leaves its element; a <style> also
+ * holds its rules (white space collapsed), which can hide or restyle
+ * anything, and a <title> its words (decoded, white space collapsed), which
+ * Mailchimp's merge pass reads as it reads the rest; the doctype counts
+ * too, letter case aside. A comment counts as written, its runs of white
+ * space collapsed but kept (Outlook's conditional parts, with their own
+ * buttons and links, live in comments), except a fingerprint comment
+ * (FINGERPRINT): one standing on its own is set aside as if it were not
+ * there, while the same characters inside a tag stay part of its value.
+ * Merge tags are compared apart from this, as Mailchimp finds them
+ * (mergeTagsOf).
  *
- * Exchanging two links, moving a link or its </a> to other words, or
- * deleting or adding either changes it (Codex W3 round 3); quotes,
- * attribute order within a tag, letter case of names, entity spelling, line
- * endings, indentation, a fingerprint comment, and other tags without a
- * compared attribute (a <meta> or <style> added to <head>, say) do not. Not
- * compared: styles and classes, other attributes (a tooltip, say), where
- * those other tags stand (a table cell, say), and where a comment sits
- * among the words. Those tags decide how a mail program nests what lies
- * between them, so a copy that moves table cells can still make it end a
- * link before its </a>, or keep an earlier link open past its own: words
- * then land in another link or in none.
+ * So a link exchanged or moved to other words (Codex W3 round 3), a style,
+ * class or other attribute changed, a tag added, deleted or moved (a button
+ * wrapped in <details>, say), a <style> rule or a <title>'s words added or
+ * changed, or a comment moved changes it; quotes, attribute order within a
+ * tag, letter case of names, entity spelling, line endings, indentation and
+ * other runs of white space, the white space CSS ignores in a style, and a
+ * fingerprint comment do not. White space is the parser's own (tab, line
+ * feed, form feed, carriage return, space), and in the words a browser's
+ * (the same but the form feed), so a no-break, wide or zero-width space
+ * written into a tag, an Outlook part or the words still counts.
  *
  * Null when the HTML holds anything a mail program could read differently
  * from this: a tag that is not canonical (CANONICAL_TAG), a "<" that starts
@@ -622,23 +641,33 @@ const UNREAD_ELEMENTS: ReadonlySet<string> = new Set([
 function substanceOf(html: string): {
   readonly words: readonly string[];
   readonly tags: readonly string[];
-  readonly comments: readonly string[];
 } | null {
   const words: string[] = [];
   const tags: string[] = [];
-  const comments: string[] = [];
   const token = new RegExp(TOKEN);
   let run = "";
   let from = 0;
   for (let found = token.exec(html); found; found = token.exec(html)) {
-    run += `${html.slice(from, found.index)} `;
+    // Each stretch of words is decoded on its own: a comment set aside still
+    // ends an entity, as it does for a reader.
+    run += decodeEntities(html.slice(from, found.index));
     from = token.lastIndex;
     if (found[1] !== undefined) {
       if (/^-?>|--!>/.test(found[1])) return null;
       // The fingerprint is set aside only here, standing as a comment of its
-      // own. Written inside a tag (into a link's address, say), it is part
-      // of that tag's value and compared with it: the link is broken.
-      if (!FINGERPRINT.test(found[1])) comments.push(collapse(found[1]));
+      // own, as if it were not there: the words on either side meet, as a
+      // reader sees them. Written inside a tag (into a link's address, say),
+      // it is part of that tag's value and compared with it: the link is
+      // broken.
+      if (FINGERPRINT.test(found[1])) continue;
+      // Any other comment counts in its place, its runs of white space
+      // collapsed, never dropped at the edges: a space after "<!--" counts,
+      // as Outlook's parts open "<!--[if".
+      words.push(collapse(run));
+      tags.push(
+        JSON.stringify(["!--", found[1].replace(/[\t\n\f\r ]+/g, " ")]),
+      );
+      run = "";
       continue;
     }
     const tag = CANONICAL_TAG.exec(found[0]);
@@ -646,35 +675,42 @@ function substanceOf(html: string): {
     const name = asciiLower(tag[2] ?? "");
     if (UNREAD_ELEMENTS.has(name)) return null;
     // The words of a <style> or <title> are not markup: they run to its own
-    // end tag, where reading goes on.
+    // end tag, where reading goes on. They count with its tag: a <style>'s
+    // rules as written, a <title>'s words decoded, as a parser reads each.
+    // Mailchimp's merge pass reads a <title> too: a merge tag moved into one,
+    // and spelled with "&#124;" where it stood, must count as a change.
+    const rules: string[] = [];
     const end = tag[1] === "" ? UNSEEN_ELEMENTS.get(name) : undefined;
     if (end !== undefined) {
       end.lastIndex = from;
       const close = end.exec(html);
       if (close === null) return null;
+      const inside = html.slice(from, close.index);
+      rules.push(tidy(name === "style" ? inside : decodeEntities(inside)));
       from = close.index;
       token.lastIndex = close.index;
     }
-    const values = [...(tag[3] ?? "").matchAll(ATTRIBUTE)]
-      .filter((attribute) => COMPARED_ATTRIBUTES.has(asciiLower(attribute[1])))
-      .map(
-        (attribute) =>
-          `${asciiLower(attribute[1])}=${tidy(
-            decodeEntities(attribute[2] ?? attribute[3] ?? attribute[4] ?? ""),
-          )}`,
+    const values = [...(tag[3] ?? "").matchAll(ATTRIBUTE)].map((attribute) => {
+      const key = asciiLower(attribute[1]);
+      const value = decodeEntities(
+        attribute[2] ?? attribute[3] ?? attribute[4] ?? "",
       );
-    // A link's start and end tags count even without a compared attribute:
-    // they decide which words a reader can click. A deleted </a> can leave
-    // its link open over the words after it, the join button's included;
-    // an <a> without an address ends the link before it, so the words after
-    // it lead nowhere.
-    if (values.length === 0 && name !== "a") continue;
-    words.push(collapse(decodeEntities(run)));
-    tags.push(JSON.stringify([`${tag[1]}${name}`, ...values.sort()]));
+      return `${key}=${key === "style" ? styleValue(value) : tidy(value)}`;
+    });
+    words.push(collapse(run));
+    // The doctype has no name: another one, or none, can change how a mail
+    // program lays the email out.
+    tags.push(
+      JSON.stringify(
+        tag[2] === undefined
+          ? [asciiLower(tidy(found[0]))]
+          : [`${tag[1]}${name}`, ...values.sort(), ...rules],
+      ),
+    );
     run = "";
   }
-  words.push(collapse(decodeEntities(`${run}${html.slice(from)}`)));
-  return { words, tags, comments };
+  words.push(collapse(`${run}${decodeEntities(html.slice(from))}`));
+  return { words, tags };
 }
 
 /**
@@ -688,15 +724,18 @@ const MERGE_TAG = /\*(?:\||%7[cC])[\s\S]*?(?:\||%7[cC])\*/g;
 /**
  * Every merge tag in an email's HTML, in order, exactly as written (Codex
  * W3 round 3 polish). Mailchimp replaces them in the raw HTML before any
- * mail program reads it, wherever they stand: in the words and links that
- * substanceOf compares, and also where it does not look (a <title> or
- * <style>, an attribute's name or a value it does not compare, the
- * doctype). A conditional block there, from *|IF:...|* or *|IFNOT:...|* to
- * *|END:IF|*, removes everything between, tags included, so a copy that
- * reads as the same email could still reach readers with its join button
- * gone or leading to the unsubscribe link. A merge tag spelled with an
- * entity (the bar as &#124;) is no merge tag to Mailchimp, which leaves it
- * as written, while substanceOf decodes it into one.
+ * mail program reads it, wherever they stand, a <title> included. A
+ * conditional block, from *|IF:...|* or *|IFNOT:...|* to *|END:IF|*,
+ * removes everything between, tags included, so a copy that reads as the
+ * same email could still reach readers with its join button gone or
+ * leading to the unsubscribe link. A merge tag spelled with an entity (the
+ * bar as &#124;) is no merge tag to Mailchimp, which leaves it as written,
+ * while substanceOf decodes it into one, and substanceOf collapses white
+ * space. Each merge tag also keeps its place: substanceOf compares every
+ * place one can stand, decoded where a parser decodes (the words, attribute
+ * values and a <title>'s words, the last since Codex W3 round 4) and as
+ * written elsewhere (comments, <style> rules, the doctype), so none can
+ * move to another place while its old one spells it with an entity.
  */
 function mergeTagsOf(html: string): readonly string[] {
   return html.match(MERGE_TAG) ?? [];
@@ -706,13 +745,12 @@ function mergeTagsOf(html: string): readonly string[] {
  * True when Mailchimp's stored HTML is the rendered email this run would
  * send: exactly what was sent (line endings aside), or, once any
  * fingerprint comment standing on its own is set aside (substanceOf: one
- * inside a tag stays part of it), the same words, links, images and Outlook
- * parts, each in its place, with the same merge tags in the same order
- * (mergeTagsOf), so a reformatted copy still counts. A copy with any of
- * those changed never counts, whatever fingerprint it carries, and neither
- * does one holding markup a mail program could read differently
- * (substanceOf is null); a copy changed only in what substanceOf leaves out
- * still does.
+ * inside a tag stays part of it), the same words, tags (every attribute
+ * included), <style> rules, <title> words and comments, each in its place,
+ * with the same merge tags in the same order (mergeTagsOf), so a copy
+ * formatted otherwise still counts. A copy with anything else changed never
+ * counts, whatever fingerprint it carries, and neither does one holding
+ * markup a mail program could read differently (substanceOf is null).
  */
 function contentCurrent(
   stored: string | null | undefined,
@@ -728,8 +766,7 @@ function contentCurrent(
     sent !== null &&
     sameList(mergeTagsOf(normalised), mergeTagsOf(html)) &&
     sameList(kept.words, sent.words) &&
-    sameList(kept.tags, sent.tags) &&
-    sameList(kept.comments, sent.comments)
+    sameList(kept.tags, sent.tags)
   );
 }
 

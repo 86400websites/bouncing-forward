@@ -155,3 +155,125 @@ Further polish: two Should-fix findings from another independent review of this 
 In both tests, each edit keeps the fingerprint. Status shows 04 alone not up to date, Schedule refuses with zero writes, and Prepare rewrites 04's content only. Both changes keep a reformatted copy current: a Chromium round trip (the document parsed and written back, which adds `<tbody>` to every table) of each of the 33 rendered emails (the fixture event with and without an offer, with the replay, with a code, and event.ts), fingerprint kept, still counts as current, as on the previous check. The reformatted-copy and read-alike tests pass unchanged. Closing the table-cell residual would mean comparing where every tag stands, which that round trip's `<tbody>` already breaks, or reading the copy as a browser builds it, which needs an HTML parser the project does not have.
 
 No new words this round, so nothing is PROPOSED. Checks at this round's head, after both rounds of polish: `pnpm typecheck`, `pnpm lint`, `prettier --check --end-of-line auto` on the changed files, `git diff --check`, `node scripts/generate-email-templates.mjs --check`, and `pnpm run test:unit` 392/392 (webinar-manager-mail 66, webinar-manager 81, webinar-report 119, webinar-campaign 114, critical-fixes 7, webinar-registration 5).
+
+## Independent review round 4 (Codex, 3 December 2026)
+
+Codex reviewed PR #60 at code head `708da01` (the brief pinned by the docs-only `64e844e`) and requested changes: one Blocking finding and one Should-fix. The owner chose to fix the Blocking finding before merging and to defer the Should-fix. The finding was confirmed against the code first: Codex's copy counted as current.
+
+1. **Blocking: Schedule accepted email 04 with its join button hidden** (`mailchimp-manager.ts`, `substanceOf` and `contentCurrent`, used by Prepare, Schedule and status). The check compared the join link's address and words, but not the inline style that decides whether a reader can see the button. In email 04, the join button's `display:block` changed to `display:none`, with Outlook's own button unchanged, still counted as current. The manager could then queue "We're live" with no join button for anyone reading the ordinary HTML.
+   - Change: a stored copy counts as current only when nothing a reader sees or can click has changed (`substanceOf`).
+     - Every tag is compared in its place among the words, with all its attributes, including tags with none (a wrapper `<div>`, `<span>`, `<details>`, `<center>`, `<font>`, table cells). Names are compared in lower case, values decoded. `COMPARED_ATTRIBUTES` is gone.
+     - A `<style>`'s rules are compared, white space collapsed, and so are a `<title>`'s words, decoded (added after the review of this fix, below: the first version left them out).
+     - Comments are compared in their place among the words and tags, not only in order, because Outlook's conditional parts decide what Outlook shows. Only the fingerprint comment standing on its own is still set aside.
+     - The doctype is compared, letter case aside.
+   - Only formatting is still tolerated: quote style and attribute order within a tag; letter case of tag and attribute names; entity spelling and line endings; indentation and runs of white space (in the words, since the review of this fix, only tabs, line feeds, carriage returns and spaces); and in a style attribute, white space around ":" and ";" and at either end, and a final ";" (`styleValue`). Declarations are never reordered or rewritten, and white space inside a style value still counts (a font's quoted name, say). In the 45 rendered emails of the sweep below, no style attribute holds ":" or ";" inside a quoted name or a `url()`, where that white space would count.
+   - Three more gaps of the same kind are closed in the same place, each with a test edit that the previous check accepted:
+     - A no-break space inside a comment no longer counts as white space. Outlook's conditional parts are markup to Outlook, and to an HTML parser a no-break space before an attribute is not white space: Chromium reads a no-break space followed by `href` as one attribute name, so one before the `href` of Outlook's join button can leave that button without a link.
+     - A comment's white space is no longer trimmed at its edges. Outlook's parts open with `<!--[if` written together, and `<!-- [if mso]>` is not that.
+     - The fingerprint comment is set aside as if it were not there. It used to be read as a space, so it could stand in for a space taken out between two words: a reader then sees "Join theconversation →".
+   - The round-3 tolerance for "a `<meta>` or `<style>` added to `<head>`" is removed. It rested on a guess, not on observed Mailchimp behaviour. The first design (`5f9b76c`) wanted the check to hold "if Mailchimp reformats the HTML it stores (UNVERIFIED either way)", and the reformatted-copy test's "Mailchimp keeps the HTML with CRLF and a tag of its own" was an example of that. No record or test in the repository shows Mailchimp adding a tag. An added `<style>` can hide the join button: in Chromium, `.btn { display: none !important; }` added to `<head>` does. The test is flipped (below).
+   - Proof: "Codex W3 round 4: a copy changed only in what a reader sees or can click is never current, its words, links, merge tags and fingerprint notwithstanding (…): status flags it, schedule refuses with zero writes, prepare puts the email back". It makes 21 edits to email 04, each keeping the fingerprint: these 17, and the four from the review of this fix (below):
+     - Codex's case: the join button's `display:block` changed to `display:none`, with Outlook's button checked unchanged;
+     - the join button's class changed (`btn` to `h1`);
+     - a `<style>` that hides the button, added to `<head>`, or added in the body before the button;
+     - a rule that hides the button, added to a `<style>` already in `<head>`;
+     - the narrow-screen rule for the button changed to hide it;
+     - a `hidden` attribute on the button's cell;
+     - the button wrapped in `<details>`, or in a `<div style="display:none">`;
+     - the logo's `width`, the top bar's `height` or the white card's `bgcolor` changed;
+     - the button's words coloured as its background;
+     - Outlook's join button moved to the top of the email, its comments kept in the same order;
+     - a no-break space before the `href` of Outlook's join button, or a space after its `<!--`;
+     - the fingerprint moved between two of the button's words, their space taken out.
+
+     Status shows 04 alone not up to date, Schedule refuses with zero writes, and Prepare rewrites 04's content only. Each edit counted as current on the previous check on its own (a one-off comparison of the two checks, not kept). Run against an export of `64e844e`, the final test file passes 66 of 68: this test fails at Codex's case (04 shown up to date), and the flipped test below fails at its `<meta>` step.
+
+     In Chromium (every request aborted, 1024 and 375 pixels wide), the join button is hidden:
+     - at 1024, by `display:none` and by the rule added to `<head>`'s first `<style>` (the narrow-screen rule after it shows the button again at 375);
+     - at 375, by the narrow-screen rule changed;
+     - at both widths, by a `<style>` added to `<head>` or the body, the hidden cell, `<details>` and the hidden `<div>`.
+
+     With the class changed, its words grow from 14 to 30 pixels at 375. With the colour changed, they vanish into the button's background. With the fingerprint between them, they read "Join theconversation →". Chromium follows the inline styles over the `width`, `height` and `bgcolor` attributes, which the email sets for mail programs that do not, and it skips Outlook's comments.
+
+   - Still current: "Codex W3 round 4, formatting only: …".
+     - Every tag of email 04 is written otherwise: tag and attribute names in capitals, the attributes in reverse order, the values in single quotes, with a quote inside written `&#39;`.
+     - Each style gets spaces around ":" and ";" ("display : block ; text-align : center" for "display:block;text-align:center;") and loses its last ";".
+     - The copy has no indentation and CRLF line endings.
+
+     Status shows every email up to date, and Prepare writes nothing, before and after this change. The other content tests pass unchanged: the reserialised copy, the read-alike copy and every round-3 edit.
+
+   - Flipped, one test: "§3e the content check compares the words, links, images and Outlook parts, not the markup: …" is now "§3e the content check compares the email, not its formatting: a reformatted copy is current (a rerun changes nothing); a copy that lost its comments, or gained a <meta> in <head>, fails closed (Codex W3 round 4)". Its first copy, with CRLF line endings and `<meta name="generator" content="mailchimp">` added to `<head>` on storing, used to count as current. Now:
+     - CRLF alone still counts, and a rerun writes nothing;
+     - the added `<meta>` makes Prepare's read-back fail with "Mailchimp did not keep the email's words as sent; check it in Mailchimp" for all six emails, as the copy that lost its comments already did.
+
+     No other test was flipped.
+
+   - Sweep (a one-off check, not kept): 45 rendered emails, from the fixture event with an offer, without one, with the replay and with a code, and from event.ts with an offer, with a code and with the replay. Five copies of each count as current, 225 in all:
+     - the exact copy;
+     - the copy without its fingerprint;
+     - this round's formatting rewrite;
+     - the reserialised transform of the existing tests;
+     - their read-alike transform.
+
+     None of the 45 holds a tag with an attribute twice, or a quoted string in a `<style>` block.
+2. **Should-fix, deferred: concurrent Prepare actions can create duplicate drafts** (`prepare` reads its snapshot, then creates what is missing: `mailchimp-manager.ts:2283` and `:2470` at the reviewed head, `:2306` and `:2493` now). Codex: "May defer through merge if the owner serializes Prepare operations until fixed."
+   - **Owner decision (3 December 2026): run one Prepare at a time until a later fix.** That means one tab, and waiting for each report before the next Prepare.
+   - Not changed this round.
+   - If two Prepares do race, the duplicates are refused, never sent. Prepare refuses with zero writes, and Schedule refuses with "… campaigns share the title …: keep one, then prepare again". The owner then deletes the extra draft in Mailchimp.
+
+**Review of this fix (3 December 2026, before commit).** Independent reviewers checked the change above and found one more Blocking gap and two Should-fix. Each was checked against the code first, and all three were real.
+
+1. **Blocking: merge tags moved into `<title>` and spelled with `&#124;` where they stood** (`substanceOf` left a `<title>`'s words out, while `mergeTagsOf` compares one ordered list for the whole email).
+   - In email 04, fingerprint kept, the reviewers moved `*|ARCHIVE|*`, `*|IF:FNAME|*`, `*|FNAME|*` and `*|ELSE:|*` into the `<title>`, and wrote each with `&#124;` where it stood, in the top link and the greeting. The raw list kept its order, and `substanceOf` decodes `&#124;`, so the copy counted as current. Against the test's fake Mailchimp, status showed 04 up to date, Prepare wrote nothing and Schedule went ahead.
+   - Mailchimp's merge pass, as `mergeTagsOf` describes it, then removes everything from the `<title>`'s `*|ELSE:|*` to the greeting's `*|END:IF|*` for every registrant (the sign-up requires a first name), `</title>` included. The `<title>` takes in the whole body: in Chromium the email is blank, at 1024 and 375 pixels. The same move counted as current in each of the six campaign emails, and the reviewers found each of them blank. That pass is UNVERIFIED against Mailchimp; without it, readers would see the merge tags as words, and "View in browser" would lead to `*|ARCHIVE|*`.
+   - Change: a `<title>`'s words now count with its tag, decoded and with white space collapsed, as a `<style>`'s rules do (those as written). A merge tag can no longer leave its place unseen: every other place one can stand was already compared (the words, each tag's name, each attribute's name and value, a `<style>`'s rules, the comments, the doctype), and the fingerprint comment holds nothing but its hash.
+   - Proof: the round-4 test gains this copy, and asserts that its raw merge tags are the same list in the same order. It counted as current on the first version of this fix and at `64e844e`: on the first version the final test file passes 67 of 68, failing here (04 shown up to date). Probes (one-off, not kept): the same move in each of emails 02 to 07 is refused now; in email 04, `*|ARCHIVE|*` alone, or with `*|IF:FNAME|*`, moved into the `<title>` is refused too, as is `*|ARCHIVE|*` moved into a `<style>`, a new attribute or the doctype (each accepted at `64e844e`, refused since the first version of this fix) or into a comment of its own. A `<title>` written with `&rsquo;`, `&#8217;`, a double space, capitals or its words on lines of their own still counts.
+2. **Should-fix: the words' white space was JavaScript's, no-break, wide and zero-width no-break spaces included** (`collapse`, used for the visible words only).
+   - The words were collapsed with JavaScript's `\s`, which also takes the no-break space, U+FEFF (a zero-width no-break space), the wide spaces U+2000 to U+200A, U+2028 and U+3000, so any number of them counted as one space. Copies of email 04 counted as current while, in Chromium, the join button read "Jointheconversation →" (U+FEFF for each space), or 3000 `&emsp;` before its words put them 42,000 pixels to the right, out of sight.
+   - Change: in the words, only what a browser lays out as white space is collapsed: tabs, line feeds, carriage returns and spaces. The reviewers proposed the HTML parser's set, which adds the form feed, but Chromium draws a form feed in the words as a character of its own (the join button's words 190 pixels wide instead of 173), so a copy with one never counts now. Attribute values, comments, `<style>` rules and the `<title>` keep the parser's set, as a parser and CSS read them.
+   - Proof: the round-4 test gains three copies: U+FEFF for each space in the join button's words, a form feed for each, and 3000 `&emsp;` before them. Each counted as current on its own on the first version of this fix and at `64e844e`; the form feed still did with the reviewers' proposed set. Probes (one-off, not kept): a no-break space for each of the button's spaces, the spacer cell's `&nbsp;` taken out, 3000 `&nbsp;` or U+2028 after the paragraph above the button, a vertical tab and U+3000 are refused now (a zero-width space already was); a tab, a line feed, `&#13;`, or a run of spaces and line feeds for a space still count, and Chromium lays each of those out as one space.
+3. **Should-fix: every message still blames the words** (in `mailchimp-manager.ts` now: Prepare's read-back line at `:2593` and its update line at `:2533`; Schedule at `:3004`; status at `:3567`, which the page shows as "Draft with older words"; and runbook §22.9).
+   - Since this round's change, markup and styles count, but each message still speaks of "words". If Mailchimp re-spells the markup when it stores a draft (the owner risk below), every Prepare writes all six drafts again and fails its read-back again; status says "Draft with older words: prepare the emails again", and Schedule says "prepare first". The runbook's row says Prepare "puts it back", which loops here, and the way out (classic mode, §22.1 and §22.8) is named only in this record. The reviewers showed the loop with the test's fake Mailchimp writing `<tbody>` into every table (and alike for a `<meta>` added to `<head>`, or a `<style>` minified); at `64e844e` the same copies passed.
+   - Not changed in the code or the runbook, as these are owner-facing words. The PROPOSED words below now name the way out, with a runbook row, for the owner to approve, change or decline before the test run.
+
+Neither change touches Prepare, Schedule or status themselves. A scratch run against the test's fake Mailchimp (not kept) puts each of the four new copies through status, Prepare and Schedule, in that order. On the first version of this fix, status showed 04 up to date, Prepare wrote nothing and Schedule scheduled the edited copy. Now status shows 04 not up to date, and Prepare rewrites 04's content alone, after which Schedule goes ahead with the email as rendered. The sweep above gives the same with both changes: all 225 copies of the 45 emails still count as current, and the Chromium round trip of the 45 still counts in none, and in all 45 with its added `<tbody>` taken out. The reserialised test (its `&nbsp;` written as a no-break space, its "’" as `&rsquo;`, in a `<title>` too) and the formatting-only test pass unchanged.
+
+**Owner risk, the same kind as before but wider.** Whether Mailchimp stores a draft's HTML exactly as sent is UNVERIFIED. Until now, a stored copy could still count with tags added, moved or restyled, as long as no link, image, word or comment changed. Now nothing beyond formatting is tolerated. If Mailchimp re-spells the markup when it stores a draft (a tag of its own added, its own template attributes such as `mc:edit`, which every template carries, dropped or rewritten, a table's implied `<tbody>` written out, a style or the `<title>` rewritten, a no-break space written as a plain one), Prepare's read-back fails for each email. It fails closed: Schedule refuses, and nothing is scheduled.
+
+A browser round trip shows the scale. Chromium parsing and writing back each of the 45 rendered emails adds a `<tbody>` to every table. On the previous check all 45 copies counted as current; now none does. With the added `<tbody>` taken out again, all 45 count. If the first real Prepare reports that line for every email, Mailchimp's re-spelling is the likely cause, and a tolerance for exactly what Mailchimp changes comes in a later fix. Until then emails 02–07 cannot be scheduled from the manager. The W1/W2 operations tool (classic mode, runbook 22.1 and 22.8) is the backup only for the webinar `event.ts` describes, today the one of 4 December 2026 at 08:00; for any other webinar it needs a code change and a redeploy first, so it is not a same-day switch.
+
+**PROPOSED words (owner-facing, not applied; amended after the review of this fix).** Prepare's read-back line "`<email>`: Mailchimp did not keep the email's words as sent; check it in Mailchimp" now also covers markup and styles. If Mailchimp re-spells only the markup, the owner would find the words unchanged in Mailchimp, whose editor does not show such a change, and preparing again would loop (finding 3 of the review above). These are for the owner to approve, change or decline before the test run. Until then the code and the runbook keep their current words.
+
+- PROPOSED, Prepare's read-back line, in place of the one above: "`<email>`: Mailchimp did not keep the email exactly as sent (its words, links or layout). If every email shows this after each Prepare, Mailchimp is changing the emails' code: nothing can be scheduled from here, so get help (runbook 22.9)".
+- PROPOSED, Prepare's update line: "updated the draft "…" (its content)", in place of "(its words)", as markup and styles count now.
+- PROPOSED, a new row in runbook §22.9. You see: "… Mailchimp did not keep the email exactly as sent …" after **Prepare the emails** (until approved: "… Mailchimp did not keep the email's words as sent …"). It means / do this: "Mailchimp stored that email otherwise than it was sent, so **Schedule the emails** refuses it. Click **Prepare the emails** once more. If the line comes back for every email after every Prepare, Mailchimp itself is changing the emails' code and preparing again cannot fix it: get help. Classic mode (22.1, 22.8) can take over only a webinar that `event.ts` describes".
+- Unchanged: "does not carry the current words, subject, sender or segment: prepare first", "Draft with older words: prepare the emails again" and "with older words or settings". Preparing again puts back an email edited in Mailchimp, whatever changed; the new row covers the case where it cannot.
+- If the owner declines, the loop stays as it is, and the owner's acceptance of it is recorded here.
+
+**Final re-check of this fix (3 December 2026, before commit).** A last independent reviewer confirmed both code fixes above against the real code and found no new Blocking or Should-fix finding. Finding 3 stays open for the owner's decision on the PROPOSED words. The builder then handled its nits, and one nit from the first review:
+
+- `mc:edit` is now named in the owner risk, and the classic-mode way out is described as it is: it serves only the webinar `event.ts` describes. The PROPOSED words above were amended to match.
+- `mergeTagsOf`'s comment now says which places are compared decoded and which as written.
+- The formatting-only test now also writes email 04's join words with two tabs, and with a tab, a line feed and a carriage return written as entities, and the copy still counts as current. With the words' white space narrowed to spaces alone, that test fails.
+- `styleValue` (from the first review): its two patterns took time quadratic in a long run of white space inside a stored style, 2.6 s for 40,000 spaces. Anyone who can edit a draft in Mailchimp could have slowed every status, Prepare and Schedule that way; it failed closed, but blocked the manager. It now splits the value at each ":" and ";" and trims each piece with a scan from either end. On 200,000 random values it gives the same result as before, and 40,000 spaces take under a millisecond.
+- Not changed: the Gmail clipping residual below, since a size limit would rest on another guess.
+
+**Residuals.**
+
+- In the visible words, a run of tabs, line feeds, carriage returns and spaces still counts as one, and is dropped where a tag or comment cuts the words. So a space between two inline elements can come or go unnoticed (" · " between the footer's links becoming "·", say), and any amount of such white space can be added. Gmail is widely documented to clip an email over about 102 KB behind "View entire message"; the stored email 04 is 11,445 bytes, so some 90 KB of added white space before the join button could hide it there. Not tested: Gmail cannot be checked offline. A limit on how much larger the stored copy may be than the one sent would close it, but would rest on another guess about Mailchimp's formatting.
+- In attribute values other than a style, in comments, in `<style>` rules and in a `<title>`'s words, a run of the parser's white space (the form feed included) counts as one, as it did for links.
+- The check reads markup as the HTML standard's parser does. Outlook's conditional parts are compared as written, so any change to them counts. What Outlook makes of a no-break space or of a space after `<!--` rests on the parser and on the `<!--[if` form the templates use, not on Outlook itself.
+- Anyone who can edit a campaign in Mailchimp can also send from Mailchimp directly, as before.
+- Duplicate drafts from concurrent Prepares (finding 2) stay possible until fixed.
+- Whether Mailchimp keeps the HTML as sent stays UNVERIFIED (the owner risk above).
+
+No visitor-facing words changed. No new owner-facing words reached the code or the runbook: the two rewordings and the runbook row above are PROPOSED only. Files: `src/lib/webinar-campaign/mailchimp-manager.ts`, `tests/unit/webinar-manager-mail.test.mjs` and this record.
+
+Checks on this round's working tree, before commit, with the review's fixes and the final re-check's in (the new copies and spacings are edits in existing tests, so the counts are as before them):
+
+- `pnpm typecheck` and `pnpm lint` pass.
+- `node --test tests/unit/webinar-manager-mail.test.mjs tests/unit/webinar-manager.test.mjs`: 149/149.
+- `pnpm run test:unit`: 409/409, none skipped (webinar-manager-mail 68, webinar-manager 81, webinar-report 123, webinar-campaign 119, critical-fixes 7, webinar-registration 5, ci-browser-guards 3, ci-regression-report 1, live-mailchimp-verdict 1, sitemap 1).
+- `node scripts/generate-email-templates.mjs --check` passes.
+- `prettier --check --end-of-line auto` on the three changed files passes.
+- `git diff --check` is clean.

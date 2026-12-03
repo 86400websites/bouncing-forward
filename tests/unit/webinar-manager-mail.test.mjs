@@ -2069,13 +2069,10 @@ const outsideComments = (html, change) =>
     .map((part, index) => (index % 2 === 1 ? part : change(part)))
     .join("");
 
-test("§3e the content check compares the words, links, images and Outlook parts, not the markup: a reformatted copy is current (a rerun changes nothing); a copy that lost its comments fails closed", async () => {
-  // Mailchimp keeps the HTML with CRLF and a tag of its own: still current.
+test("§3e the content check compares the email, not its formatting: a reformatted copy is current (a rerun changes nothing); a copy that lost its comments, or gained a <meta> in <head>, fails closed (Codex W3 round 4)", async () => {
+  // Mailchimp keeps the HTML with CRLF: still current.
   const reformatted = managerFake({
-    store: (html) =>
-      html
-        .replace("<head>", '<head><meta name="generator" content="mailchimp">')
-        .replace(/\n/g, "\r\n"),
+    store: (html) => html.replace(/\n/g, "\r\n"),
   });
   const first = await runOp(reformatted, () =>
     mm.prepare(MC_EVENT, LIVE, deps(reformatted)),
@@ -2151,6 +2148,30 @@ test("§3e the content check compares the words, links, images and Outlook parts
   assert.equal(report.outcome, "failed", allText(report));
   assert.equal(
     levels(report, "problem").filter((text) =>
+      /^after the changes: 0[2-7] .*: Mailchimp did not keep the email's words as sent; check it in Mailchimp$/.test(
+        text,
+      ),
+    ).length,
+    6,
+  );
+  // Mailchimp adds a tag of its own to <head> (whether it does is
+  // UNVERIFIED). Until Codex W3 round 4 a tag without a link or an image was
+  // set aside, so this copy counted as current; every tag is compared now,
+  // since one in <head> can restyle or hide the email. The read-back cannot
+  // confirm the email, so the run fails closed.
+  const tagged = managerFake({
+    store: (html) =>
+      html.replace(
+        "<head>",
+        '<head><meta name="generator" content="mailchimp">',
+      ),
+  });
+  const { report: added } = await runOp(tagged, () =>
+    mm.prepare(MC_EVENT, LIVE, deps(tagged)),
+  );
+  assert.equal(added.outcome, "failed", allText(added));
+  assert.equal(
+    levels(added, "problem").filter((text) =>
       /^after the changes: 0[2-7] .*: Mailchimp did not keep the email's words as sent; check it in Mailchimp$/.test(
         text,
       ),
@@ -2766,6 +2787,293 @@ test("Codex W3 round 3 #1, where a link starts and ends: the logo's link left op
         ),
     ],
   ]);
+});
+
+/** Outlook's own join button in email 04, a conditional comment, as rendered. */
+const OUTLOOK_BUTTON = /<!--\[if mso\]>\s*<v:roundrect\b[\s\S]*?<!\[endif\]-->/;
+/** The Outlook-only table opened around the whole of email 04, as rendered. */
+const OUTLOOK_TABLE =
+  /<!--\[if mso\]><table role="presentation" width="640"[^>]*><tr><td><!\[endif\]-->/;
+/** The table cell holding email 04's two join buttons, Outlook's first. */
+const JOIN_CELL = /<td>(\s*<!--\[if mso\]>\s*<v:roundrect)/;
+/** A style rule that hides the join button. */
+const HIDE_BUTTON = ".btn { display: none !important; }";
+/** Every comment in an email's HTML, in order, as written. */
+const commentsOf = (html) => html.match(/<!--[\s\S]*?-->/g) ?? [];
+/** Every merge tag in an email's raw HTML, in order, as written. */
+const mergeTagsIn = (html) => html.match(/\*\|[\s\S]*?\|\*/g) ?? [];
+/** Email 04's join button's words, after its start tag. */
+const JOIN_WORDS = /( class="btn" style="[^"]*">)Join the conversation →<\/a>/;
+
+test("Codex W3 round 4: a copy changed only in what a reader sees or can click is never current, its words, links, merge tags and fingerprint notwithstanding (email 04's join button hidden with display:none, Outlook's button unchanged; a class changed; a <style> rule added or changed in <head>, or added in the body; a hidden attribute; the button wrapped in <details> or in a hidden <div>; a width, height, bgcolor or color changed; Outlook's join button moved, its comments in the same order, its link spoiled by a no-break space, or a space after its \"<!--\"; the fingerprint between two words; merge tags moved into <title>, spelled with &#124; where they stood; a zero-width no-break space or a form feed for each space in the join button's words, or 3000 wide spaces before them): status flags it, schedule refuses with zero writes, prepare puts the email back", async () => {
+  // How Chromium (every request aborted; 1024 and 375 pixels wide) reads
+  // each edit. The join button is hidden: at 1024 by display:none and by the
+  // rule added to <head>'s first <style> (the narrow-screen rule after it
+  // shows it at 375); at 375 by the narrow-screen rule changed; at both by a
+  // <style> added to <head> or the body, the hidden cell, <details> and the
+  // hidden <div>. Its words grow from 14 to 30 pixels at 375 (the class),
+  // take its background's colour, or read "Join theconversation →" (the
+  // fingerprint). Chromium follows the inline styles over the width, height
+  // and bgcolor attributes, which the email sets for mail programs that do
+  // not, and skips Outlook's comments; its HTML parser reads a no-break
+  // space before "href" as part of that attribute's name, so the link has
+  // none. Outlook's parts open "<!--[if", written together. The previous
+  // check counted every edit as current.
+  //
+  // The last four edits come from the review of this round's first fix,
+  // which counted each as current, as the previous check did. In the first,
+  // the merge tags keep their order, so Mailchimp's merge pass (as
+  // mergeTagsOf describes it) removes everything from the <title>'s
+  // *|ELSE:|* to the greeting's *|END:IF|* for every registrant (each has a
+  // first name), </title> included: the <title> takes in the whole body, and
+  // Chromium shows a blank email. In the others, the join button's words
+  // read "Jointheconversation →" (zero-width no-break spaces), show each
+  // form feed as a character of its own, or sit 42,000 pixels to the right,
+  // out of sight (3000 wide spaces).
+  await assertEdited04NeverCurrent([
+    [
+      "the join button hidden (display:block to display:none), Outlook's button unchanged",
+      (html) => {
+        const edited = replaceOnce(
+          html,
+          /( class="btn" style=")display:block;/,
+          "$1display:none;",
+        );
+        assert.equal(
+          OUTLOOK_BUTTON.exec(edited)[0],
+          OUTLOOK_BUTTON.exec(html)[0],
+        );
+        return edited;
+      },
+    ],
+    [
+      "the join button's class changed (btn to h1)",
+      (html) =>
+        replaceOnce(
+          html,
+          JOIN_BUTTON,
+          (_whole, href) => `<a href="${href}" target="_blank" class="h1"`,
+        ),
+    ],
+    [
+      "a <style> added to <head>, hiding the join button",
+      (html) =>
+        replaceOnce(html, /<\/head>/, `<style>${HIDE_BUTTON}</style>\n</head>`),
+    ],
+    [
+      "a rule hiding the join button added to a <style> already in <head>",
+      (html) =>
+        replaceOnce(
+          html,
+          /(a:focus-visible \{[^}]*\}\n)(<\/style>)/,
+          `$1${HIDE_BUTTON}\n$2`,
+        ),
+    ],
+    [
+      "the narrow-screen rule for the join button changed to hide it",
+      (html) =>
+        replaceOnce(
+          html,
+          /\.btn \{ display: block !important;/,
+          ".btn { display: none !important;",
+        ),
+    ],
+    [
+      "a <style> added in the body, before the join button",
+      (html) =>
+        replaceOnce(
+          html,
+          JOIN_WHOLE,
+          (button) => `<style>${HIDE_BUTTON}</style>${button}`,
+        ),
+    ],
+    [
+      "a hidden attribute on the join button's cell",
+      (html) => replaceOnce(html, JOIN_CELL, "<td hidden>$1"),
+    ],
+    [
+      "the join button wrapped in <details>",
+      (html) =>
+        replaceOnce(
+          html,
+          JOIN_WHOLE,
+          (button) => `<details>${button}</details>`,
+        ),
+    ],
+    [
+      "the join button wrapped in a hidden <div>",
+      (html) =>
+        replaceOnce(
+          html,
+          JOIN_WHOLE,
+          (button) => `<div style="display:none">${button}</div>`,
+        ),
+    ],
+    [
+      "the logo's width changed (216 to 2)",
+      (html) => replaceOnce(html, / width="216" /, ' width="2" '),
+    ],
+    [
+      "the top bar's height changed (5 to 500)",
+      (html) => replaceOnce(html, /<td height="5" /, '<td height="500" '),
+    ],
+    [
+      "the white card's bgcolor changed to the words' navy",
+      (html) => replaceOnce(html, / bgcolor="#ffffff" /, ' bgcolor="#0d2741" '),
+    ],
+    [
+      "the join button's words coloured as its background",
+      (html) =>
+        replaceOnce(
+          html,
+          /( class="btn" style="[^"]*;)color:#ffffff;/,
+          "$1color:#0d2741;",
+        ),
+    ],
+    [
+      "Outlook's join button moved to the top of the email, the comments in the same order",
+      (html) => {
+        const outlook = OUTLOOK_BUTTON.exec(html)[0];
+        const moved = replaceOnce(
+          replaceOnce(html, OUTLOOK_BUTTON, ""),
+          OUTLOOK_TABLE,
+          (table) => `${table}${outlook}`,
+        );
+        assert.deepEqual(commentsOf(moved), commentsOf(html));
+        return moved;
+      },
+    ],
+    [
+      "a no-break space before the href of Outlook's join button",
+      (html) =>
+        replaceOnce(html, /(<v:roundrect\b[^>]*") (href=")/, "$1\u00a0$2"),
+    ],
+    [
+      "a space after the <!-- that opens Outlook's join button",
+      (html) =>
+        replaceOnce(html, /<!--(\[if mso\]>\s*<v:roundrect)/, "<!-- $1"),
+    ],
+    [
+      "the fingerprint moved between two of the join button's words, their space taken out",
+      (html) => {
+        const fingerprint = FINGERPRINT_COMMENT.exec(html)[0];
+        return replaceOnce(
+          replaceOnce(html, FINGERPRINT_LINE, ""),
+          JOIN_WHOLE,
+          (button) =>
+            button.replace(
+              "Join the conversation",
+              `Join the${fingerprint}conversation`,
+            ),
+        );
+      },
+    ],
+    [
+      "merge tags moved into <title>, each spelled with &#124; where it stood (the greeting's *|END:IF|* left there)",
+      (html) => {
+        const moved = replaceOnce(
+          replaceOnce(
+            replaceOnce(
+              html,
+              /<title>([^<]*)<\/title>/,
+              "<title>*|ARCHIVE|**|IF:FNAME|**|FNAME|**|ELSE:|*$1</title>",
+            ),
+            /<a href="\*\|ARCHIVE\|\*"/,
+            '<a href="*&#124;ARCHIVE&#124;*"',
+          ),
+          GREETING,
+          "*&#124;IF:FNAME&#124;*Hello *&#124;FNAME&#124;*,*&#124;ELSE:&#124;*Hello,*|END:IF|*",
+        );
+        assert.deepEqual(mergeTagsIn(moved), mergeTagsIn(html));
+        return moved;
+      },
+    ],
+    [
+      "a zero-width no-break space (&#xFEFF;) for each space in the join button's words",
+      (html) =>
+        replaceOnce(
+          html,
+          JOIN_WORDS,
+          "$1Join&#xFEFF;the&#xFEFF;conversation →</a>",
+        ),
+    ],
+    [
+      "a form feed (&#12;) for each space in the join button's words",
+      (html) =>
+        replaceOnce(html, JOIN_WORDS, "$1Join&#12;the&#12;conversation →</a>"),
+    ],
+    [
+      "3000 wide spaces (&emsp;) before the join button's words",
+      (html) =>
+        replaceOnce(
+          html,
+          JOIN_WORDS,
+          `$1${"&emsp;".repeat(3000)}Join the conversation →</a>`,
+        ),
+    ],
+  ]);
+});
+
+test('Codex W3 round 4, formatting only: every tag of email 04 written otherwise (its name and its attributes\' names in capitals, the attributes in reverse order, their values in single quotes with a quote inside written &#39;), each style with the white space CSS ignores ("display : block ; text-align : center" for "display:block;text-align:center;", its last ";" dropped), no indentation, CRLF line endings, and the join button\'s words spaced with two tabs and with a tab, a line feed and a carriage return written as entities (white space a browser lays out as one space): still current (status shows every email up to date; prepare writes nothing)', async () => {
+  const fake = await preparedFake();
+  const [campaign04] = fake.titled("04");
+  const rewritten = outsideComments(campaign04.html, (part) =>
+    part
+      .replace(
+        /<([a-z][a-z0-9]*)((?: [^\s"'=>]+="[^"]*")*)>/g,
+        (_whole, name, attributes) => {
+          const written = [
+            ...attributes.matchAll(/ ([^\s"'=>]+)="([^"]*)"/g),
+          ].map(([, attribute, value]) => {
+            const spaced =
+              attribute === "style"
+                ? value.replace(/;$/, "").replace(/([:;])/g, " $1 ")
+                : value;
+            return ` ${attribute.toUpperCase()}='${spaced.replace(/'/g, "&#39;")}'`;
+          });
+          return `<${name.toUpperCase()}${written.reverse().join("")}>`;
+        },
+      )
+      .replace(
+        /<\/([a-z][a-z0-9]*)>/g,
+        (_whole, name) => `</${name.toUpperCase()}>`,
+      ),
+  )
+    .replace(/\n[ \t]+/g, "\n")
+    .replace(/\n/g, "\r\n");
+  assert.match(
+    rewritten,
+    /<A STYLE='display : block ; text-align : center ; [^']* : all' CLASS='btn' TARGET='_blank' HREF='[^']*'>Join the conversation →<\/A>/,
+    "the join button written otherwise",
+  );
+  assert.match(
+    rewritten,
+    /font-family : &#39;Segoe UI&#39;,Arial/,
+    "a quote inside a style written &#39;",
+  );
+  const spaced = outsideComments(rewritten, (part) =>
+    part.replace(
+      ">Join the conversation →</A>",
+      ">Join\t\tthe&#9;&#10;&#13;conversation →</A>",
+    ),
+  );
+  assert.notEqual(
+    spaced,
+    rewritten,
+    "the join button's words spaced otherwise",
+  );
+  fake.base.setContent(campaign04.id, spaced);
+  const { report: seen } = await runOp(fake, () =>
+    mm.status(MC_EVENT, LIVE, deps(fake)),
+  );
+  assert.deepEqual(
+    seen.emails.map((row) => row.upToDate),
+    [true, true, true, true, true, true],
+  );
+  const { writes } = await runOp(fake, () =>
+    mm.prepare(MC_EVENT, LIVE, deps(fake)),
+  );
+  assert.equal(writes.length, 0, "a copy formatted otherwise changes nothing");
 });
 
 test("§3e prepare refuses before any request when the webinar is not approved, has two sessions, or its settings or words are not ready", async () => {
