@@ -1103,6 +1103,9 @@ function fakeUpstash({ failWith } = {}) {
  * member read answers only the fields its `fields` parameter names, as
  * Mailchimp does (merge fields included); `merge_fields: null` stands for an
  * answer whose merge fields cannot be read. Member writes answer the member.
+ * PUT adds or updates (`status_if_new` for a new address); PATCH updates an
+ * existing member only, and answers 404 when there is none, as Mailchimp's
+ * "Update list member" does.
  *
  * `fail(method, path, n, init, who)` may inject a failure for the n-th
  * matching call: a Response is answered instead and nothing is applied; a thrown
@@ -1172,6 +1175,17 @@ function fakeMailchimp({ members = {}, fail, gate } = {}) {
       store.set(hash, member);
       return Response.json(view(member));
     }
+    if (method === "PATCH") {
+      const member = store.get(hash);
+      if (!member)
+        return Response.json({ title: "Resource Not Found" }, { status: 404 });
+      if (body.status) member.status = body.status;
+      member.merge_fields = {
+        ...member.merge_fields,
+        ...(body.merge_fields ?? {}),
+      };
+      return Response.json(view(member));
+    }
     if (method === "POST" && path.endsWith("/tags")) {
       const member = store.get(hash);
       if (!member)
@@ -1238,7 +1252,7 @@ function hangUntilAborted(init, onAbort = () => {}) {
 }
 
 /**
- * Lets two clients' calls through in the given order ("A GET", "B PUT",
+ * Lets two clients' calls through in the given order ("A GET", "B PATCH",
  * "A POST tags", …); once the list is used up, every call runs freely.
  */
 function interleave(order) {
@@ -1451,13 +1465,13 @@ function audienceWith(
     });
 }
 
-/** The writes a sign-up made, in order: "PUT subscribed", "webinar active", … */
+/** The writes a sign-up made, in order: "PATCH subscribed", "webinar active", … */
 const writesOf = (calls) =>
   calls
     .filter((c) => c.method !== "GET")
     .map((c) =>
-      c.method === "PUT"
-        ? `PUT ${c.body.status}`
+      c.method === "PUT" || c.method === "PATCH"
+        ? `${c.method} ${c.body.status}`
         : c.path === "/members"
           ? `POST ${c.body.status}`
           : c.body.tags.map((t) => `${t.name} ${t.status}`).join("+"),
@@ -1539,8 +1553,12 @@ test("WB-009 an existing subscriber never gains the exclusion; a repeat answers 
     excluded: false,
   });
   assert.ok(!mc.store.get(HASH).tags.includes("webinar"));
-  const put = mc.calls.find((c) => c.method === "PUT");
-  assert.equal(put.body.status, undefined, "status untouched for a subscriber");
+  const update = mc.calls.find((c) => c.method === "PATCH");
+  assert.equal(
+    update.body.status,
+    undefined,
+    "status untouched for a subscriber",
+  );
   const second = await run();
   assert.deepEqual(
     second,
@@ -1563,8 +1581,8 @@ test("WB-010 (Codex W1 round 3 #3) an opt-out that lands between the read and th
       members: { [HASH]: { status: "subscribed", tags: ["newsletter"] } },
       fail: (method) => {
         // Mailchimp applies the update to the contact as it now is, and
-        // answers it (a PUT without `status` never changes the status).
-        if (method === "PUT") mc.store.get(HASH).status = status;
+        // answers it (an update without `status` never changes the status).
+        if (method === "PATCH") mc.store.get(HASH).status = status;
         return null;
       },
     });
@@ -1583,7 +1601,7 @@ test("WB-010 (Codex W1 round 3 #3) an opt-out that lands between the read and th
     );
     assert.deepEqual(
       mc.calls.map((c) => c.method),
-      ["GET", "PUT"],
+      ["GET", "PATCH"],
       `${status}: no tag write`,
     );
     assert.deepEqual(
@@ -1603,12 +1621,13 @@ test("WB-010 (Codex W1 round 3 #3) an opt-out that lands between the read and th
   ]) {
     const mc = fakeMailchimp({
       members: { [HASH]: { status: "subscribed", tags: ["newsletter"] } },
-      fail: (method, path, n) => (method === "PUT" && n === 1 ? answer : null),
+      fail: (method, path, n) =>
+        method === "PATCH" && n === 1 ? answer : null,
     });
     assert.deepEqual(await audienceWith(mc)(), { kind: "upstream" }, name);
     assert.deepEqual(
       mc.calls.map((c) => c.method),
-      ["GET", "PUT"],
+      ["GET", "PATCH"],
       name,
     );
     assert.deepEqual(mc.store.get(HASH).tags, ["newsletter"], name);
@@ -1653,11 +1672,11 @@ test("WB-010 restore: unsubscribed → excluded first, then subscribed, then tag
   const order = mc.calls
     .filter((c) => c.method !== "GET")
     .map((c) =>
-      c.method === "PUT" ? "PUT" : c.body.tags.map((t) => t.name).join("+"),
+      c.method === "PATCH" ? "PATCH" : c.body.tags.map((t) => t.name).join("+"),
     );
   // The trigger call carries the exclusion again (finding #10 residual), so
   // a parallel refusal can never leave this contact subscribed without it.
-  assert.deepEqual(order, ["webinar", "PUT", `webinar+${REQUEST.eventTag}`]);
+  assert.deepEqual(order, ["webinar", "PATCH", `webinar+${REQUEST.eventTag}`]);
   assert.equal(mc.store.get(HASH).status, "subscribed");
 });
 
@@ -1732,7 +1751,7 @@ test("WB-010 (Codex W1 #2) a contact whose exclusion write is refused is not res
 
 test("WB-010 a restore refused for compliance or deletion takes back the exclusion it added; any other refusal keeps it on the contact, which stays unsubscribed (Codex W1 #1); suppressed states are never written", async () => {
   const compliance = (m) =>
-    m === "PUT"
+    m === "PATCH"
       ? Response.json(
           { title: "Member In Compliance State", detail: "compliance state" },
           { status: 400 },
@@ -1751,7 +1770,7 @@ test("WB-010 a restore refused for compliance or deletion takes back the exclusi
   const forgotten = fakeMailchimp({
     members: { [HASH]: { status: "transactional", tags: [] } },
     fail: (m) =>
-      m === "PUT"
+      m === "PATCH"
         ? Response.json(
             { title: "Forgotten Email Not Subscribed", detail: "forgotten" },
             { status: 400 },
@@ -1764,7 +1783,7 @@ test("WB-010 a restore refused for compliance or deletion takes back the exclusi
   });
   assert.deepEqual(writesOf(forgotten.calls), [
     "webinar active",
-    "PUT subscribed",
+    "PATCH subscribed",
     "webinar inactive",
   ]);
   assert.deepEqual(forgotten.store.get(HASH).tags, []);
@@ -1790,12 +1809,12 @@ test("WB-010 a restore refused for compliance or deletion takes back the exclusi
   ]) {
     const kept = fakeMailchimp({
       members: { [HASH]: { status: "unsubscribed", tags: [] } },
-      fail: (m) => (m === "PUT" ? answer() : null),
+      fail: (m) => (m === "PATCH" ? answer() : null),
     });
     assert.deepEqual(await audienceWith(kept)(), expected, name);
     assert.deepEqual(
       writesOf(kept.calls),
-      ["webinar active", "PUT subscribed"],
+      ["webinar active", "PATCH subscribed"],
       name,
     );
     assert.equal(kept.calls.filter((c) => c.method === "GET").length, 1, name);
@@ -2001,7 +2020,7 @@ test("WB-010 (Codex W1 round 3 #1) an archived contact who signs up is left arch
       writesOf(plain.calls),
       [
         "webinar active",
-        "PUT subscribed",
+        "PATCH subscribed",
         `webinar active+${REQUEST.eventTag} active`,
       ],
       status,
@@ -2043,9 +2062,8 @@ test("WB-009 a sign-up only fills in details a contact has empty: a new contact 
   });
   const run = audienceWith(mc);
   const first = await run(TYPED);
-  assert.deepEqual(mc.calls.find((c) => c.method === "PUT").body, {
-    email_address: EMAIL,
-    status_if_new: "subscribed",
+  // An update only: nothing that could create a contact, nor the address.
+  assert.deepEqual(mc.calls.find((c) => c.method === "PATCH").body, {
     merge_fields: { LNAME: "Chosen", COUNTRY: "Kenya" },
   });
   const kept = { FNAME: "Real", LNAME: "Chosen", COUNTRY: "Kenya" };
@@ -2058,7 +2076,7 @@ test("WB-009 a sign-up only fills in details a contact has empty: a new contact 
   });
   assert.deepEqual(second, first, "a repeat answers the same");
   assert.deepEqual(
-    mc.calls.filter((c) => c.method === "PUT")[1].body.merge_fields,
+    mc.calls.filter((c) => c.method === "PATCH")[1].body.merge_fields,
     {},
     "nothing left to fill, nothing replaced",
   );
@@ -2070,7 +2088,7 @@ test("WB-009 a sign-up only fills in details a contact has empty: a new contact 
   });
   assert.equal((await audienceWith(unreadable)(TYPED)).kind, "emailable");
   assert.deepEqual(
-    unreadable.calls.find((c) => c.method === "PUT").body.merge_fields,
+    unreadable.calls.find((c) => c.method === "PATCH").body.merge_fields,
     {},
   );
 
@@ -2085,9 +2103,11 @@ test("WB-009 a sign-up only fills in details a contact has empty: a new contact 
     },
   });
   assert.equal((await audienceWith(back)(TYPED)).kind, "emailable");
-  const restore = back.calls.find((c) => c.method === "PUT");
-  assert.equal(restore.body.status, "subscribed");
-  assert.deepEqual(restore.body.merge_fields, { COUNTRY: "Kenya" });
+  const restore = back.calls.find((c) => c.method === "PATCH");
+  assert.deepEqual(restore.body, {
+    status: "subscribed",
+    merge_fields: { COUNTRY: "Kenya" },
+  });
   assert.deepEqual(back.store.get(HASH).merge_fields, {
     FNAME: "Real",
     LNAME: "Person",
@@ -2105,7 +2125,7 @@ test("WB-009 a sign-up only fills in details a contact has empty: a new contact 
       },
     },
     fail: (method, path, n, init) =>
-      method === "PUT" && JSON.parse(init.body).merge_fields.COUNTRY
+      method === "PATCH" && JSON.parse(init.body).merge_fields.COUNTRY
         ? Response.json(
             {
               title: "Invalid Resource",
@@ -2119,7 +2139,7 @@ test("WB-009 a sign-up only fills in details a contact has empty: a new contact 
   assert.equal((await audienceWith(noCountry)(TYPED)).kind, "emailable");
   assert.deepEqual(
     noCountry.calls
-      .filter((c) => c.method === "PUT")
+      .filter((c) => c.method === "PATCH")
       .map((c) => c.body.merge_fields),
     [
       { FNAME: "Attacker", LNAME: "Chosen", COUNTRY: "Kenya" },
@@ -2130,7 +2150,7 @@ test("WB-009 a sign-up only fills in details a contact has empty: a new contact 
 
 /**
  * An unsubscribed contact whose exclusion is gone again by the time the
- * restoring PUT lands (a parallel sign-up refused for compliance or deletion
+ * restoring PATCH lands (a parallel sign-up refused for compliance or deletion
  * took it back): the case the compensating calls exist for. `also` injects
  * more, like fakeMailchimp's `fail`, and gets the fake as its last argument.
  */
@@ -2139,7 +2159,7 @@ function exclusionGoneAtRestore(also = () => null) {
   mc = fakeMailchimp({
     members: { [HASH]: { status: "unsubscribed", tags: [] } },
     fail: (method, path, n, init) => {
-      if (method === "PUT" && n === 1) {
+      if (method === "PATCH" && n === 1) {
         const member = mc.store.get(HASH);
         member.tags = member.tags.filter((tag) => tag !== "webinar");
       }
@@ -2165,7 +2185,7 @@ test("WB-010 compensating calls run outside the sign-up budget: a restore that t
       clock.set(5000 - 40);
       return null;
     }
-    if (method === "PUT" && n === 1) {
+    if (method === "PATCH" && n === 1) {
       // The restore: Mailchimp applies it but never answers. Its own
       // timeout (what was left of the budget) aborts it, and by then the
       // budget is spent.
@@ -2179,7 +2199,7 @@ test("WB-010 compensating calls run outside the sign-up budget: a restore that t
       // The re-mark is refused, so the contact must go back.
       return new Response(null, { status: 503 });
     }
-    if (method === "PUT" && n === 2) {
+    if (method === "PATCH" && n === 2) {
       // The undo answers after 150 ms: far more than the budget allowed.
       return new Promise((resolve) =>
         setTimeout(resolve, UNDO_ANSWERS_AFTER_MS),
@@ -2210,9 +2230,9 @@ test("WB-010 compensating calls run outside the sign-up budget: a restore that t
   );
   assert.deepEqual(writesOf(mc.calls), [
     "webinar active",
-    "PUT subscribed",
+    "PATCH subscribed",
     "webinar active",
-    "PUT unsubscribed",
+    "PATCH unsubscribed",
   ]);
   assert.equal(
     undoAbortedWhenAnswered,
@@ -2237,14 +2257,17 @@ test("WB-010 compensating calls run outside the sign-up budget: a restore that t
   const late = fakeMailchimp({
     members: { [HASH]: { status: "unsubscribed", tags: [] } },
     fail: (method, path, n) => {
-      if (method === "PUT" && n === 1) spent.set(5000);
+      if (method === "PATCH" && n === 1) spent.set(5000);
       return null;
     },
   });
   assert.deepEqual(await audienceWith(late, { now: spent.now })(), {
     kind: "upstream",
   });
-  assert.deepEqual(writesOf(late.calls), ["webinar active", "PUT subscribed"]);
+  assert.deepEqual(writesOf(late.calls), [
+    "webinar active",
+    "PATCH subscribed",
+  ]);
   assert.equal(late.store.get(HASH).status, "subscribed");
   assert.deepEqual(late.store.get(HASH).tags, ["webinar"]);
   assert.deepEqual(await audienceWith(late)(), {
@@ -2272,14 +2295,14 @@ test("WB-010 a restore whose outcome is unknown is read again before the 502: th
   // starts the journey.
   const clock = handClock();
   const lost = exclusionGoneAtRestore((method, path, n) =>
-    method === "PUT" && n === 1 ? lostAnswer(clock) : null,
+    method === "PATCH" && n === 1 ? lostAnswer(clock) : null,
   );
   assert.deepEqual(await audienceWith(lost, { now: clock.now })(), {
     kind: "upstream",
   });
   assert.deepEqual(writesOf(lost.calls), [
     "webinar active",
-    "PUT subscribed",
+    "PATCH subscribed",
     "webinar active",
   ]);
   assert.equal(reads(lost), 2, "read again before answering");
@@ -2302,13 +2325,13 @@ test("WB-010 a restore whose outcome is unknown is read again before the 502: th
     const mc = fakeMailchimp({
       members: { [HASH]: { status: "unsubscribed", tags: [] } },
       fail: (method) =>
-        method === "PUT" ? new Response("busy", { status }) : null,
+        method === "PATCH" ? new Response("busy", { status }) : null,
     });
     assert.deepEqual(await audienceWith(mc)(), { kind: "upstream" }, status);
     assert.equal(reads(mc), 2, `${status}: read again`);
     assert.deepEqual(
       writesOf(mc.calls),
-      ["webinar active", "PUT subscribed"],
+      ["webinar active", "PATCH subscribed"],
       status,
     );
     assert.equal(mc.store.get(HASH).status, "unsubscribed", status);
@@ -2320,7 +2343,7 @@ test("WB-010 a restore whose outcome is unknown is read again before the 502: th
   const garbled = fakeMailchimp({
     members: { [HASH]: { status: "unsubscribed", tags: [] } },
     fail: (method, path, n) =>
-      method === "PUT" && n === 1
+      method === "PATCH" && n === 1
         ? () => new Response("<html>", { status: 200 })
         : null,
   });
@@ -2328,7 +2351,7 @@ test("WB-010 a restore whose outcome is unknown is read again before the 502: th
   assert.equal(reads(garbled), 2);
   assert.deepEqual(writesOf(garbled.calls), [
     "webinar active",
-    "PUT subscribed",
+    "PATCH subscribed",
   ]);
   assert.equal((await audienceWith(garbled)()).kind, "emailable");
   assert.deepEqual(
@@ -2341,19 +2364,22 @@ test("WB-010 a restore whose outcome is unknown is read again before the 502: th
   const kept = fakeMailchimp({
     members: { [HASH]: { status: "unsubscribed", tags: [] } },
     fail: (method, path, n) => {
-      if (method === "PUT" && n === 1) return lostAnswer();
+      if (method === "PATCH" && n === 1) return lostAnswer();
       if (method === "GET" && n === 2) throw new TypeError("fetch failed");
       return null;
     },
   });
   assert.deepEqual(await audienceWith(kept)(), { kind: "upstream" });
-  assert.deepEqual(writesOf(kept.calls), ["webinar active", "PUT subscribed"]);
+  assert.deepEqual(writesOf(kept.calls), [
+    "webinar active",
+    "PATCH subscribed",
+  ]);
   assert.deepEqual(kept.store.get(HASH).tags, ["webinar"]);
 
   // Subscribed without the exclusion and the exclusion is refused: the
   // contact goes back to unsubscribed.
   const back = exclusionGoneAtRestore((method, path, n) => {
-    if (method === "PUT" && n === 1) return lostAnswer();
+    if (method === "PATCH" && n === 1) return lostAnswer();
     return method === "POST" && path.endsWith("/tags") && n === 2
       ? new Response(null, { status: 503 })
       : null;
@@ -2361,9 +2387,9 @@ test("WB-010 a restore whose outcome is unknown is read again before the 502: th
   assert.deepEqual(await audienceWith(back)(), { kind: "upstream" });
   assert.deepEqual(writesOf(back.calls), [
     "webinar active",
-    "PUT subscribed",
+    "PATCH subscribed",
     "webinar active",
-    "PUT unsubscribed",
+    "PATCH unsubscribed",
   ]);
   assert.equal(back.store.get(HASH).status, "unsubscribed");
 
@@ -2378,7 +2404,7 @@ test("WB-010 a restore whose outcome is unknown is read again before the 502: th
     error: (...parts) => logs.push(["error", parts.join(" ")]),
   };
   const dark = exclusionGoneAtRestore((method, path, n) => {
-    if (method === "PUT" && n === 1) return lostAnswer();
+    if (method === "PATCH" && n === 1) return lostAnswer();
     return method !== "GET" && n >= 2
       ? new Response(null, { status: 503 })
       : null;
@@ -2416,11 +2442,11 @@ test("WB-009/WB-010 two sign-ups for one address at once: a refused one never ta
       "B GET",
       "A POST tags",
       "B POST tags",
-      "A PUT",
-      "B PUT",
+      "A PATCH",
+      "B PATCH",
     ]),
     fail: (method, path, n, init, who) =>
-      who === "B" && method === "PUT" ? RESTRICTED() : null,
+      who === "B" && method === "PATCH" ? RESTRICTED() : null,
   });
   const [a, b] = await Promise.all([
     audienceWith(mc)(),
@@ -2456,7 +2482,7 @@ test("WB-009/WB-010 two sign-ups for one address at once: a refused one never ta
   const alone = fakeMailchimp({
     members: { [HASH]: { status: "unsubscribed", tags: [] } },
     fail: (method) =>
-      method === "PUT"
+      method === "PATCH"
         ? Response.json(
             { title: "Member In Compliance State", detail: "compliance state" },
             { status: 400 },
@@ -2469,7 +2495,7 @@ test("WB-009/WB-010 two sign-ups for one address at once: a refused one never ta
   });
   assert.deepEqual(writesOf(alone.calls), [
     "webinar active",
-    "PUT subscribed",
+    "PATCH subscribed",
     "webinar inactive",
   ]);
   assert.equal(alone.calls.filter((c) => c.method === "GET").length, 2);
@@ -2478,7 +2504,7 @@ test("WB-009/WB-010 two sign-ups for one address at once: a refused one never ta
   const unread = fakeMailchimp({
     members: { [HASH]: { status: "unsubscribed", tags: [] } },
     fail: (method, path, n) => {
-      if (method === "PUT") {
+      if (method === "PATCH") {
         return Response.json(
           { title: "Member In Compliance State", detail: "compliance state" },
           { status: 400 },
@@ -2495,19 +2521,19 @@ test("WB-009/WB-010 two sign-ups for one address at once: a refused one never ta
   });
   assert.deepEqual(writesOf(unread.calls), [
     "webinar active",
-    "PUT subscribed",
+    "PATCH subscribed",
   ]);
   assert.equal(unread.calls.filter((c) => c.method === "GET").length, 2);
   assert.deepEqual(unread.store.get(HASH).tags, ["webinar"]);
   // An exclusion the contact had before is never this sign-up's to take back.
   const before = fakeMailchimp({
     members: { [HASH]: { status: "unsubscribed", tags: ["webinar"] } },
-    fail: (method) => (method === "PUT" ? RESTRICTED() : null),
+    fail: (method) => (method === "PATCH" ? RESTRICTED() : null),
   });
   assert.deepEqual(await audienceWith(before)(), { kind: "provider_limited" });
   assert.deepEqual(writesOf(before.calls), [
     "webinar active",
-    "PUT subscribed",
+    "PATCH subscribed",
   ]);
   assert.equal(before.calls.filter((c) => c.method === "GET").length, 1);
   assert.deepEqual(before.store.get(HASH).tags, ["webinar"]);
@@ -2515,7 +2541,7 @@ test("WB-009/WB-010 two sign-ups for one address at once: a refused one never ta
 
 // Finding #10's residual: when Mailchimp refuses one of two parallel
 // sign-ups for a never-archived contact and that request's fresh read and
-// un-mark both land BEFORE the other request's restoring PUT, the trigger
+// un-mark both land BEFORE the other request's restoring PATCH, the trigger
 // call re-adds the exclusion. Only a refusal for compliance or deletion
 // still takes the exclusion back (Codex W1 #1), so that refusal is used
 // here, although Mailchimp would refuse the other request for the same
@@ -2528,13 +2554,13 @@ test("finding #10 residual: a refused sign-up whose re-read and un-mark land bef
       "B GET",
       "A POST tags",
       "B POST tags",
-      "B PUT",
+      "B PATCH",
       "B GET",
       "B POST tags",
-      "A PUT",
+      "A PATCH",
     ]),
     fail: (method, path, n, init, who) =>
-      who === "B" && method === "PUT"
+      who === "B" && method === "PATCH"
         ? Response.json(
             { title: "Member In Compliance State", detail: "compliance state" },
             { status: 400 },
@@ -2566,7 +2592,7 @@ test("finding #10 residual: a refused sign-up whose re-read and un-mark land bef
 // take the exclusion back; before that removal lands, a parallel sign-up
 // restores the contact and writes both tags; the removal then lands last.
 // The gate lets B read the contact (no exclusion yet) before A's first tag
-// write, holds A's restore until B's PUT has been answered (and B, under the
+// write, holds A's restore until B's PATCH has been answered (and B, under the
 // old code, has read the contact again: still not subscribed), and holds any
 // take-back from B until A's final tag write has been applied. Under the old
 // code the contact ended subscribed with only the seat tag. A refusal that
@@ -2597,7 +2623,7 @@ test("Codex W1 #1: a take-back can never land after a parallel restore's final t
           aTagCalls += 1;
           if (aTagCalls === 1) await bRead;
         }
-        if (call.who === "A" && call.method === "PUT") {
+        if (call.who === "A" && call.method === "PATCH") {
           await bAnswered;
           await new Promise((resolve) => setTimeout(resolve, 50));
         }
@@ -2618,7 +2644,7 @@ test("Codex W1 #1: a take-back can never land after a parallel restore's final t
             };
           }
         }
-        if (who === "B" && method === "PUT") {
+        if (who === "B" && method === "PATCH") {
           answeredB();
           return answer();
         }
@@ -2657,7 +2683,7 @@ test("Codex W1 #1: a take-back can never land after a parallel restore's final t
     );
     assert.deepEqual(
       writesOf(mc.calls.filter((c) => c.who === "B")),
-      ["webinar active", "PUT subscribed"],
+      ["webinar active", "PATCH subscribed"],
       `${name}: B wrote nothing after its refusal`,
     );
   }
@@ -2671,11 +2697,11 @@ test("Codex W1 #1: a take-back can never land after a parallel restore's final t
       "B GET",
       "A POST tags",
       "B POST tags",
-      "A PUT",
-      "B PUT",
+      "A PATCH",
+      "B PATCH",
     ]),
     fail: (method) =>
-      method === "PUT"
+      method === "PATCH"
         ? Response.json(
             { title: "Member In Compliance State", detail: "compliance state" },
             { status: 400 },
@@ -2691,6 +2717,176 @@ test("Codex W1 #1: a take-back can never land after a parallel restore's final t
   }
   assert.equal(both.store.get(HASH).status, "unsubscribed");
   assert.deepEqual(both.store.get(HASH).tags, []);
+});
+
+// Codex W1 round 4: a contact found by the read is only ever updated, never
+// created. Mailchimp's "Update list member" (PATCH) answers 404 when the
+// contact is gone; "Add or update" (PUT) made it again, subscribed and
+// without the exclusion. This matches the member update after the read
+// whatever its method, so each case below runs the same interleaving
+// against the code before the fix too.
+const isMemberUpdate = (method, path) =>
+  method !== "GET" && path === `/members/${HASH}`;
+
+test("WB-010 (Codex W1 round 4) a subscribed, webinar-only contact removed between the read and the update is not re-created: its 404 writes no tag and answers try again, and the retry creates it with the exclusion in one call", async () => {
+  let mc;
+  mc = fakeMailchimp({
+    members: { [HASH]: { status: "subscribed", tags: ["webinar"] } },
+    fail: (method, path) => {
+      // Removed in Mailchimp after the read, before the update lands.
+      if (isMemberUpdate(method, path)) mc.store.delete(HASH);
+      return null;
+    },
+  });
+  assert.deepEqual(await audienceWith(mc)(), { kind: "upstream" });
+  assert.equal(mc.store.has(HASH), false, "no contact re-created");
+  assert.deepEqual(
+    mc.calls.map((c) => c.method),
+    ["GET", "PATCH"],
+    "the update only, and no tag write",
+  );
+  // The visitor's retry finds nobody and takes the new-contact path: the
+  // subscription and the exclusion in one call, then the seat tag.
+  assert.deepEqual(await audienceWith(mc)(), {
+    kind: "emailable",
+    created: true,
+    restored: false,
+    excluded: true,
+  });
+  assert.deepEqual(writesOf(mc.calls.slice(2)), [
+    "POST subscribed",
+    `${REQUEST.eventTag} active`,
+  ]);
+  assert.deepEqual(mc.calls.find((c) => c.path === "/members").body.tags, [
+    "webinar",
+  ]);
+  assert.equal(mc.store.get(HASH).status, "subscribed");
+  assert.deepEqual(
+    mc.store.get(HASH).tags.slice().sort(),
+    ["webinar", REQUEST.eventTag].sort(),
+  );
+});
+
+test("WB-010 (Codex W1 round 4) an unsubscribed contact removed after its exclusion and before the restore is not re-created: the restore's 404 writes nothing more and answers try again", async () => {
+  let mc;
+  mc = fakeMailchimp({
+    members: { [HASH]: { status: "unsubscribed", tags: [] } },
+    fail: (method, path) => {
+      if (isMemberUpdate(method, path)) mc.store.delete(HASH);
+      return null;
+    },
+  });
+  assert.deepEqual(await audienceWith(mc)(), { kind: "upstream" });
+  assert.equal(mc.store.has(HASH), false, "no contact re-created");
+  assert.deepEqual(writesOf(mc.calls), ["webinar active", "PATCH subscribed"]);
+  assert.equal(
+    mc.calls.filter((c) => c.method === "GET").length,
+    1,
+    "a 404 is a certain answer: nothing to read again or settle",
+  );
+});
+
+test("WB-010 (Codex W1 round 4) the compensating undo never re-creates a contact removed before it lands: one that no longer exists is not subscribed, so there is no error line", async () => {
+  const logs = [];
+  const sink = {
+    log() {},
+    info() {},
+    warn: (...parts) => logs.push(["warn", parts.join(" ")]),
+    error: (...parts) => logs.push(["error", parts.join(" ")]),
+  };
+  let updates = 0;
+  let mc;
+  mc = fakeMailchimp({
+    members: { [HASH]: { status: "unsubscribed", tags: [] } },
+    fail: (method, path, n) => {
+      if (isMemberUpdate(method, path)) {
+        updates += 1;
+        if (updates === 1) {
+          // The restore: a parallel take-back has removed the exclusion,
+          // and Mailchimp applies the restore but its answer is lost.
+          const member = mc.store.get(HASH);
+          member.tags = member.tags.filter((tag) => tag !== "webinar");
+          return () => {
+            throw timeoutError();
+          };
+        }
+        // The undo: the contact is removed just before it lands.
+        mc.store.delete(HASH);
+        return null;
+      }
+      // The re-mark is refused, so the contact must go back.
+      return method === "POST" && path.endsWith("/tags") && n === 2
+        ? new Response(null, { status: 503 })
+        : null;
+    },
+  });
+  assert.deepEqual(await audienceWith(mc, { console: sink })(), {
+    kind: "upstream",
+  });
+  assert.equal(mc.store.has(HASH), false, "no contact re-created");
+  assert.deepEqual(writesOf(mc.calls), [
+    "webinar active",
+    "PATCH subscribed",
+    "webinar active",
+    "PATCH unsubscribed",
+  ]);
+  assert.deepEqual(mc.calls.at(-1).body, { status: "unsubscribed" });
+  assert.ok(
+    logs.every(([level]) => level !== "error"),
+    `no error line for a contact that does not exist: ${JSON.stringify(logs)}`,
+  );
+  for (const [, line] of logs) {
+    assert.ok(
+      !line.toLowerCase().includes("ann@") && !line.includes(HASH),
+      `no address or member id in a log line: ${line}`,
+    );
+  }
+});
+
+test("WB-010 (Codex W1 round 4) the exclusion the read showed goes with the seat tag in one call, so a subscribed contact that comes back without its tags still ends excluded; one the read showed without it never gets it (A9)", async () => {
+  // Between the read and the update the contact was archived and is back,
+  // subscribed but without its tags: Mailchimp does not promise that tags
+  // survive an unarchive.
+  const backWithoutTags = (tags) => {
+    let mc;
+    mc = fakeMailchimp({
+      members: { [HASH]: { status: "subscribed", tags: [...tags] } },
+      fail: (method, path) => {
+        if (isMemberUpdate(method, path)) mc.store.get(HASH).tags = [];
+        return null;
+      },
+    });
+    return mc;
+  };
+  const tagWrites = (mc) =>
+    writesOf(mc.calls.filter((c) => c.path.endsWith("/tags")));
+
+  const webinarOnly = backWithoutTags(["webinar"]);
+  const outcome = await audienceWith(webinarOnly)();
+  assert.deepEqual(
+    webinarOnly.store.get(HASH).tags.slice().sort(),
+    ["webinar", REQUEST.eventTag].sort(),
+    "never the seat tag without the exclusion the read showed",
+  );
+  assert.deepEqual(tagWrites(webinarOnly), [
+    `webinar active+${REQUEST.eventTag} active`,
+  ]);
+  assert.deepEqual(outcome, {
+    kind: "emailable",
+    created: false,
+    restored: false,
+    excluded: true,
+  });
+
+  const broad = backWithoutTags(["newsletter"]);
+  assert.deepEqual(await audienceWith(broad)(), {
+    kind: "emailable",
+    created: false,
+    restored: false,
+    excluded: false,
+  });
+  assert.deepEqual(tagWrites(broad), [`${REQUEST.eventTag} active`]);
+  assert.deepEqual(broad.store.get(HASH).tags, [REQUEST.eventTag]);
 });
 
 // ── the API handler ────────────────────────────────────────────────────────
@@ -7521,7 +7717,7 @@ test("WB-010 suppressed or refused contacts get an honest 200 that cannot be ema
     fakeMailchimp({
       members: { [HASH]: { status: "unsubscribed", tags: [] } },
       fail: (m) =>
-        m === "PUT" ? Response.json({ status: "unsubscribed" }) : null,
+        m === "PATCH" ? Response.json({ status: "unsubscribed" }) : null,
     }),
   );
   assert.deepEqual(stays.flags, [true, true, false, false]);
@@ -7534,7 +7730,7 @@ test("WB-010 suppressed or refused contacts get an honest 200 that cannot be ema
     fakeMailchimp({
       members: { [HASH]: { status: "unsubscribed", tags: [] } },
       fail: (m) =>
-        m === "PUT"
+        m === "PATCH"
           ? Response.json(
               {
                 title: "Member In Compliance State",

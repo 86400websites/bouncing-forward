@@ -10,8 +10,15 @@ import type { Env } from "./config";
  * Stripe webhook, left unchanged): every call here has a timeout and the
  * whole sign-up has a time budget; the member is read before any write; and
  * the standing exclusion tag (`webinar`) is added only when this sign-up is
- * what puts the person on the list (new or restored), never to people who
- * were already subscribed.
+ * what puts the person on the list (new or restored). A contact the read
+ * found subscribed without it never gets it; one the read found with it
+ * gets it again in the seat tag's call, so `webinar` taken off by hand
+ * between the read and that call comes back (less mail, never more).
+ *
+ * A contact found by the read is only ever updated, never created: if it is
+ * gone by the time the update lands, Mailchimp answers 404, nothing more is
+ * written and the answer is "upstream"; the retry finds nobody and creates
+ * the contact with the exclusion in the same call (Codex W1 round 4).
  *
  * A contact archived at the read is never restored by a sign-up: Mailchimp
  * does not promise that the exclusion tag survives an unarchive, so nothing
@@ -30,9 +37,10 @@ import type { Env } from "./config";
  * run, after the sign-up's own calls: the slowest sign-up takes about
  * DEFAULT_BUDGET_MS + 3 × COMPENSATION_TIMEOUT_MS (9 s + 12 s = 21 s).
  *
- * Retrying the whole function is safe: member writes are idempotent upserts
- * and tag writes only add. Logs name a step and an HTTP status or failure
- * kind only — never an address, a name, a request body or a provider body.
+ * Retrying the whole function is safe: member updates are idempotent, a
+ * create never duplicates a contact, and tag writes only add. Logs name a
+ * step and an HTTP status or failure kind only — never an address, a name,
+ * a request body or a provider body.
  *
  * Server-side only: never import this module from a client component.
  *
@@ -44,15 +52,19 @@ import type { Env } from "./config";
  *   https://mailchimp.com/developer/marketing/api/list-members/get-member-info/
  * - Add member — POST /lists/{list_id}/members; `tags` is a list of names:
  *   https://mailchimp.com/developer/marketing/api/list-members/add-member-to-list/
- * - Add or update member — PUT /lists/{list_id}/members/{subscriber_hash};
- *   subscriber_hash is the MD5 of the lower-case address; `status_if_new`
- *   applies only to a new address, `status` changes an existing one:
- *   https://mailchimp.com/developer/marketing/api/list-members/add-or-update-list-member/
+ * - Update list member — PATCH /lists/{list_id}/members/{subscriber_hash}
+ *   (read 3 Dec 2026): "Update information for a specific list member";
+ *   subscriber_hash is the MD5 of the lower-case address; it takes `status`
+ *   and `merge_fields` and has no `status_if_new`, the create-only field of
+ *   "Add or update" (PUT), which creates a missing address and is never
+ *   used here:
+ *   https://mailchimp.com/developer/marketing/api/list-members/update-list-member/
  * - Add or remove member tags — POST …/members/{subscriber_hash}/tags with
  *   `{ tags: [{ name, status: "active" }] }`; answers 204 with no body:
  *   https://mailchimp.com/developer/marketing/api/list-member-tags/add-or-remove-member-tags/
  * - Errors — 400 "Invalid Resource" may carry an `errors` list, 404
- *   "Resource Not Found", 429 beyond 10 simultaneous requests per user:
+ *   "Resource Not Found" when no object exists with the ID in the path, 429
+ *   beyond 10 simultaneous requests per user:
  *   https://mailchimp.com/developer/marketing/docs/errors/
  * - Merge-field failure — 400 "Invalid Resource", detail "Your merge fields
  *   were invalid.", `errors: [{ field: "<MERGE TAG>", message }]`:
@@ -63,6 +75,8 @@ import type { Env } from "./config";
  * are not in Mailchimp's error glossary; they come from public developer
  * reports. The per-address restriction text was observed on BF's own
  * audience on 11 Sep 2026 (docs/test-reports/2026-09-11-critical-fixes.md).
+ * The PATCH page does not itself say that an address with no member
+ * answers 404 rather than being created; that follows from the errors page.
  */
 
 // ── Settings ─────────────────────────────────────────────────────────────
@@ -197,10 +211,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Classifies a failed member write (POST /members or PUT /members/{hash})
+ * Classifies a failed member write (POST /members or PATCH /members/{hash})
  * from its HTTP status and parsed JSON body. Only a 400 is ever more than
- * "upstream"; 429, 5xx and anything unexpected are "upstream" (retry is
- * safe). "country_rejected" means: repeat the call once without COUNTRY.
+ * "upstream"; 404 (the contact is gone), 429, 5xx and anything unexpected
+ * are "upstream" (retry is safe). "country_rejected" means: repeat the call
+ * once without COUNTRY.
  */
 export function classifyMemberWriteFailure(
   status: number,
@@ -244,7 +259,7 @@ export function classifyMemberWriteFailure(
 
 // ── Transport ────────────────────────────────────────────────────────────
 
-type Method = "GET" | "POST" | "PUT";
+type Method = "GET" | "POST" | "PATCH";
 
 type Sent =
   | { readonly kind: "response"; readonly response: Response }
@@ -521,7 +536,7 @@ async function readMember(
 async function writeMember(
   signup: Signup,
   step: string,
-  method: "POST" | "PUT",
+  method: "POST" | "PATCH",
   path: string,
   fillable: ReadonlySet<MergeTag> | null,
   body: (fields: Record<string, string>) => Record<string, unknown>,
@@ -621,9 +636,16 @@ function notEmailableReason(status: string): NotEmailableReason {
 
 /**
  * Already subscribed: fill in only the details the contact has empty,
- * without touching the status, then add the event tag only. This sign-up
- * did not put the person on the list, so the exclusion tag is not added
- * (A9).
+ * without touching the status, then add the event tag. This sign-up did
+ * not put the person on the list, so the exclusion tag is never added to a
+ * contact the read showed without it (A9). One the read showed with it gets
+ * it again in the event tag's own call, as the restore does: a contact back
+ * without its tags by then (archived and unarchived in between) never ends
+ * with the seat tag but not the exclusion, and `excluded` stays true.
+ *
+ * The update only updates (PATCH): a contact removed after the read is a
+ * 404, so no tag and "upstream", and the retry finds nobody and creates the
+ * contact with the exclusion in one call (Codex W1 round 4).
  *
  * The status that counts is the one in Mailchimp's answer to the update,
  * not the one read before it: an opt-out can land in between (the person
@@ -638,14 +660,10 @@ async function refreshSubscribed(
   const write = await writeMember(
     signup,
     "update",
-    "PUT",
+    "PATCH",
     signup.member,
     member.fillable,
-    (fields) => ({
-      email_address: signup.email,
-      status_if_new: "subscribed",
-      merge_fields: fields,
-    }),
+    (fields) => ({ merge_fields: fields }),
   );
   if (!write.ok) return failureOutcome(write.failure);
   const updated = await readJson(write.response);
@@ -663,14 +681,15 @@ async function refreshSubscribed(
       reason: notEmailableReason(updated.status),
     };
   }
-  const tagged = await addTags(signup, "tag", [signup.request.eventTag]);
+  const { eventTag, exclusionTag } = signup.request;
+  const excluded = member.tags.includes(exclusionTag);
+  const tagged = await addTags(
+    signup,
+    "tag",
+    excluded ? [exclusionTag, eventTag] : [eventTag],
+  );
   if (!tagged.ok) return { kind: "upstream" };
-  return {
-    kind: "emailable",
-    created: false,
-    restored: false,
-    excluded: member.tags.includes(signup.request.exclusionTag),
-  };
+  return { kind: "emailable", created: false, restored: false, excluded };
 }
 
 /** Compensation: takes the exclusion tag off again (best effort). */
@@ -688,12 +707,13 @@ async function removeExclusion(signup: Signup): Promise<void> {
 
 /**
  * Compensation: puts a contact this sign-up re-subscribed back to
- * unsubscribed. True when Mailchimp accepted it.
+ * unsubscribed, with an update that never creates one. True when Mailchimp
+ * accepted it, or answered 404: a contact that no longer exists is not
+ * subscribed, so it is not left subscribed without the exclusion either
+ * (Codex W1 round 4).
  */
 async function undoRestore(signup: Signup): Promise<boolean> {
-  const sent = await signup.compensate("PUT", signup.member, {
-    email_address: signup.email,
-    status_if_new: "unsubscribed",
+  const sent = await signup.compensate("PATCH", signup.member, {
     status: "unsubscribed",
   });
   if (sent.kind === "failed") {
@@ -703,7 +723,7 @@ async function undoRestore(signup: Signup): Promise<boolean> {
   discard(sent.response);
   if (sent.response.ok) return true;
   note("undo-restore", sent.response.status);
-  return false;
+  return sent.response.status === 404;
 }
 
 /**
@@ -721,14 +741,14 @@ async function takeBackExclusion(signup: Signup): Promise<void> {
 }
 
 /**
- * The restoring PUT may have taken effect without our knowing (no answer,
+ * The restoring PATCH may have taken effect without our knowing (no answer,
  * 429, 5xx, or a success we cannot read). Before answering "upstream", make
  * sure the person is not left subscribed without the exclusion: a fresh
  * read; subscribed without it → add it, and should that fail, put the
  * contact back to unsubscribed. If that read fails too, nothing more is
- * written: (a) put the exclusion on the contact before the PUT, and it
- * holds whatever the PUT did, unless the contact was archived after the
- * read (the PUT may then have unarchived it).
+ * written: (a) put the exclusion on the contact before the PATCH, and it
+ * holds whatever the PATCH did, unless the contact was archived after the
+ * read (the PATCH may then have unarchived it).
  */
 async function settleUncertainRestore(signup: Signup): Promise<void> {
   const { exclusionTag } = signup.request;
@@ -800,19 +820,17 @@ async function restore(
   };
 
   // (b) Restore. Only Mailchimp's own answer proves it worked; without one
-  // to trust, the member is read again before answering.
+  // to trust, the member is read again before answering. An update only
+  // (PATCH): a contact removed since the read is a 404, a certain refusal,
+  // so nothing more is written and the answer is "upstream"; the retry
+  // creates it with the exclusion in one call (Codex W1 round 4).
   const write = await writeMember(
     signup,
     "restore",
-    "PUT",
+    "PATCH",
     signup.member,
     member.fillable,
-    (fields) => ({
-      email_address: signup.email,
-      status_if_new: "subscribed",
-      status: "subscribed",
-      merge_fields: fields,
-    }),
+    (fields) => ({ status: "subscribed", merge_fields: fields }),
   );
   if (!write.ok) {
     if (!write.uncertain) return refused(failureOutcome(write.failure));
@@ -890,13 +908,16 @@ function continueExisting(
  *   typed, then add the event tag (a "Member Exists" race reads once more
  *   and continues as existing);
  * - subscribed → fill in only the details it has empty, then add the event
- *   tag while Mailchimp's answer still says subscribed (else not emailable);
+ *   tag (with the exclusion again when the read showed it) while
+ *   Mailchimp's answer still says subscribed (else not emailable);
  * - unsubscribed, transactional → restore (A8): exclusion (no restore until
  *   Mailchimp accepts it), subscribe (filling in only empty details), event
  *   tag — with compensating calls so a failure never leaves the person
  *   subscribed without the exclusion;
  * - archived → not emailable, no writes (leaveArchived);
  * - cleaned, pending → not emailable, no writes.
+ * A contact found by the read is only updated, never created: one gone by
+ * the update → "upstream", and nothing more is written.
  */
 export async function upsertEventContact(
   request: AudienceRequest,
