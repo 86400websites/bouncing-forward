@@ -1,6 +1,42 @@
 # Bouncing Forward — Project Status
 
-_Last updated: 3 December 2026 (independent review round 4 dispatched for PRs #56, #58 and #60; sprint W3 — webinar manager, built, PR #60; sprint W2 — webinar report, built, PR #58; sprint W1 — webinar journey, PR #56)._
+_Last updated: 3 December 2026 (independent review round 5, a narrow check of round 4's fixes, ready for PRs #56, #58 and #60; sprint W3 — webinar manager, built, PR #60; sprint W2 — webinar report, built, PR #58; sprint W1 — webinar journey, PR #56)._
+
+## Independent review of #56, #58 and #60 — round 5 (3 Dec)
+
+- Round 4 (Codex, 3 Dec): W1 REQUEST CHANGES (one Blocking), W2 APPROVE
+  (no findings), W3 REQUEST CHANGES (one Blocking, one Should-fix). The owner
+  chose to fix the Blocking findings before merge. Both were confirmed and
+  fixed, and each fix was checked by independent reviewers before commit:
+  - W1 `52fe6cf`: a contact found by the read is only ever updated
+    (Mailchimp's PATCH), never re-created by the add-or-update PUT without
+    its `webinar` exclusion.
+  - W3 `9863199`: the stored-email check compares the whole email (every
+    tag and attribute, styles, a `<title>`'s words, comments) and tolerates
+    formatting only, so a hidden join button never counts as current.
+  - W2 `696cc8a` (test-only): its report tests' fake Mailchimp learns the
+    same update-only PATCH, so W2 and W3 pass with W1's fix merged in.
+  - Stack: W2 merged W1 (`52a682e`), W3 merged W2 (`f26088d`), no
+    conflicts. Code Check green on each (unit tests 141, 264 and 413);
+    CI1's Preview regression passed for W1's code head (run 47100581599).
+- W3's Should-fix (concurrent Prepares can create duplicate drafts) is not
+  small, so it is deferred, as Codex allowed: the owner runs one Prepare at
+  a time until it is fixed.
+- Round 5 is a narrow review of these fixes only (each brief's "This
+  round's delta"). The returned round-4 records and the builder's
+  responses are at the end of the three review briefs
+  (`docs/code-reviews/W1…W3-*.md`).
+- Owner risk, wider than before: whether Mailchimp stores a draft's HTML
+  exactly as sent is unverified. If it changes more than formatting, the
+  manager's Prepare reports it for every email and Schedule refuses (fails
+  closed). The first real Prepare is the first evidence. Nothing has yet
+  sent Mailchimp a real PATCH either: the owner's end-to-end test should
+  include a repeat sign-up and an address already on the list.
+- The test webinar of Fri 4 Dec 08:00 SAST: on 3 Dec the owner proposed
+  postponing it in favour of the owner's own end-to-end test after merge.
+- New PROPOSED words (W3, in its sprint record's round-4 section, not
+  applied): a clearer Prepare read-back line and update line, and a new
+  runbook §22.9 row. They wait on the owner.
 
 ## Independent review of #56, #58 and #60 — round 4 (3 Dec)
 

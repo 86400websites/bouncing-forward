@@ -1,37 +1,37 @@
 # Codex review brief — W3-webinar-manager
 
-**Dispatch state: round 4, ready for independent review (3 December 2026).** The factual fields below were recorded by the builder from the PR; this brief carries no verdict. Round 3's returned record (REQUEST CHANGES at `4a387fe`) and the builder's response are at the end, after round 2's.
+**Dispatch state: round 5, ready for independent review (3 December 2026).** The factual fields below were recorded by the builder from the PR; this brief carries no verdict. Round 4's returned record (REQUEST CHANGES at `708da01`) and the builder's response are at the end, after round 3's.
 
 ## Review target
 
 Repository 86400websites/bouncing-forward. Branch claude/w3-webinar-manager, **stacked on W2** (the PR targets claude/w2-webinar-report, which is stacked on W1). Sprint record docs/sprint-prompts/W3-webinar-manager.md. Recorded at dispatch (3 December 2026):
 
 - **PR:** #60 — https://github.com/86400websites/bouncing-forward/pull/60 (base branch claude/w2-webinar-report)
-- **Review base:** `2cf00f3eeea13aec5ea97de8e23367c1fdc614a3`, W2's reviewed head, which this branch contains.
-  - The stack's merge-base with origin/main is `58019b18195aa95e8ca08d5ea66390b77afefc7a`. main moved after round 3: CI1 (PR #57) merged there, and it reaches this branch through W1 and W2.
-  - The base branch also carries W2's round-4 docs commit after `2cf00f3`, which is not in this branch, so the PR's diff starts at their merge-base, `2cf00f3`.
-- **Reviewed head:** `708da01cb4e658b7e4e984efe5e997d911f2aa92`. This is the code head. The later commit updates only this brief, docs/PROJECT-STATUS.md and docs/ROADMAP.md; check with `git diff --stat 708da01..HEAD`.
-- **Range:** `git diff --name-status 2cf00f3eeea13aec5ea97de8e23367c1fdc614a3..708da01cb4e658b7e4e984efe5e997d911f2aa92`: 58 paths (27 added, 31 modified).
-  - That is round 3's 57 paths (round 2's 47 plus the 10 the binding fix needed through W1's sign-up contract; the sprint record's Files section lists them) plus `src/lib/webinar-campaign/report-handlers.ts`, W2's file, which the fix for round 3's finding 2 changed. It adds three exported checks that run before the webinar store, and the sprint record's Files section lists it.
-- **Since round 3** (`git log --oneline 4a387fe..708da01`):
-  - `d505cbf`: round 3's brief, PROJECT-STATUS and ROADMAP.
-  - `6cd0d35`: the fixes, in `src/lib/webinar-campaign/mailchimp-manager.ts` and `report-handlers.ts`, `src/app/report/{page.tsx,login/route.ts,reset/route.ts,start-again/page.tsx}`, `tests/unit/webinar-manager-mail.test.mjs`, `tests/unit/webinar-manager.test.mjs` and the sprint record.
-  - `708da01`: the merge of W2's code head `2cf00f3`, which carries W1's and W2's round-3 fixes and main at `58019b1`. No conflict.
-- **Code Check** (GitHub Actions run 47067210183, head 708da01, Node v22.23.5): typecheck, lint, format ("All matched files use Prettier code style!"), unit tests `# tests 407 # pass 407 # fail 0 # skipped 0`, build, audit and gitleaks ("no leaks found"). All pass.
-- **Preview regression** (CI1): this PR targets W2's branch, not main, so CI1's run for this head (47067468278) stopped at "Locate the immutable PR Preview" and marked the head's "Preview regression" status failed, by design: `ci-preview.mjs` needs an open PR into main at the head. CI1 gates W1's PR (#56) only; this PR gets a real run once it is retargeted to main.
-- **Preview deployment** for the head: https://bouncing-forward-3ulv5fev0-86400-s-projects.vercel.app (deployment 8250642207, state success).
+- **Review base:** `52a682ea098a14d4bbf5c6a117568133db554ae1`, W2's reviewed head, which this branch contains.
+  - The stack's merge-base with origin/main is `58019b18195aa95e8ca08d5ea66390b77afefc7a`, unchanged since round 4.
+  - The base branch also carries W2's round-5 docs commit after `52a682e`, which is not in this branch, so the PR's diff starts at their merge-base, `52a682e`.
+- **Reviewed head:** `f26088d9d011700e7aeda4c0266a765da2341c80`. This is the code head. The later commit updates only this brief, docs/PROJECT-STATUS.md and docs/ROADMAP.md; check with `git diff --stat f26088d..HEAD`.
+- **Range:** `git diff --name-status 52a682ea098a14d4bbf5c6a117568133db554ae1..f26088d9d011700e7aeda4c0266a765da2341c80`: 58 paths (27 added, 31 modified), the same paths as round 4.
+- **This round's delta** (`git log --oneline 708da01..f26088d`):
+  - `64e844e`: round 4's brief, PROJECT-STATUS and ROADMAP.
+  - `9863199`: the fix, in `src/lib/webinar-campaign/mailchimp-manager.ts`, `tests/unit/webinar-manager-mail.test.mjs` and the sprint record (its new section "Independent review round 4 (Codex, 3 December 2026)").
+  - `f26088d`: the merge of W2's round-5 code head `52a682e`: W1's round-4 fix (reviewed under #56) and W2's test-only change (under #58). No conflict.
+  - The W3 files this round changed: `git diff --stat 64e844e..9863199`.
+- **Code Check** (GitHub Actions run 47103901164, head f26088d, Node v22.23.5): typecheck, lint, format ("All matched files use Prettier code style!"), unit tests `# tests 413 # pass 413 # fail 0 # skipped 0`, build, audit and gitleaks ("no leaks found"). All pass.
+- **Preview regression** (CI1): this PR targets W2's branch, not main, so CI1's run for this head stops at "Locate the immutable PR Preview" and marks the head's "Preview regression" status failed, by design: `ci-preview.mjs` needs an open PR into main at the head. This head's run (47104178005) did so, and the head's "Preview regression" status is failed and points at that run. CI1 gates W1's PR (#56) only; this PR gets a real run once it is retargeted to main.
+- **Preview deployment** for the head: https://bouncing-forward-h5qrxaacn-86400-s-projects.vercel.app (deployment 8255615184, state success).
   - Manager mode follows that branch's Preview settings (`BF_WEBINAR_MANAGER` and the report settings).
   - Mailchimp stays off on every Preview unless `BF_MANAGER_MAILCHIMP=on`.
 - **Database:** unchanged since round 3. 004 was applied to TEST on 2 December 2026 and, after round 2's finding 5, refreshed and proven 73/73, with every stored function body matching (8 of 8) and the down file rehearsed (docs/test-reports/2026-12-02-w3-test-sql-proof.md; docs/database-changes/W3-webinar-manager.md). **Not applied to PROD.**
 - **Local checks** at the head (Windows, Node 24): all pass.
   - typecheck, lint, `prettier --check --end-of-line auto .` and `git diff --check`
-  - `pnpm run test:unit` 407/407 (webinar-report 123, webinar-campaign 119, webinar-manager 81, webinar-manager-mail 66, critical-fixes 7, webinar-registration 5, and main's ci-browser-guards 3, ci-regression-report 1, live-mailchimp-verdict 1, sitemap 1)
+  - `pnpm run test:unit` 413/413 (webinar-report 123, webinar-campaign 123, webinar-manager 81, webinar-manager-mail 68, critical-fixes 7, webinar-registration 5, and main's ci-browser-guards 3, ci-regression-report 1, live-mailchimp-verdict 1, sitemap 1)
   - `node scripts/generate-email-templates.mjs --check`
   - the campaign self-test (57 checks) and `copy-file --check`
   - `pnpm build`
   - `pnpm test:e2e:list`: 173 tests in 52 files. WB-025…WB-032 have no entries, as those lines are still PROPOSED.
   - gitleaks over every branch's history: no leaks
-- **Owner decisions:** unchanged since round 3, and recorded in docs/PROJECT-STATUS.md.
+- **Owner decisions:** as in round 4, and recorded in docs/PROJECT-STATUS.md.
   - The manager itself, and "new words every time".
   - The compressed test schedule.
   - Email 01 stays one hand-built Mailchimp flow.
@@ -39,14 +39,15 @@ Repository 86400websites/bouncing-forward. Branch claude/w3-webinar-manager, **s
   - No new costs.
   - Commit, push and the stacked PR authorised.
 
-  On 3 Dec the owner finished the Mailchimp and Vercel setup, and asked for every Blocking finding to be fixed, and the Should-fix findings too where small.
+  On 3 Dec the owner finished the Mailchimp and Vercel setup, and asked for every Blocking finding to be fixed, and the Should-fix findings too where small. After round 4 the owner chose to fix its Blocking finding before merge. Its Should-fix (duplicate drafts from concurrent Prepares) is not small, so it is deferred as Codex allowed: the owner runs one Prepare at a time until it is fixed.
 
-- **Still open** (unchanged; no new words this round):
+- **Still open:**
   - The manager's own words (PROPOSED).
   - The public `errors.changed` and `api.changed` (PROPOSED).
   - Feature lines WB-025…WB-032 (PROPOSED).
+  - New this round: a clearer Prepare read-back line and update line, and a new runbook §22.9 row (PROPOSED in the sprint record's round-4 section, not applied).
   - A Preview run in manager mode.
-- **Owner risk to note, not a finding unless the code is wrong:** whether Mailchimp re-spells a stored copy beyond what the content check tolerates is UNVERIFIED. If it does, Prepare's read-back fails closed ("Mailchimp did not keep the email's words as sent") and nothing is scheduled.
+- **Owner risk to note, not a finding unless the code is wrong:** whether Mailchimp stores a draft's HTML exactly as sent is UNVERIFIED. The check now tolerates formatting only, so if Mailchimp changes more (a tag or attribute of its own, an implied `<tbody>` written out), Prepare's read-back fails closed for every email ("Mailchimp did not keep the email's words as sent") and nothing is scheduled. The first real Prepare is the first evidence.
 - **History note (unchanged):** the branch was first built on a local, never-pushed W1+W2 snapshot and rebased onto W2's final head. Its three local commits were squashed into one before the first push, so that no commit carries a key-shaped test literal (gitleaks). Nothing was force-pushed.
 
 Compare all paths against the sprint record's file list; document explicit owner exceptions. Verify deployment, CI and review refer to that head. Return a mismatch before reviewing if they disagree.
@@ -65,18 +66,9 @@ Run pnpm typecheck, pnpm lint, pnpm format:check, git diff --check, node --test 
 
 ## Hunt list
 
-- **Round 3's findings at the new head:**
-  - The stored-email content check: `substanceOf`, `contentCurrent` and `mergeTagsOf` in `mailchimp-manager.ts`, used by Prepare, Schedule and status.
-  - The report gates that now run before the webinar store: `reportSessionGate`, `reportResetGate` and `reportLoginGate` in `report-handlers.ts`, wired in `src/app/report/`.
-
-  Confirm that a changed link, image, word or merge tag never counts as current, and that a refused report request never reads the store. Confirm that a plausibly reformatted copy still counts as current.
-
-- **Access:** every server action and both pages verify W2's report session server-side before any store read or write or any Mailchimp call; server actions cannot be driven cross-site; responses are `no-store` and `noindex`; the store key, the Mailchimp key and the Zoom link never reach a browser, a log line or an answer.
-- **One source of truth:** in manager mode every webinar route reads only the published copy (no `BF_WEBINAR_*` mixing); missing settings make the campaign invalid, never classic; the 30-second cache and the 10-minute stale window; publish invalidates its own instance; dormant → 404 everywhere. In classic mode every route, header, status and timing budget is W1/W2's.
-- **Drafts:** every rule in `manager-model.ts` (limits, placeholders, Zoom/replay hosts, the offer pair, the owner's send times: 02 on the day before and before 03; 05 strictly after the end; 06/07 only with an offer; all before the offer ends; order against chosen and planned neighbours), W1's own checks on the resulting event, the revision checks, the date never changing, the start time locking after prepare, `?event=` handling, and "clear the previous numbers" reaching only an earlier published webinar.
-- **Mailchimp:** titles identical to the operations tool's (no duplicates of existing drafts), segments and the buyer exclusion, UTC schedule times on quarter hours, 05 held for the replay (a late replay goes at the first quarter hour at least 15 minutes ahead; a not-yet-scheduled 06/07 it would overtake is held with a "choose a later time" line, or "will not go out" when nothing fits before the offer ends; one already scheduled before it refuses the run, naming how to move it; one that has already gone out only warns; a campaign still "schedule" less than 15 minutes after its time counts as going out), 06/07 after 05 and only with an offer, prepare never touching scheduled or sent campaigns, unschedule safety, nothing sent immediately, the write gate (`VERCEL_ENV=production` or `BF_MANAGER_MAILCHIMP=on`), read-back after every change. Rendering: owner-typed words escaped into the email HTML; only allowed URL schemes in links.
-- **SQL 004:** RLS with no policies, grants, SECURITY INVOKER and empty `search_path`, the date/size constraints, revision concurrency, nothing ever deleting a webinar; the down file's preconditions.
-  Inspect input validation, secret/log/client exposure, error hygiene, access and deploy boundaries, copy/design and scope. Identify only regressions introduced or worsened by the range. Never open live-value env files or echo a discovered value.
+- **This round is narrow.** Review this round's delta only: the fix `9863199` and the merge `f26088d` of W2's round-5 head (W1's fix is reviewed under #56, W2's test-only change under #58). Report a problem outside the delta only if it is Blocking; list anything else as a follow-up, not a finding. Rounds 1–4 covered the whole range; their hunt lists are in the git history of this brief.
+- **Round 4's Blocking finding at the new head:** the stored-email check (`substanceOf`, `contentCurrent`, `mergeTagsOf`, `styleValue` and `collapse` in `mailchimp-manager.ts`, used by Prepare, Schedule and status) now compares every tag in its place with all its attributes, each `<style>`'s rules, a `<title>`'s words, every comment in its place and the doctype, and tolerates formatting only. Confirm that a copy changed in anything a reader sees or can click, Codex's `display:none` case included, never counts as current, and that a copy changed only in formatting still does.
+- **Round 4's Should-fix, deferred:** duplicate drafts from concurrent Prepares stay possible; the owner runs one Prepare at a time until it is fixed. Not a finding this round unless the delta makes it worse.
 
 ## Returned record
 
@@ -185,3 +177,55 @@ Both findings were confirmed against the code and fixed. Each has new tests that
    - "Codex W3 round 3 #2, the order of answers: …"
 
    Residual: a `POST /report/login` that passes the header-only same-origin check still loads the live webinar first. That load is no wider than an anonymous `GET /conversation`, and with the report off it reads nothing.
+
+## Round 4 — REQUEST CHANGES at `708da01` (Codex, 3 December 2026)
+
+The returned record, verbatim as the owner pasted it (the reviewer's link labels included):
+
+Range and scope. GitHub’s PR head matched 64e844ed7b96f018e105b90160b79890f64c0745. The sole later commit changed exactly the W3 review brief, docs/PROJECT-STATUS.md and docs/ROADMAP.md, as authorized. The range from W2’s reviewed head contains 58 paths, 27 added and 31 modified. I reviewed manager pages and actions, session gates, draft and publish concurrency, campaign binding, private report routes, email rendering, preparation and scheduling, SQL 004 and tests. The sprint file list records the extension into W2’s report-handlers.ts. Branch brief
+
+Round‑3 disposition. The exact join/unsubscribe swap is fixed: the comparator now binds each destination to its element and surrounding words. The private-read finding is also fixed: the report pages check settings and session before loading the webinar, and manager-mode reset rejects a foreign origin or missing session before a store read. A separate delivery failure remains in the email comparator.
+
+Blocking — Schedule accepts email 04 with its visible join button hidden.
+
+- Location: src/lib/webinar-campaign/mailchimp-manager.ts:659, stored-content comparison used by Prepare and Schedule. Reviewed source
+- Issue: The comparator preserves the join URL and label but omits the inline style that determines whether recipients can see and click the button.
+- Failure scenario: In an offline check against the pinned comparator and actual email 04 template, changing only the join CTA from display:block to display:none left contentCurrent true. With the Outlook-specific block unchanged, the manager can queue “We’re live” while recipients using the ordinary HTML version lose its join button.
+- Suggested fix: Require the critical CTA to retain its rendered visibility and placement. Accept only known-safe provider formatting changes around it, and refuse scheduling when equivalence cannot be established. Retain the hidden-button case alongside the swapped-link test.
+- Confidence: High. Fix before merge.
+
+Should-fix — Concurrent Prepare actions can create duplicate campaign drafts.
+
+- Location: src/lib/webinar-campaign/mailchimp-manager.ts:2283 and :2470, campaign snapshot and creation. Reviewed source
+- Issue and failure scenario: Two tabs can prepare the same revision. Both can successfully mark it prepared, read a snapshot in which a campaign is missing, and create a draft with the same title. Subsequent runs detect the duplicate and require manual cleanup before scheduling. This finding comes from the code paths; no provider writes were attempted.
+- Suggested fix: Allow one active Prepare operation per webinar across server instances, and take the provider snapshot after acquiring that right. Keep retries available after a failed or interrupted operation.
+- Confidence: High. May defer through merge if the owner serializes Prepare operations until fixed.
+
+Checks and evidence. On the detached code head, typecheck, lint, Windows-adjusted Prettier, range git diff --check, both focused Node suites, full unit suite, generated-template check, production build and Playwright discovery passed. Manager/mail passed 147/147 and campaign/report passed 242/242. The full suite passed 407/407 with zero skips. Discovery listed 173 tests in 52 files, with no WB‑025–032 browser entries. GitHub confirmed successful Code Check and Preview deployment 8250642207. The stacked regression stopped at “Locate the immutable PR Preview” as expected. Manager-mode browser behavior remains unverified. Code Check · Stacked regression · Preview
+
+Database evidence. The recorded TEST proof for unchanged migration 004 reports 73/73 checks, all eight stored function bodies matched, and a completed down/up rehearsal. PROD application remains pending. No publish, prepare, schedule, reset or database change was performed during review. TEST proof
+
+REQUEST CHANGES — review base 2cf00f3eeea13aec5ea97de8e23367c1fdc614a3 · reviewed head 708da01cb4e658b7e4e984efe5e997d911f2aa92
+
+### Builder's response (commits `9863199`, `f26088d`)
+
+The Blocking finding was confirmed against the code (Codex's copy counted as current) and fixed, with tests that fail on the reviewed code. The Should-fix is deferred, as Codex allowed. No visitor-facing words changed, and no owner-facing words reached the code or the runbook; a clearer read-back line is PROPOSED in the sprint record. Before commit, two independent reviewers checked the fix: one looked for copies that slip through, the other for false failures. They found one more Blocking gap and two Should-fix. The builder fixed the two in the code and left the third, about words, PROPOSED. A final reviewer then checked the result again. Everything is in the sprint record, "Independent review round 4 (Codex, 3 December 2026)", with the residuals.
+
+1. **Blocking: Schedule accepted email 04 with its join button hidden.**
+   - The check now compares the whole email, not a selection of it, as Codex suggested: keep what decides visibility and placement, and accept only formatting. It compares every tag in its place with all its attributes (styles and classes included), each `<style>`'s rules, a `<title>`'s words, every comment in its place, and the doctype.
+   - Only formatting is tolerated: quotes, attribute order, letter case of names, entity spelling, line endings, indentation, runs of white space, and the white space CSS ignores around ":" and ";" in a style.
+   - The round-3 tolerance for a `<meta>` or `<style>` added to `<head>` was removed. That change was never seen from Mailchimp, and an added `<style>` can hide the button. Its test is flipped.
+   - From the review of this fix:
+     - Merge tags moved into a `<title>`, and spelled with `&#124;` where they stood, are caught.
+     - In the visible words only a browser's white space collapses, so a no-break, wide or zero-width space counts.
+     - `styleValue` runs in linear time.
+
+   Tests:
+   - "Codex W3 round 4: a copy changed only in what a reader sees or can click is never current…" makes 21 such edits, Codex's `display:none` first. Each counted as current on `708da01`. Now status shows 04 not up to date, Schedule refuses with no writes, and Prepare rewrites 04 alone.
+   - "Codex W3 round 4, formatting only…" checks that a copy only written otherwise still counts as current.
+
+   Owner risk, recorded: whether Mailchimp stores a draft's HTML exactly as sent is UNVERIFIED. If it changes more than formatting, Prepare's read-back fails for every email and Schedule refuses, so it fails closed. The first real Prepare is the first evidence.
+
+2. **Should-fix, deferred: concurrent Prepare actions can create duplicate drafts.** Deferred as Codex allowed: the owner runs one Prepare at a time until it is fixed. If two do race, Schedule refuses the duplicates and nothing is sent; the owner deletes the extra draft in Mailchimp.
+
+`f26088d` merges W2's round-5 head `52a682e` (W1's round-4 fix and W2's matching test change), with no conflict.
