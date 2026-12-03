@@ -416,7 +416,7 @@ test(
     annotation: {
       type: "note",
       description:
-        'The page\'s half: the server\'s documented not-emailable answer (ok, accepted, emailable false) is stubbed in the browser, so nothing reaches the target. The member states — cleaned, pending and forgotten never written; a compliance-blocked contact keeps no exclusion; unsubscribed or archived contacts restored only when Mailchimp confirms "subscribed" — are proven with the fake provider in the unit suite ("WB-010 …"); no suppressed contact is ever created in the shared audience.',
+        'The page\'s half: the server\'s documented not-emailable answer (ok, accepted, emailable false) is stubbed in the browser, so nothing reaches the target. The member states — cleaned, pending, archived and forgotten never written; a compliance-blocked contact keeps no exclusion; unsubscribed contacts restored only when Mailchimp confirms "subscribed" — are proven with the fake provider in the unit suite ("WB-010 …"); no suppressed contact is ever created in the shared audience.',
     },
   },
   async ({ page, api }, testInfo) => {
