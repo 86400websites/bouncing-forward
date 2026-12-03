@@ -7,6 +7,7 @@ import { SETTINGS, type CampaignDefinition } from "./campaign";
 import { findSession, readCampaignConfig, type Env } from "./config";
 import { COPY } from "./copy";
 import { isSameOriginRequest } from "./origin";
+import { recordAcceptedSignup } from "./report-hook";
 import {
   checkThrottle,
   clientIp,
@@ -51,7 +52,12 @@ import {
  *     client can never use up the shared global window);
  * 13. Mailchimp, with the tags the server chose → 200 (accepted, and
  *     whether the address can be emailed), 400 invalid_email, 429
- *     provider_limited or 502 upstream.
+ *     provider_limited or 502 upstream. Before either 200 (emailable or
+ *     not), W2's report hook (report-hook.ts) records the accepted
+ *     sign-up: awaited, bounded by REPORT_WRITE_BUDGET_MS (plus a small
+ *     margin), never throwing, and skipped without any request when
+ *     collection is off or the address is a test address. It never changes
+ *     the answer, and no refusal records anything.
  *
  * No answer carries a provider message, the meeting address or the
  * submitted address, and none says whether the address had already saved a
@@ -135,6 +141,29 @@ function accepted(submission: Submission, emailable: boolean): Response {
     session: submission.sessionId,
     message: COPY.api.accepted,
   });
+}
+
+/**
+ * W2: records an accepted sign-up for the private report, before the 200.
+ * The hook is bounded and never throws; the guard only makes certain that
+ * no report problem can ever reach the sign-up's answer.
+ */
+async function recordForReport(
+  deps: ConversationDeps,
+  campaignId: string,
+  submission: Submission,
+): Promise<void> {
+  try {
+    await recordAcceptedSignup({
+      env: deps.env,
+      fetch: deps.fetch,
+      campaignId,
+      email: submission.email,
+      source: submission.source ?? "other",
+    });
+  } catch {
+    // Never reached: the hook never throws.
+  }
 }
 
 /** "application/json" in any case, with or without parameters (charset). */
@@ -342,8 +371,10 @@ async function signUp(
   });
   switch (outcome.kind) {
     case "emailable":
+      await recordForReport(deps, campaign.definition.id, submission);
       return accepted(submission, true);
     case "not_emailable":
+      await recordForReport(deps, campaign.definition.id, submission);
       return accepted(submission, false);
     case "invalid_email":
       return refuse(400, "invalid_email", { field: "email" });

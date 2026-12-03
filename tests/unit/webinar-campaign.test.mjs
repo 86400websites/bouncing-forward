@@ -3096,21 +3096,22 @@ test("WB-004 at the API: a name that reads as a link or an address is a 400 on i
   assert.equal(fine.status, 200);
 });
 
-test("WB-004 a `source` string (W2's attribution key) is accepted and ignored, so a W2 page still works on W1 alone; any other type is refused", async () => {
+test("WB-004 a `source` string (the report's attribution key) never refuses or changes a sign-up: an allow-listed key is kept, any other text counts as other; any other type is refused", async () => {
   const campaign = ready();
   const plain = validation.parseSubmission(body(), campaign);
   assert.equal(plain.ok, true);
-  for (const source of [
-    "linkedin",
-    "",
-    "  LinkedIn post · 3 Dec  ",
-    "x".repeat(300),
-    "<b>bold</b> https://evil.example ann@example.com",
+  for (const [source, key] of [
+    ["linkedin", "linkedin"],
+    [" LinkedIn ", "linkedin"],
+    ["", "other"],
+    ["  LinkedIn post · 3 Dec  ", "other"],
+    ["x".repeat(300), "other"],
+    ["<b>bold</b> https://evil.example ann@example.com", "other"],
   ]) {
     assert.deepEqual(
       validation.parseSubmission(body({ source }), campaign),
-      plain,
-      `exactly W1's submission with source ${JSON.stringify(source)}`,
+      { ok: true, submission: { ...plain.submission, source: key } },
+      `W1's submission plus source ${key} for ${JSON.stringify(source)}`,
     );
   }
   for (const source of [7, null, true, {}, ["linkedin"]]) {

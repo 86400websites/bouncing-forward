@@ -6,6 +6,7 @@ import { SecondaryCta } from "@/components/site/begin-your-crossing";
 import { SITE_URL } from "@/lib/site";
 import { readCampaignConfig } from "@/lib/webinar-campaign/config";
 import { COPY } from "@/lib/webinar-campaign/copy";
+import { readCollectionState } from "@/lib/webinar-campaign/report-settings";
 import {
   buildLandingView,
   landingMetadata,
@@ -14,6 +15,7 @@ import {
   type LandingView,
   type ListView,
 } from "@/lib/webinar-campaign/view";
+import { ArrivalCounter } from "./arrival-counter";
 import { AnchorCta, JUMP_CTA_CLASS } from "./form-parts";
 import { SeatForm } from "./seat-form";
 import { Unavailable } from "./unavailable";
@@ -50,6 +52,12 @@ export default function ConversationPage() {
 
   return (
     <>
+      {/* W2: counts this visit for the private report; renders nothing. Only
+          a yes/no about collection reaches the browser, never a setting. */}
+      <ArrivalCounter
+        campaignId={view.seat.campaignId}
+        collect={readCollectionState(process.env).kind === "on"}
+      />
       {/* The promise and the form: side by side on wide screens; on a phone
           the headline, then the form, then what people get. */}
       <section className="bg-muted">

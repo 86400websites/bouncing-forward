@@ -23,6 +23,21 @@ import type { Env } from "./config";
  * window: an address that is over its own limit is refused before it can
  * count against anyone else, and junk never reaches the global count.
  *
+ * W2 adds four scopes with windows of their own, so a visit or a report
+ * attempt never counts against a sign-up window, or the reverse. Each pair
+ * is checked in two steps, like "address" then "submission": the caller
+ * checks the campaign-wide scope only after the client's own scope answered
+ * "allowed", so a client over its own limit never counts against everyone
+ * else's window:
+ *   - POST /api/conversation/arrival (one counted visit):
+ *     "arrival"         `arrival-ip`      the client address
+ *     "arrival-global"  `arrival-global`  every counted visit for the campaign
+ *   - POST /report/login and /report/reset (a password attempt):
+ *     "report"          `report-ip`       the client address
+ *     "report-global"   `report-global`   every report attempt for the campaign
+ * None of them takes an email address or a form (null); the "-global"
+ * scopes take no client address either (null).
+ *
  * A window key found without an expiry (PTTL -1 — never true for a window
  * this check opened, but possible after a manual write) is repaired with a
  * second request (PEXPIRE) instead of refusing every sign-up until someone
@@ -54,6 +69,14 @@ export const LIMITS = {
   perEmail: { max: 3, windowMs: 3_600_000 },
   /** Every attempt for the campaign. */
   global: { max: 300, windowMs: 600_000 },
+  /** W2: counted visits, per client address (IPv6: per /64). */
+  arrivalPerIp: { max: 60, windowMs: 600_000 },
+  /** W2: every counted visit for the campaign that its address allowed. */
+  arrivalGlobal: { max: 3000, windowMs: 600_000 },
+  /** W2: report password attempts (login and reset), per client address. */
+  reportPerIp: { max: 10, windowMs: 900_000 },
+  /** W2: every report password attempt for the campaign that its address allowed. */
+  reportGlobal: { max: 60, windowMs: 900_000 },
 } as const;
 
 export type ThrottleSettings = { url: string; token: string };
@@ -64,7 +87,13 @@ export type ThrottleDecision =
   | { kind: "unconfigured" }
   | { kind: "unavailable" };
 
-export type ThrottleScope = "address" | "submission";
+export type ThrottleScope =
+  | "address"
+  | "submission"
+  | "arrival"
+  | "arrival-global"
+  | "report"
+  | "report-global";
 
 export type ThrottleInput = {
   env: Env;
@@ -74,11 +103,22 @@ export type ThrottleInput = {
    * "address": the per-IP window only (every attempt, before validation).
    * "submission": the per-email and global windows (a valid sign-up about to
    * reach Mailchimp).
+   * "arrival" (W2): the per-IP window for counted visits.
+   * "arrival-global" (W2): the campaign-wide window for counted visits,
+   * checked only after "arrival" allowed the visit.
+   * "report" (W2): the report's per-IP window (login, reset).
+   * "report-global" (W2): the report's campaign-wide window, checked only
+   * after "report" allowed the attempt.
    */
   scope: ThrottleScope;
-  /** From clientIp(); null counts under the shared value "unknown". */
+  /**
+   * From clientIp(), for "address", "arrival" and "report"; null counts
+   * under the shared value "unknown". Null for every other scope.
+   */
   ip: string | null;
+  /** "submission" only; null for every other scope. */
   email: string | null;
+  /** "submission" only; null for every other scope. */
   intent: "seat" | null;
   timeoutMs?: number;
 };
@@ -232,6 +272,22 @@ function throttleKeys(input: ThrottleInput, token: string): ThrottleKey[] {
 
   if (input.scope === "address") {
     return [{ name: `${prefix}:ip:${digest(ip)}`, ...LIMITS.perIp }];
+  }
+  if (input.scope === "arrival") {
+    return [
+      { name: `${prefix}:arrival-ip:${digest(ip)}`, ...LIMITS.arrivalPerIp },
+    ];
+  }
+  if (input.scope === "arrival-global") {
+    return [{ name: `${prefix}:arrival-global:all`, ...LIMITS.arrivalGlobal }];
+  }
+  if (input.scope === "report") {
+    return [
+      { name: `${prefix}:report-ip:${digest(ip)}`, ...LIMITS.reportPerIp },
+    ];
+  }
+  if (input.scope === "report-global") {
+    return [{ name: `${prefix}:report-global:all`, ...LIMITS.reportGlobal }];
   }
   const keys: ThrottleKey[] = [];
   if (email && intent) {

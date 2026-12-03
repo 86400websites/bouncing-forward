@@ -28,27 +28,34 @@ requires: environment `preview`, the commit equal to `PLAYWRIGHT_EXPECTED_SHA`,
 a production address that is ours (project identity), the TEST Supabase
 project for both the public and the privileged client, and a test-mode Stripe
 key. `VERCEL_TOKEN` + `VERCEL_PROJECT_ID` (+ `VERCEL_TEAM_ID`) are an optional
-extra cross-check through Vercel's API — set both or neither.
+extra cross-check through Vercel's API — set both or neither. When they are
+set, the preflight reads Vercel's record of the deployment first, before
+anything secret is sent. The webinar-report lines that send
+`E2E_REPORT_PASSWORD` need that record and the deployment's own address in
+`PLAYWRIGHT_BASE_URL`: a branch alias (such as the gate address below) can be
+moved to another deployment, so they refuse it and name the address to use.
 
 ## Variables (names only)
 
-| Name                                                                                  | Purpose                                                                                                                                                                       | Where the value lives                     |
-| ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| `PLAYWRIGHT_TARGET`, `PLAYWRIGHT_BASE_URL`                                            | mode + origin                                                                                                                                                                 | `.env.e2e.local` / shell / workflow input |
-| `PLAYWRIGHT_EXPECTED_SHA`                                                             | commit the Preview must serve                                                                                                                                                 | `.env.e2e.local` / shell / workflow input |
-| `VERCEL_AUTOMATION_BYPASS_SECRET`                                                     | deployment-protection bypass: sent once to the verified Preview origin using Vercel's cookie hand-off (redirects disabled); never attached to other requests or redirect hops | Vercel Preview env + `.env.e2e.local`     |
-| `VERCEL_TOKEN`, `VERCEL_PROJECT_ID`, `VERCEL_TEAM_ID`                                 | optional extra cross-check through Vercel's API                                                                                                                               | `.env.e2e.local` / GitHub Actions secrets |
-| `E2E_FREE_USER_EMAIL` / `E2E_FREE_USER_PASSWORD`                                      | TEST account without the Book Package                                                                                                                                         | `.env.e2e.local` / GitHub Actions secrets |
-| `E2E_PREMIUM_USER_EMAIL` / `E2E_PREMIUM_USER_PASSWORD`                                | TEST account that owns the Book Package                                                                                                                                       | `.env.e2e.local` / GitHub Actions secrets |
-| `E2E_OWNER_MAILBOX`                                                                   | owner-controlled mailbox (plain address); tests derive plus-addressed identities such as `+bf-e2e-newsletter`                                                                 | `.env.e2e.local` / GitHub Actions secrets |
-| `E2E_SUPABASE_URL` / `E2E_SUPABASE_SECRET_KEY`                                        | TEST-project privileged read for record checks (P1/P5); refused unless the host is the TEST project                                                                           | `.env.e2e.local` / GitHub Actions secrets |
-| `E2E_STRIPE_SECRET_KEY`                                                               | Stripe TEST-mode key for payment proofs; a live prefix is refused                                                                                                             | `.env.e2e.local` / GitHub Actions secrets |
-| `E2E_STRIPE_WEBHOOK_SECRET`                                                           | signing secret of the Preview's sandbox webhook endpoint, for synthetic signed events                                                                                         | `.env.e2e.local` / GitHub Actions secrets |
-| `E2E_LEGACY_ACCESS_CODE`                                                              | one legacy access code for the shared-code lines (shared with Production by owner decision); never printed                                                                    | `.env.e2e.local` / GitHub Actions secrets |
-| `E2E_MAILCHIMP_API_KEY` / `E2E_MAILCHIMP_AUDIENCE_ID` / `E2E_MAILCHIMP_SERVER_PREFIX` | read-back and cleanup of the test identity in the shared audience (owner decision); server prefix only if needed                                                              | `.env.e2e.local` / GitHub Actions secrets |
-| `MORNING_TEST_EMAIL` / `MORNING_TEST_PASSWORD`                                        | dedicated least-privilege Production login for the approved morning check only                                                                                                | GitHub Actions secrets                    |
-| `PRODUCTION_URL`                                                                      | morning-check target — must be exactly `https://www.bouncing-forward.com`                                                                                                     | GitHub Actions variable                   |
-| `E2E_KEEP_TEST_USERS`                                                                 | optional switch (`1`): the `cleanup` project keeps the run's throwaway TEST users for manual evidence (MN-004 / MN-008); remove them later with `--project=cleanup`           | shell, for one run only                   |
+| Name                                                                                  | Purpose                                                                                                                                                                                            | Where the value lives                     |
+| ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `PLAYWRIGHT_TARGET`, `PLAYWRIGHT_BASE_URL`                                            | mode + origin                                                                                                                                                                                      | `.env.e2e.local` / shell / workflow input |
+| `PLAYWRIGHT_EXPECTED_SHA`                                                             | commit the Preview must serve                                                                                                                                                                      | `.env.e2e.local` / shell / workflow input |
+| `VERCEL_AUTOMATION_BYPASS_SECRET`                                                     | deployment-protection bypass: sent once to the verified Preview origin using Vercel's cookie hand-off (redirects disabled); never attached to other requests or redirect hops                      | Vercel Preview env + `.env.e2e.local`     |
+| `VERCEL_TOKEN`, `VERCEL_PROJECT_ID`, `VERCEL_TEAM_ID`                                 | optional extra cross-check through Vercel's API                                                                                                                                                    | `.env.e2e.local` / GitHub Actions secrets |
+| `E2E_FREE_USER_EMAIL` / `E2E_FREE_USER_PASSWORD`                                      | TEST account without the Book Package                                                                                                                                                              | `.env.e2e.local` / GitHub Actions secrets |
+| `E2E_PREMIUM_USER_EMAIL` / `E2E_PREMIUM_USER_PASSWORD`                                | TEST account that owns the Book Package                                                                                                                                                            | `.env.e2e.local` / GitHub Actions secrets |
+| `E2E_OWNER_MAILBOX`                                                                   | owner-controlled mailbox (plain address); tests derive plus-addressed identities such as `+bf-e2e-newsletter`                                                                                      | `.env.e2e.local` / GitHub Actions secrets |
+| `E2E_SUPABASE_URL` / `E2E_SUPABASE_SECRET_KEY`                                        | TEST-project privileged read for record checks (P1/P5); refused unless the host is the TEST project                                                                                                | `.env.e2e.local` / GitHub Actions secrets |
+| `E2E_STRIPE_SECRET_KEY`                                                               | Stripe TEST-mode key for payment proofs; a live prefix is refused                                                                                                                                  | `.env.e2e.local` / GitHub Actions secrets |
+| `E2E_STRIPE_WEBHOOK_SECRET`                                                           | signing secret of the Preview's sandbox webhook endpoint, for synthetic signed events                                                                                                              | `.env.e2e.local` / GitHub Actions secrets |
+| `E2E_LEGACY_ACCESS_CODE`                                                              | one legacy access code for the shared-code lines (shared with Production by owner decision); never printed                                                                                         | `.env.e2e.local` / GitHub Actions secrets |
+| `E2E_MAILCHIMP_API_KEY` / `E2E_MAILCHIMP_AUDIENCE_ID` / `E2E_MAILCHIMP_SERVER_PREFIX` | read-back and cleanup of the test identity in the shared audience (owner decision); server prefix only if needed                                                                                   | `.env.e2e.local` / GitHub Actions secrets |
+| `E2E_REPORT_PASSWORD`                                                                 | the Preview's `BF_REPORT_PASSWORD`, for the webinar-report lines that sign in to `/report` (TEST-backed Preview only; sent only after the preflight confirmed the deployment through Vercel's API) | `.env.e2e.local` / GitHub Actions secrets |
+| `E2E_REPORT_RESET_RESERVED`                                                           | `<EVENT.id>@<first 7 of PLAYWRIGHT_EXPECTED_SHA>` lets one run of WB-023's clearing proof delete in the shared TEST report store ("Running the gate again later"); unset, it is skipped (unproven) | shell, for one run only                   |
+| `MORNING_TEST_EMAIL` / `MORNING_TEST_PASSWORD`                                        | dedicated least-privilege Production login for the approved morning check only                                                                                                                     | GitHub Actions secrets                    |
+| `PRODUCTION_URL`                                                                      | morning-check target — must be exactly `https://www.bouncing-forward.com`                                                                                                                          | GitHub Actions variable                   |
+| `E2E_KEEP_TEST_USERS`                                                                 | optional switch (`1`): the `cleanup` project keeps the run's throwaway TEST users for manual evidence (MN-004 / MN-008); remove them later with `--project=cleanup`                                | shell, for one run only                   |
 
 `.env.e2e.local` is read by `playwright.config.ts` when it exists and is covered
 by the `.env*` ignore rule. Keep it separate from `.env.local`: the application's
@@ -186,6 +193,28 @@ branch `claude/t1-gate-suite`** —
   because Stripe delivers webhooks only to the gate address. To run the
   payment lines on another Preview, point the Stripe sandbox destination at
   that Preview for the duration and back again afterwards.
+- **The webinar report's numbers** (W2): on a Preview where WB-017 runs
+  (campaign open, counting on), each run adds eight visits to this
+  webinar's numbers in the TEST store, and the `cleanup` project leaves
+  them. They stay until "Start again" clears them: by hand on the
+  Preview's `/report`, or by WB-023's clearing proof on a run that reserves
+  the store. To reserve a run: if `/report` shows any visits or sign-ups for
+  this webinar, clear them by hand at least 15 minutes before the run (that
+  sign-in and reset count against the report's 10 password attempts per 15
+  minutes from one connection). Then set
+  `E2E_REPORT_RESET_RESERVED` in the shell for that run only — the
+  webinar's id, `@` and the first 7 characters of `PLAYWRIGHT_EXPECTED_SHA`,
+  for example `webinar-2026-12-04@0123abc` — and unset it afterwards. Do so
+  only while nobody else uses this webinar's numbers in TEST: every Preview
+  shares them, and the harness cannot check that. Unset or another value,
+  or with the campaign not open with counting on, the clearing proof is
+  skipped (unproven) and nothing is deleted. When the period's counts
+  differ from what this run stored, it is skipped (unproven) before its
+  next real reset, and nothing more is deleted (if it stops at the
+  repeat's check, only the clear, of this run's counted rows, deleted
+  anything). It cannot tell
+  another rehearsal's rows from its own when the counts match; the
+  reservation vouches for that.
 - Nothing else needs re-creating between runs: the fixture accounts, the
   bypass secret and the local variables stay; the `cleanup` project removes
   the run's throwaway data.

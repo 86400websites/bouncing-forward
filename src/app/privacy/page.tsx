@@ -30,7 +30,7 @@ export default function PrivacyPage() {
           Privacy Policy
         </h1>
         <p className="text-muted-foreground mt-3 text-sm">
-          Last updated: 11 September 2026
+          Last updated: 2 December 2026
         </p>
 
         <p className={p}>
@@ -87,10 +87,26 @@ export default function PrivacyPage() {
           or your name without your clear permission.
         </p>
         <p className={p}>
+          <strong>Free webinars.</strong> When you save a seat for one of our
+          free webinars, we use your first name, email address and, if you give
+          them, your last name and country to send your joining link, reminders,
+          the replay, and a short note about an offer for attendees. Every email
+          lets you unsubscribe.
+        </p>
+        <p className={p}>
+          <strong>How people find our webinars.</strong> When you open a webinar
+          page, we count the visit and note which platform the link came from,
+          such as LinkedIn or our newsletter. If you save a seat, we record that
+          too, under a scrambled code instead of your email address, so we can
+          see which platforms people register from. These counts never include
+          your name, email address, IP address or device details.
+        </p>
+        <p className={p}>
           <strong>Site use.</strong> Like most websites, our hosting provider
           records basic technical details when you visit, such as your rough
-          location, browser type and the pages you open. We do not use an
-          analytics tool. This information does not tell us who you are.
+          location, browser type and the pages you open. We use Vercel Web
+          Analytics to count page visits. This information does not tell us who
+          you are.
         </p>
 
         <h2 className={h2}>3. What we do not do</h2>
@@ -110,14 +126,26 @@ export default function PrivacyPage() {
         </p>
         <ul className={ul}>
           <li>
-            <strong>Mailchimp</strong> sends the weekly note and the Monthly
-            Letter.
+            <strong>Mailchimp</strong> sends the weekly note, the Monthly Letter
+            and our webinar emails.
           </li>
           <li>
             <strong>Stripe</strong> handles payments for the Book Package.
           </li>
           <li>
             <strong>Vercel</strong> hosts the website.
+          </li>
+          <li>
+            <strong>Supabase</strong> stores your account and our webinar
+            counts.
+          </li>
+          <li>
+            <strong>Upstash</strong> briefly keeps scrambled counts that protect
+            our forms from abuse; they are deleted within an hour.
+          </li>
+          <li>
+            <strong>Zoom</strong> runs our live webinars. When you join, you
+            leave our site and Zoom&rsquo;s own privacy policy applies.
           </li>
           <li>
             <strong>Amazon.</strong> If you click a link to buy the printed
@@ -149,6 +177,10 @@ export default function PrivacyPage() {
           <li>
             Weekly note and Monthly Letter lists: until you unsubscribe. Every
             email has an unsubscribe link at the bottom.
+          </li>
+          <li>Webinar sign-ups: until you unsubscribe.</li>
+          <li>
+            Webinar visit counts: until we clear them before a new webinar.
           </li>
           <li>Your account: until you ask us to delete it.</li>
           <li>
