@@ -1555,6 +1555,94 @@ test("WB-009 an existing subscriber never gains the exclusion; a repeat answers 
   );
 });
 
+test("WB-010 (Codex W1 round 3 #3) an opt-out that lands between the read and the update: no tag at all and the honest can't-email answer; an answer to the update that cannot be read is try again, with no tag", async () => {
+  /** Subscribed at the read; `status` by the time the update lands. */
+  const optedOut = (status) => {
+    let mc;
+    mc = fakeMailchimp({
+      members: { [HASH]: { status: "subscribed", tags: ["newsletter"] } },
+      fail: (method) => {
+        // Mailchimp applies the update to the contact as it now is, and
+        // answers it (a PUT without `status` never changes the status).
+        if (method === "PUT") mc.store.get(HASH).status = status;
+        return null;
+      },
+    });
+    return mc;
+  };
+  for (const [status, reason] of [
+    ["unsubscribed", "not_subscribed"],
+    ["cleaned", "cleaned"],
+    ["pending", "pending"],
+  ]) {
+    const mc = optedOut(status);
+    assert.deepEqual(
+      await audienceWith(mc)(),
+      { kind: "not_emailable", reason },
+      status,
+    );
+    assert.deepEqual(
+      mc.calls.map((c) => c.method),
+      ["GET", "PUT"],
+      `${status}: no tag write`,
+    );
+    assert.deepEqual(
+      mc.store.get(HASH).tags,
+      ["newsletter"],
+      `${status}: no seat tag and no exclusion`,
+    );
+    assert.equal(mc.store.get(HASH).status, status);
+  }
+
+  // Mailchimp took the update, but its answer cannot be read: try again,
+  // with no tag; the retry completes.
+  for (const [name, answer] of [
+    ["not JSON", () => new Response("<html>", { status: 200 })],
+    ["no body", () => new Response(null, { status: 200 })],
+    ["no status", () => Response.json({ tags: [] })],
+  ]) {
+    const mc = fakeMailchimp({
+      members: { [HASH]: { status: "subscribed", tags: ["newsletter"] } },
+      fail: (method, path, n) => (method === "PUT" && n === 1 ? answer : null),
+    });
+    assert.deepEqual(await audienceWith(mc)(), { kind: "upstream" }, name);
+    assert.deepEqual(
+      mc.calls.map((c) => c.method),
+      ["GET", "PUT"],
+      name,
+    );
+    assert.deepEqual(mc.store.get(HASH).tags, ["newsletter"], name);
+    assert.deepEqual(
+      await audienceWith(mc)(),
+      { kind: "emailable", created: false, restored: false, excluded: false },
+      `${name}: retry`,
+    );
+    assert.deepEqual(
+      mc.store.get(HASH).tags,
+      ["newsletter", REQUEST.eventTag],
+      name,
+    );
+  }
+
+  // At the API: the visitor is told the address cannot be emailed, never
+  // that the joining details are on their way, and no journey starts.
+  const api = apiWith({ mailchimp: optedOut("unsubscribed") });
+  const res = await api.post(SEAT);
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(data.emailable, false);
+  assert.equal(
+    confirmationShown(
+      formLoader()("app/conversation/form-parts.tsx"),
+      200,
+      data,
+      EMAIL,
+    ),
+    fill(COPY.seat.confirmedNotEmailable, { email: EMAIL }),
+  );
+  assert.ok(!api.mailchimp.calls.some((c) => c.path.endsWith("/tags")));
+});
+
 test("WB-010 restore: unsubscribed → excluded first, then subscribed, then tagged", async () => {
   const mc = fakeMailchimp({
     members: { [HASH]: { status: "unsubscribed", tags: [] } },
@@ -1573,7 +1661,7 @@ test("WB-010 restore: unsubscribed → excluded first, then subscribed, then tag
   assert.equal(mc.store.get(HASH).status, "subscribed");
 });
 
-test("WB-010 (Codex W1 #2) a contact whose exclusion write is refused is not restored: it stays archived or unsubscribed and the answer is try again", async () => {
+test("WB-010 (Codex W1 #2) a contact whose exclusion write is refused is not restored: it stays unsubscribed or transactional and the answer is try again", async () => {
   const logs = [];
   const sink = {
     log() {},
@@ -1587,11 +1675,12 @@ test("WB-010 (Codex W1 #2) a contact whose exclusion write is refused is not res
       : null;
   // Codex's case: the exclusion write is rejected, and every later write
   // (the exclusion again, the compensating unsubscribe) would fail too. No
-  // restore is attempted, so nothing can be left subscribed without it.
+  // restore is attempted, so nothing can be left subscribed without it. (An
+  // archived contact gets no write at all: Codex W1 round 3 #1.)
   const everythingAfterFails = (status) => (m, p, n, init) =>
     refused(status)(m, p, n, init) ??
     (m === "GET" ? null : new Response(null, { status: 503 }));
-  for (const status of ["archived", "unsubscribed", "transactional"]) {
+  for (const status of ["unsubscribed", "transactional"]) {
     for (const answer of [400, 404, 503]) {
       for (const [name, fail] of [
         ["refused", refused(answer)],
@@ -1624,7 +1713,7 @@ test("WB-010 (Codex W1 #2) a contact whose exclusion write is refused is not res
 
   // Once Mailchimp accepts the exclusion, a retry restores the contact.
   const mc = fakeMailchimp({
-    members: { [HASH]: { status: "archived", tags: [] } },
+    members: { [HASH]: { status: "unsubscribed", tags: [] } },
     fail: refused(400),
   });
   assert.equal((await audienceWith(mc)()).kind, "upstream");
@@ -1660,7 +1749,7 @@ test("WB-010 a restore refused for compliance or deletion takes back the exclusi
     "exclusion removed again",
   );
   const forgotten = fakeMailchimp({
-    members: { [HASH]: { status: "archived", tags: [] } },
+    members: { [HASH]: { status: "transactional", tags: [] } },
     fail: (m) =>
       m === "PUT"
         ? Response.json(
@@ -1772,119 +1861,7 @@ test("adapter: COUNTRY retried once without it; fake address and provider limit 
   assert.equal((await audienceWith(limited)()).kind, "provider_limited");
 });
 
-test("WB-010 an archived contact gets the exclusion again after the restore, even when the first one was accepted; if that fails it is put back", async () => {
-  // Mailchimp does not promise that a tag written to an archived contact
-  // survives the unarchive: in this fake, the restoring PUT drops the tags.
-  let mc;
-  const unarchiveDropsTags =
-    (also = () => null) =>
-    (method, path, n) => {
-      const member = mc.store.get(HASH);
-      if (method === "PUT" && member?.status === "archived") member.tags = [];
-      return also(method, path, n);
-    };
-  const writes = (calls) =>
-    calls
-      .filter((c) => c.method !== "GET")
-      .map((c) =>
-        c.method === "PUT"
-          ? `PUT ${c.body.status}`
-          : c.body.tags.map((t) => `${t.name} ${t.status}`).join("+"),
-      );
-  mc = fakeMailchimp({
-    members: { [HASH]: { status: "archived", tags: [] } },
-    fail: unarchiveDropsTags(),
-  });
-  assert.deepEqual(await audienceWith(mc)(), {
-    kind: "emailable",
-    created: false,
-    restored: true,
-    excluded: true,
-  });
-  assert.deepEqual(writes(mc.calls), [
-    "webinar active",
-    "PUT subscribed",
-    "webinar active",
-    `webinar active+${REQUEST.eventTag} active`,
-  ]);
-  assert.deepEqual(
-    mc.store.get(HASH).tags.slice().sort(),
-    ["webinar", REQUEST.eventTag].sort(),
-    "subscribed, and excluded from broad mail",
-  );
-
-  // Never archived: no separate re-mark after the restore; the trigger call
-  // carries the exclusion again (finding #10 residual).
-  for (const status of ["unsubscribed", "transactional"]) {
-    const plain = fakeMailchimp({ members: { [HASH]: { status, tags: [] } } });
-    assert.equal((await audienceWith(plain)()).kind, "emailable", status);
-    assert.deepEqual(
-      writes(plain.calls),
-      [
-        "webinar active",
-        "PUT subscribed",
-        `webinar active+${REQUEST.eventTag} active`,
-      ],
-      status,
-    );
-  }
-
-  // The second exclusion write fails: the contact goes back to unsubscribed
-  // and never gets the trigger; a retry then restores it properly.
-  for (const failure of [400, 503]) {
-    mc = fakeMailchimp({
-      members: { [HASH]: { status: "archived", tags: [] } },
-      fail: unarchiveDropsTags((method, path, n) =>
-        method === "POST" && path.endsWith("/tags") && n === 2
-          ? new Response(null, { status: failure })
-          : null,
-      ),
-    });
-    const label = `re-mark answered ${failure}`;
-    assert.equal((await audienceWith(mc)()).kind, "upstream", label);
-    assert.deepEqual(
-      writes(mc.calls),
-      [
-        "webinar active",
-        "PUT subscribed",
-        "webinar active",
-        "PUT unsubscribed",
-      ],
-      label,
-    );
-    assert.deepEqual(
-      mc.calls.filter((c) => c.method === "PUT")[1].body,
-      {
-        email_address: EMAIL,
-        status_if_new: "unsubscribed",
-        status: "unsubscribed",
-      },
-      label,
-    );
-    const member = mc.store.get(HASH);
-    assert.equal(
-      member.status,
-      "unsubscribed",
-      `${label}: never subscribed without the exclusion`,
-    );
-    assert.ok(!member.tags.includes(REQUEST.eventTag), `${label}: no journey`);
-    assert.equal(
-      (await audienceWith(mc)()).kind,
-      "emailable",
-      `${label}: retry`,
-    );
-    assert.deepEqual(
-      mc.store.get(HASH).tags.slice().sort(),
-      ["webinar", REQUEST.eventTag].sort(),
-      `${label}: retry`,
-    );
-  }
-
-  // The recorded residual: only when Mailchimp drops an exclusion it had
-  // accepted on the archived record AND answers neither the re-mark nor the
-  // compensating unsubscribe can the contact stay subscribed without it. It
-  // never gets the trigger, and the operator gets one error line that names
-  // no contact.
+test("WB-010 (Codex W1 round 3 #1) an archived contact who signs up is left archived: one read, no write at all, and the honest can't-email answer that still shows the joining link, never try again; a retry answers the same, and the log names nobody", async () => {
   const logs = [];
   const sink = {
     log() {},
@@ -1892,32 +1869,142 @@ test("WB-010 an archived contact gets the exclusion again after the restore, eve
     warn: (...parts) => logs.push(["warn", parts.join(" ")]),
     error: (...parts) => logs.push(["error", parts.join(" ")]),
   };
-  mc = fakeMailchimp({
-    members: { [HASH]: { status: "archived", tags: [] } },
-    fail: unarchiveDropsTags((method, path, n) =>
-      (method === "POST" && path.endsWith("/tags") && n === 2) ||
-      (method === "PUT" && n === 2)
-        ? new Response(null, { status: 503 })
-        : null,
-    ),
-  });
-  assert.deepEqual(await audienceWith(mc, { console: sink })(), {
-    kind: "upstream",
-  });
-  assert.deepEqual(writes(mc.calls), [
-    "webinar active",
-    "PUT subscribed",
-    "webinar active",
-    "PUT unsubscribed",
-  ]);
-  assert.ok(!mc.store.get(HASH).tags.includes(REQUEST.eventTag), "no journey");
-  const errors = logs.filter(([level]) => level === "error");
-  assert.equal(errors.length, 1, JSON.stringify(logs));
-  assert.match(errors[0][1], /may be subscribed without the exclusion tag/);
+  for (const tags of [[], ["newsletter"], ["webinar", "webinar-oct21-1000"]]) {
+    const label = `archived with tags ${JSON.stringify(tags)}`;
+    const merge_fields = { FNAME: "", LNAME: "Person", COUNTRY: "" };
+    const mc = fakeMailchimp({
+      members: {
+        [HASH]: { status: "archived", tags: [...tags], merge_fields },
+      },
+    });
+    const run = audienceWith(mc, { console: sink });
+    const before = logs.length;
+    // Every Mailchimp call succeeded and no retry changes the answer, so it
+    // is the not-emailable one (a 200), never "upstream" (a 502 "try
+    // again", which WB-008 keeps for a failed provider call).
+    for (const attempt of ["first", "retry"]) {
+      assert.deepEqual(
+        await run(TYPED),
+        { kind: "not_emailable", reason: "not_subscribed" },
+        attempt,
+      );
+    }
+    assert.deepEqual(
+      mc.calls.map((c) => c.method),
+      ["GET", "GET"],
+      `${label}: one read per attempt and no write`,
+    );
+    const member = mc.store.get(HASH);
+    assert.equal(member.status, "archived", label);
+    assert.deepEqual(member.tags, tags, `${label}: tags unchanged`);
+    assert.deepEqual(member.merge_fields, merge_fields, label);
+    const lines = logs.slice(before);
+    assert.equal(lines.length, 2, JSON.stringify(lines));
+    for (const [level, line] of lines) {
+      assert.equal(level, "warn", line);
+      assert.match(line, /left archived/);
+      assert.match(line, /does not promise that the exclusion tag survives/);
+      assert.match(line, /told we cannot email them and shown the joining/);
+      // Mailchimp brings a hand-unarchived contact back with its last
+      // status, so whoever unarchives it adds the exclusion as well.
+      assert.match(
+        line,
+        /unarchives it by hand in Mailchimp adds the exclusion tag/,
+      );
+    }
+  }
+  // Archived only at the second read, after a "Member Exists" race: the
+  // first read found nobody, then the create was refused because the contact
+  // exists. The same honest answer, nothing written after the refused
+  // create, and the contact stays archived. The log check below covers these
+  // lines too.
+  {
+    const archived = () => ({
+      status: "archived",
+      tags: ["newsletter"],
+      merge_fields: { FNAME: "", LNAME: "Person", COUNTRY: "" },
+    });
+    const mc = fakeMailchimp({
+      fail: (m, p, n) => {
+        if (m !== "POST" || p !== "/members" || n !== 1) return null;
+        mc.store.set(HASH, archived());
+        return Response.json(
+          { title: "Member Exists", detail: "already a list member" },
+          { status: 400 },
+        );
+      },
+    });
+    const before = logs.length;
+    assert.deepEqual(
+      await audienceWith(mc, { console: sink })(TYPED),
+      { kind: "not_emailable", reason: "not_subscribed" },
+      "the same answer as an archived contact found at the first read",
+    );
+    assert.deepEqual(
+      mc.calls.map((c) => c.method),
+      ["GET", "POST", "GET"],
+      "read, the refused create, read again: nothing written after",
+    );
+    assert.deepEqual(writesOf(mc.calls), ["POST subscribed"]);
+    assert.deepEqual(
+      mc.store.get(HASH),
+      archived(),
+      "still archived as it was",
+    );
+    const lines = logs.slice(before);
+    assert.equal(lines.length, 2, JSON.stringify(lines));
+    assert.match(lines[0][1], /create 400 member_exists/);
+    assert.match(lines[1][1], /left archived/);
+  }
   for (const [, line] of logs) {
     assert.ok(
       !line.toLowerCase().includes("ann@") && !line.includes(HASH),
       `no address or member id in a log line: ${line}`,
+    );
+  }
+
+  // At the API: the 200 with the honest "can't email" words, the joining
+  // link and the calendar file (like a cleaned or pending address), and
+  // nothing written.
+  const api = apiWith({
+    mailchimp: fakeMailchimp({
+      members: { [HASH]: { status: "archived", tags: [] } },
+    }),
+  });
+  const res = await api.post(SEAT);
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.deepEqual(
+    [data.ok, data.accepted, data.emailable, "alreadyRegistered" in data],
+    [true, true, false, false],
+  );
+  assert.equal(
+    confirmationShown(
+      formLoader()("app/conversation/form-parts.tsx"),
+      200,
+      data,
+      EMAIL,
+    ),
+    fill(COPY.seat.confirmedNotEmailable, { email: EMAIL }),
+  );
+  assert.ok(api.mailchimp.calls.every((c) => c.method === "GET"));
+  assert.equal(api.mailchimp.store.get(HASH).status, "archived");
+  assert.deepEqual(api.mailchimp.store.get(HASH).tags, []);
+
+  // Unsubscribed and transactional contacts are still restored: the
+  // exclusion, the subscription, then the trigger with the exclusion again
+  // (finding #10 residual).
+  for (const status of ["unsubscribed", "transactional"]) {
+    const plain = fakeMailchimp({ members: { [HASH]: { status, tags: [] } } });
+    assert.equal((await audienceWith(plain)()).kind, "emailable", status);
+    assert.deepEqual(
+      writesOf(plain.calls),
+      [
+        "webinar active",
+        "PUT subscribed",
+        `webinar active+${REQUEST.eventTag} active`,
+      ],
+      status,
     );
   }
 });
@@ -2041,45 +2128,67 @@ test("WB-009 a sign-up only fills in details a contact has empty: a new contact 
   );
 });
 
-test("WB-010 compensating calls run outside the sign-up budget: a re-mark that times out late in the budget still gets its undo, with its own timeout", async () => {
+/**
+ * An unsubscribed contact whose exclusion is gone again by the time the
+ * restoring PUT lands (a parallel sign-up refused for compliance or deletion
+ * took it back): the case the compensating calls exist for. `also` injects
+ * more, like fakeMailchimp's `fail`, and gets the fake as its last argument.
+ */
+function exclusionGoneAtRestore(also = () => null) {
+  let mc;
+  mc = fakeMailchimp({
+    members: { [HASH]: { status: "unsubscribed", tags: [] } },
+    fail: (method, path, n, init) => {
+      if (method === "PUT" && n === 1) {
+        const member = mc.store.get(HASH);
+        member.tags = member.tags.filter((tag) => tag !== "webinar");
+      }
+      return also(method, path, n, init, mc);
+    },
+  });
+  return mc;
+}
+
+test("WB-010 compensating calls run outside the sign-up budget: a restore that times out late in the budget is still read again, re-marked and undone, each with its own timeout", async () => {
   const { COMPENSATION_TIMEOUT_MS } = loader()(
     "lib/webinar-campaign/audience.ts",
   );
   assert.equal(COMPENSATION_TIMEOUT_MS, 4000);
   const UNDO_ANSWERS_AFTER_MS = 150;
   const clock = handClock();
-  let markAbortedAfter = null;
+  let restoreAbortedAfter = null;
   let undoAbortedWhenAnswered = null;
-  let mc;
-  mc = fakeMailchimp({
-    members: { [HASH]: { status: "archived", tags: [] } },
-    fail: (method, path, n, init) => {
-      if (method === "PUT" && n === 1) {
-        // The restore: the unarchive drops the tags, and Mailchimp was so
-        // slow that 40 ms of the 5 s budget are left for the next call.
-        mc.store.get(HASH).tags = [];
-        clock.set(5000 - 40);
-        return null;
-      }
-      if (method === "POST" && path.endsWith("/tags") && n === 2) {
-        // The re-mark never answers: its own timeout (what was left of the
-        // budget) aborts it, and by then the budget is spent.
-        return hangUntilAborted(init, (ms) => {
-          markAbortedAfter = ms;
-          clock.set(5000 + 1);
-        });
-      }
-      if (method === "PUT" && n === 2) {
-        // The undo answers after 150 ms: far more than the budget allowed.
-        return new Promise((resolve) =>
-          setTimeout(resolve, UNDO_ANSWERS_AFTER_MS),
-        ).then(() => (answer) => {
-          undoAbortedWhenAnswered = init.signal.aborted;
-          return answer;
-        });
-      }
+  const mc = exclusionGoneAtRestore((method, path, n, init, fake) => {
+    if (method === "POST" && path.endsWith("/tags") && n === 1) {
+      // The exclusion goes on so slowly that 40 ms of the 5 s budget are
+      // left for the restore.
+      clock.set(5000 - 40);
       return null;
-    },
+    }
+    if (method === "PUT" && n === 1) {
+      // The restore: Mailchimp applies it but never answers. Its own
+      // timeout (what was left of the budget) aborts it, and by then the
+      // budget is spent.
+      fake.store.get(HASH).status = "subscribed";
+      return hangUntilAborted(init, (ms) => {
+        restoreAbortedAfter = ms;
+        clock.set(5000 + 1);
+      });
+    }
+    if (method === "POST" && path.endsWith("/tags") && n === 2) {
+      // The re-mark is refused, so the contact must go back.
+      return new Response(null, { status: 503 });
+    }
+    if (method === "PUT" && n === 2) {
+      // The undo answers after 150 ms: far more than the budget allowed.
+      return new Promise((resolve) =>
+        setTimeout(resolve, UNDO_ANSWERS_AFTER_MS),
+      ).then(() => (answer) => {
+        undoAbortedWhenAnswered = init.signal.aborted;
+        return answer;
+      });
+    }
+    return null;
   });
   // AbortSignal.timeout's timer does not keep the process alive by itself.
   const keepAlive = setInterval(() => {}, 20);
@@ -2091,8 +2200,13 @@ test("WB-010 compensating calls run outside the sign-up budget: a re-mark that t
   }
   assert.deepEqual(outcome, { kind: "upstream" });
   assert.ok(
-    markAbortedAfter !== null && markAbortedAfter < 900,
-    `the re-mark stopped at what was left of the budget, not its 1 s timeout (${markAbortedAfter} ms)`,
+    restoreAbortedAfter !== null && restoreAbortedAfter < 900,
+    `the restore stopped at what was left of the budget, not its 1 s timeout (${restoreAbortedAfter} ms)`,
+  );
+  assert.equal(
+    mc.calls.filter((c) => c.method === "GET").length,
+    2,
+    "read again after the budget was spent",
   );
   assert.deepEqual(writesOf(mc.calls), [
     "webinar active",
@@ -2116,57 +2230,48 @@ test("WB-010 compensating calls run outside the sign-up budget: a re-mark that t
     ["webinar", REQUEST.eventTag].sort(),
   );
 
-  // The restore's answer itself used up the budget: the re-mark is never
-  // sent, and the undo still is.
+  // The restore's own answer used up the budget: the trigger is never sent,
+  // and the contact keeps the exclusion its first write put on; the retry
+  // starts the journey.
   const spent = handClock();
-  let late;
-  late = fakeMailchimp({
-    members: { [HASH]: { status: "archived", tags: [] } },
+  const late = fakeMailchimp({
+    members: { [HASH]: { status: "unsubscribed", tags: [] } },
     fail: (method, path, n) => {
-      if (method === "PUT" && n === 1) {
-        late.store.get(HASH).tags = [];
-        spent.set(5000);
-      }
+      if (method === "PUT" && n === 1) spent.set(5000);
       return null;
     },
   });
   assert.deepEqual(await audienceWith(late, { now: spent.now })(), {
     kind: "upstream",
   });
-  assert.deepEqual(writesOf(late.calls), [
-    "webinar active",
-    "PUT subscribed",
-    "PUT unsubscribed",
-  ]);
-  assert.equal(late.store.get(HASH).status, "unsubscribed");
+  assert.deepEqual(writesOf(late.calls), ["webinar active", "PUT subscribed"]);
+  assert.equal(late.store.get(HASH).status, "subscribed");
+  assert.deepEqual(late.store.get(HASH).tags, ["webinar"]);
+  assert.deepEqual(await audienceWith(late)(), {
+    kind: "emailable",
+    created: false,
+    restored: false,
+    excluded: true,
+  });
+  assert.deepEqual(
+    late.store.get(HASH).tags.slice().sort(),
+    ["webinar", REQUEST.eventTag].sort(),
+  );
 });
 
 test("WB-010 a restore whose outcome is unknown is read again before the 502: the exclusion goes on, or the contact goes back", async () => {
   const reads = (mc) => mc.calls.filter((c) => c.method === "GET").length;
-  const archivedDroppingTags = (also) => {
-    let mc;
-    mc = fakeMailchimp({
-      members: { [HASH]: { status: "archived", tags: [] } },
-      fail: (method, path, n, init) => {
-        if (method === "PUT" && mc.store.get(HASH).status === "archived") {
-          mc.store.get(HASH).tags = [];
-        }
-        return also(method, path, n, init);
-      },
-    });
-    return mc;
-  };
   const lostAnswer = (clock) => () => {
     clock?.set(10_000);
     throw timeoutError();
   };
 
-  // Archived, the pre-mark accepted but dropped by the unarchive, the
+  // The pre-mark accepted but gone again by the time the restore lands, the
   // restore applied but its answer lost after the budget ran out: the member
   // is read again and the exclusion goes on before the 502. The retry then
   // starts the journey.
   const clock = handClock();
-  const lost = archivedDroppingTags((method, path, n) =>
+  const lost = exclusionGoneAtRestore((method, path, n) =>
     method === "PUT" && n === 1 ? lostAnswer(clock) : null,
   );
   assert.deepEqual(await audienceWith(lost, { now: clock.now })(), {
@@ -2231,23 +2336,8 @@ test("WB-010 a restore whose outcome is unknown is read again before the 502: th
     ["webinar", REQUEST.eventTag].sort(),
   );
 
-  // The fresh read fails too: an archived contact (whose tags may not have
-  // survived) gets the exclusion anyway ...
-  const blind = archivedDroppingTags((method, path, n) => {
-    if (method === "PUT" && n === 1) return lostAnswer();
-    return method === "GET" && n === 2
-      ? new Response("down", { status: 503 })
-      : null;
-  });
-  assert.deepEqual(await audienceWith(blind)(), { kind: "upstream" });
-  assert.deepEqual(writesOf(blind.calls), [
-    "webinar active",
-    "PUT subscribed",
-    "webinar active",
-  ]);
-  assert.deepEqual(blind.store.get(HASH).tags, ["webinar"]);
-  // ... while a contact that was never archived keeps the exclusion its
-  // pre-mark put on, and nothing more is written.
+  // The fresh read fails too: nothing more is written, and the contact keeps
+  // the exclusion its pre-mark put on.
   const kept = fakeMailchimp({
     members: { [HASH]: { status: "unsubscribed", tags: [] } },
     fail: (method, path, n) => {
@@ -2262,7 +2352,7 @@ test("WB-010 a restore whose outcome is unknown is read again before the 502: th
 
   // Subscribed without the exclusion and the exclusion is refused: the
   // contact goes back to unsubscribed.
-  const back = archivedDroppingTags((method, path, n) => {
+  const back = exclusionGoneAtRestore((method, path, n) => {
     if (method === "PUT" && n === 1) return lostAnswer();
     return method === "POST" && path.endsWith("/tags") && n === 2
       ? new Response(null, { status: 503 })
@@ -2277,8 +2367,9 @@ test("WB-010 a restore whose outcome is unknown is read again before the 502: th
   ]);
   assert.equal(back.store.get(HASH).status, "unsubscribed");
 
-  // Nothing answers the compensating calls: one error line for the
-  // operator, which names no contact.
+  // The fresh read shows it subscribed without the exclusion, and nothing
+  // answers the compensating writes: one error line for the operator, which
+  // names no contact.
   const logs = [];
   const sink = {
     log() {},
@@ -2286,9 +2377,11 @@ test("WB-010 a restore whose outcome is unknown is read again before the 502: th
     warn: (...parts) => logs.push(["warn", parts.join(" ")]),
     error: (...parts) => logs.push(["error", parts.join(" ")]),
   };
-  const dark = archivedDroppingTags((method, path, n) => {
+  const dark = exclusionGoneAtRestore((method, path, n) => {
     if (method === "PUT" && n === 1) return lostAnswer();
-    return n >= 2 ? new Response(null, { status: 503 }) : null;
+    return method !== "GET" && n >= 2
+      ? new Response(null, { status: 503 })
+      : null;
   });
   assert.deepEqual(await audienceWith(dark, { console: sink })(), {
     kind: "upstream",
@@ -6164,6 +6257,558 @@ test("ops (Codex W1 #3): the strict draft check needs each email's own destinati
   // A draft nobody has filled in yet is reported as empty, not as missing
   // links.
   assert.deepEqual(missing(scan("04", "")), []);
+});
+
+test("ops (Codex W1 round 3 #2): only a link a reader can click counts as an email's destination: not one inside a comment, a hidden part, the head, a style or template block, nor one with nothing to click", async () => {
+  const calendar = OPS_MODS.calendar();
+  const paths = {
+    joinPath: calendar.JOIN_PATH,
+    calendarPath: calendar.CALENDAR_PATH,
+    replayPath: OPS_MODS.routes().REPLAY_PATH,
+  };
+  const scan = (emailId, html, strict = true) =>
+    ops.scanDraftContent(
+      { html, plainText: "" },
+      ops.contentContext(
+        OPS_DEF,
+        { emailId, sessionId: null },
+        { strict, ...paths },
+      ),
+    );
+  const noJoin =
+    "no link to the stable BF join link (/conversation/join): its join button must point there";
+  const missesJoin = (findings, level) =>
+    findings.some(
+      (finding) => finding.level === level && finding.message === noJoin,
+    );
+  const hello = "<p>*|IF:FNAME|*Hello *|FNAME|*,*|ELSE:|*Hello,*|END:IF|*</p>";
+  const join = `${SITE}/conversation/join`;
+  const privacyButton = `<p><a href="${SITE}/privacy">Join now</a></p>`;
+
+  // Codex's case: 04's visible "Join now" button leads to the privacy page,
+  // and the right join link sits only inside an ordinary HTML comment.
+  const commented = `${hello}${privacyButton}<!-- <p><a href="${join}">Join now</a></p> -->`;
+  assert.ok(missesJoin(scan("04", commented), "problem"), "launch-check");
+  assert.ok(missesJoin(scan("04", commented, false), "warning"), "check");
+
+  // Nor anywhere else a reader cannot click it.
+  for (const [name, part] of [
+    [
+      "an Outlook-only block",
+      `<!--[if mso]><p><a href="${join}">Join now</a></p><![endif]-->`,
+    ],
+    ["a comment left open", `<!-- <p><a href="${join}">Join now</a></p>`],
+    [
+      "display:none",
+      `<div style="display:none"><p><a href="${join}">Join now</a></p></div>`,
+    ],
+    [
+      "DISPLAY: none !important after other rules",
+      `<table><tr><td style="color:#0d2741; DISPLAY: none !important"><a href="${join}">Join now</a></td></tr></table>`,
+    ],
+    [
+      "visibility:hidden on the link itself",
+      `<p><a href="${join}" style="visibility:hidden">Join now</a></p>`,
+    ],
+    ["the hidden attribute", `<p hidden><a href="${join}">Join now</a></p>`],
+    [
+      "a hidden part holding elements of the same name",
+      `<div style="display:none"><div>Before</div><p><a href="${join}">Join now</a></p></div>`,
+    ],
+    [
+      "a hidden part never closed",
+      `<div style="display:none"><p>Hidden</p><p><a href="${join}">Join now</a></p>`,
+    ],
+    ["the head", `<head><a href="${join}">Join now</a></head>`],
+    ["a style block", `<style>/* <a href="${join}">Join now</a> */</style>`],
+    ["a template", `<template><a href="${join}">Join now</a></template>`],
+    ["an empty link", `<p><a href="${join}"></a></p>`],
+    [
+      "a link with only spaces and invisible marks",
+      `<p><a href="${join}"> &nbsp;&zwnj;&#847; *|FNAME|* </a></p>`,
+    ],
+    // Each zero-width mark alone, by its HTML name (in the case HTML gives
+    // it) or by number: a browser draws nothing, so there is nothing to click.
+    ...[
+      "&ZeroWidthSpace;",
+      "&NegativeVeryThinSpace;",
+      "&NegativeThinSpace;",
+      "&NegativeMediumSpace;",
+      "&NegativeThickSpace;",
+      "&NoBreak;",
+      "&ApplyFunction;",
+      "&af;",
+      "&InvisibleTimes;",
+      "&it;",
+      "&InvisibleComma;",
+      "&ic;",
+      "&#x180E;",
+      "&#x2061;",
+      "&#x2062;",
+      "&#x2063;",
+      "&#x2064;",
+    ].map((mark) => [
+      `a link with only ${mark}`,
+      `<p><a href="${join}">${mark}</a></p>`,
+    ]),
+    [
+      "a link whose words are hidden",
+      `<p><a href="${join}"><span style="display:none">Join now</span></a></p>`,
+    ],
+    [
+      "a hidden part left open inside a link",
+      `<a href="${SITE}/privacy">Read more<div style="display:none">More</a><a href="${join}">Join now</a></div>`,
+    ],
+    [
+      "links inside a hidden part inside a link",
+      `<a href="${SITE}/privacy">Read more<div style="display:none"><a href="${SITE}/terms">Terms</a><a href="${join}">Join now</a></div></a>`,
+    ],
+    [
+      "the join address only inside another attribute",
+      `<p><a title=' href="${join}"' href="${SITE}/privacy">Open</a></p>`,
+    ],
+    // An image map's <area> never counts, even in a map an image names: a
+    // reader can click one only over that image, and no approved email has
+    // an image map, so the check does not follow one (the safe side).
+    ["an image map's area on its own", `<area href="${join}">`],
+    [
+      "an area in a map no image uses",
+      `<map name="m"><area shape="rect" coords="0,0,200,40" href="${join}"></map>`,
+    ],
+    [
+      "an area in a map an image uses",
+      `<img src="https://mcusercontent.com/x.png" usemap="#m" width="200" height="40" alt="Join"><map name="m"><area shape="rect" coords="0,0,200,40" href="${join}"></map>`,
+    ],
+  ]) {
+    const body = `${hello}${privacyButton}${part}`;
+    assert.ok(missesJoin(scan("04", body), "problem"), name);
+    assert.ok(missesJoin(scan("04", body, false), "warning"), name);
+  }
+
+  // A link a reader can click still counts: the button between
+  // <!--[if !mso]><!--> and <!--<![endif]--> (Outlook for Windows shows the
+  // VML button instead, so mso-hide:all does not hide it), an image link,
+  // a link after a hidden preheader, a hidden image or a style rule that
+  // merely says "hidden", and a mark's name in a case HTML does not define
+  // (names are case-sensitive), which a browser shows as text.
+  for (const [name, part] of [
+    [
+      "between <!--[if !mso]><!--> and <!--<![endif]-->",
+      `<!--[if mso]><v:roundrect href="${join}"><center>Join</center></v:roundrect><![endif]--><!--[if !mso]><!--><a href="${join}" style="display:block;mso-hide:all;">Join the conversation →</a><!--<![endif]-->`,
+    ],
+    [
+      "an image link",
+      `<a href="${join}"><img src="https://mcusercontent.com/x.png" alt="Join"></a>`,
+    ],
+    [
+      "after a hidden preheader",
+      `<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;" aria-hidden="true">Preview line</div><a href="${join}">Join now</a>`,
+    ],
+    [
+      "after a hidden image",
+      `<img src="https://mcusercontent.com/x.png" style="display:none"><a href="${join}">Join now</a>`,
+    ],
+    [
+      "inside overflow: hidden and aria-hidden",
+      `<div style="overflow: hidden " aria-hidden="true"><a href="${join}">Join now</a></div>`,
+    ],
+    [
+      "&zerowidthspace; shown as text",
+      `<a href="${join}">&zerowidthspace;</a>`,
+    ],
+    ["&ZWNJ; shown as text", `<a href="${join}">&ZWNJ;</a>`],
+  ]) {
+    assert.deepEqual(scan("04", `${hello}${part}`), [], name);
+  }
+
+  // Every email rendered from its approved template still passes the strict
+  // check with no finding at all.
+  const { run, pages, read } = await renderEmails(EMAIL_OFFER_ENV);
+  assert.equal(run.code, 0, run.text);
+  assert.equal(pages.length, 7);
+  for (const page of pages) {
+    assert.deepEqual(scan(page.slice(0, 2), read(page)), [], page);
+  }
+
+  // The reviewers' case: 04 as rendered, both its join buttons (the web one
+  // and its Outlook twin) pointing at the privacy page, and the join link
+  // only in an image map's <area>, which a browser gives no box to click.
+  const spot = "Late arrivals are welcome.</p>";
+  const page04 = read(pages.find((name) => name.startsWith("04")));
+  assert.ok(page04.includes(spot));
+  const areaOnly = page04
+    .replaceAll(`href="${join}"`, `href="${SITE}/privacy"`)
+    .replace(spot, `${spot}<area href="${join}">`);
+  assert.deepEqual(scan("04", areaOnly), [
+    { level: "problem", message: noJoin },
+  ]);
+  assert.deepEqual(scan("04", areaOnly, false), [
+    { level: "warning", message: noJoin },
+  ]);
+});
+
+test("ops (Codex W1 round 3 #2) markup is read as a browser reads it, so a link a browser drops or hides does not count: one dropped quote before an approved email's calendar or replay link, an end tag a browser ignores inside a hidden part, an empty link left open in a table cell", async () => {
+  const calendar = OPS_MODS.calendar();
+  const paths = {
+    joinPath: calendar.JOIN_PATH,
+    calendarPath: calendar.CALENDAR_PATH,
+    replayPath: OPS_MODS.routes().REPLAY_PATH,
+  };
+  const scan = (emailId, html, strict = true) =>
+    ops.scanDraftContent(
+      { html, plainText: "" },
+      ops.contentContext(
+        OPS_DEF,
+        { emailId, sessionId: null },
+        { strict, ...paths },
+      ),
+    );
+  const noJoin =
+    "no link to the stable BF join link (/conversation/join): its join button must point there";
+  const noCalendar =
+    "no link to the BF calendar file (/conversation/calendar.ics): its calendar link must point there";
+  const noReplay =
+    "no link to the BF replay page (/conversation/replay): its replay link must point there";
+  /** Exactly this one destination missing: a problem, or a warning in check. */
+  const missesOnly = (emailId, html, message, label) => {
+    assert.deepEqual(
+      scan(emailId, html),
+      [{ level: "problem", message }],
+      label,
+    );
+    assert.deepEqual(
+      scan(emailId, html, false),
+      [{ level: "warning", message }],
+      label,
+    );
+  };
+
+  // One closing quote dropped from the last attribute of the tag just before
+  // the destination link: a browser reads that link's tag as part of the
+  // value, up to the link's own opening quote, so the link is gone and its
+  // words show as plain text.
+  const { run, pages, read } = await renderEmails(EMAIL_OFFER_ENV);
+  assert.equal(run.code, 0, run.text);
+  const page = (emailId) =>
+    read(pages.find((name) => name.startsWith(emailId)));
+  const dropQuote = (html, marker, element) => {
+    const link = html.indexOf(marker);
+    const start = html.lastIndexOf(`<${element} `, link);
+    const end = html.indexOf('">', start);
+    assert.ok(start > 0 && end > start && end < link, marker);
+    return html.slice(0, end) + html.slice(end + 1);
+  };
+  for (const [emailId, path, element, message] of [
+    ["01", "/conversation/calendar.ics", "td", noCalendar],
+    ["02", "/conversation/calendar.ics", "td", noCalendar],
+    ["06", "/conversation/replay", "p", noReplay],
+    ["07", "/conversation/replay", "p", noReplay],
+  ]) {
+    const html = page(emailId);
+    assert.deepEqual(scan(emailId, html), [], `${emailId} as rendered`);
+    const broken = dropQuote(html, `href="${SITE}${path}"`, element);
+    missesOnly(emailId, broken, message, `${emailId}: one dropped quote`);
+  }
+
+  // After a "Join now" button that points at the privacy page.
+  const hello = "<p>*|IF:FNAME|*Hello *|FNAME|*,*|ELSE:|*Hello,*|END:IF|*</p>";
+  const join = `${SITE}/conversation/join`;
+  const privacyButton = `<p><a href="${SITE}/privacy">Join now</a></p>`;
+  for (const [name, part] of [
+    [
+      "a stray </div> inside a table cell, which a browser ignores, so the part still hides the link",
+      `<div style="display:none"><table><tr><td></div><a href="${join}">Join now</a></td></tr></table></div>`,
+    ],
+    [
+      "a </span> while a <div> opened inside it is still open, which a browser ignores",
+      `<span style="display:none"><div></span><a href="${join}">Join now</a></div></span>`,
+    ],
+    [
+      "an empty link left open in a table cell, which the cell's end closes before the next cell's words",
+      `<table><tr><td><a href="${join}"></td><td>Join now</td></tr></table>`,
+    ],
+    [
+      "a quote never closed, so its tag never ends: a browser drops it and everything after it",
+      `<p class="x><a href=${join}>Join now</a></p>`,
+    ],
+  ]) {
+    missesOnly("04", `${hello}${privacyButton}${part}`, noJoin, name);
+  }
+
+  // A link a browser does show still counts.
+  for (const [name, part] of [
+    [
+      "a table inside a link",
+      `<a href="${join}"><table><tr><td>Join now</td></tr></table></a>`,
+    ],
+    [
+      "a link left open at its cell's end, after its words",
+      `<table><tr><td><a href="${join}">Join now</td></tr></table>`,
+    ],
+    [
+      "after a hidden part whose own table closed inside it",
+      `<div style="display:none"><table><tr><td>Hidden</td></tr></table></div><a href="${join}">Join now</a>`,
+    ],
+    [
+      "a quote inside an unquoted value, which is a plain character there",
+      `<a data-note=it"s href="${join}">Join now</a>`,
+    ],
+  ]) {
+    assert.deepEqual(scan("04", `${hello}${part}`), [], name);
+  }
+});
+
+test("ops (Codex W1 round 3 #2) Outlook for Windows shows the VML button instead of the web one: its link is checked like any other, and it must reach the email's destination too", async () => {
+  const calendar = OPS_MODS.calendar();
+  const paths = {
+    joinPath: calendar.JOIN_PATH,
+    calendarPath: calendar.CALENDAR_PATH,
+    replayPath: OPS_MODS.routes().REPLAY_PATH,
+  };
+  const scan = (emailId, html, strict = true) =>
+    ops.scanDraftContent(
+      { html, plainText: "" },
+      ops.contentContext(
+        OPS_DEF,
+        { emailId, sessionId: null },
+        { strict, ...paths },
+      ),
+    );
+  const outlookJoin =
+    "no link to the stable BF join link (/conversation/join) in Outlook for Windows: its Outlook (VML) button must point there too";
+  const outlookCalendar =
+    "no link to the BF calendar file (/conversation/calendar.ics) in Outlook for Windows: its Outlook (VML) link must point there too";
+  const outlookReplay =
+    "no link to the BF replay page (/conversation/replay) in Outlook for Windows: its Outlook (VML) button must point there too";
+
+  // The reviewers' case: in the rendered 01, 03, 04 and 05 only the VML
+  // button's address changes; the web button still points the right way.
+  const { run, pages, read } = await renderEmails(EMAIL_OFFER_ENV);
+  assert.equal(run.code, 0, run.text);
+  const page = (emailId) =>
+    read(pages.find((name) => name.startsWith(emailId)));
+  const VML_HREF = /(<v:roundrect\b[^>]*\shref=")([^"]*)(")/;
+  for (const [emailId, missing] of [
+    ["01", outlookJoin],
+    ["03", outlookJoin],
+    ["04", outlookJoin],
+    ["05", outlookReplay],
+  ]) {
+    const html = page(emailId);
+    assert.match(html, VML_HREF, emailId);
+    for (const [target, problem] of [
+      [`${SITE}/privacy`, null],
+      [`${SITE}/webinar`, "a link to the ended October page (/webinar)"],
+      ["https://example.com/join", "a link to another site (example.com)"],
+      [
+        "http://www.bouncing-forward.com/conversation/join",
+        "an http:// link: use https://",
+      ],
+    ]) {
+      const label = `${emailId}: the VML button points at ${target}`;
+      const drifted = html.replace(VML_HREF, `$1${target}$3`);
+      const bad = problem ? [{ level: "problem", message: problem }] : [];
+      assert.deepEqual(
+        scan(emailId, drifted),
+        [...bad, { level: "problem", message: missing }],
+        label,
+      );
+      assert.deepEqual(
+        scan(emailId, drifted, false),
+        [...bad, { level: "warning", message: missing }],
+        `${label} (check)`,
+      );
+    }
+  }
+  // A link Outlook hides with mso-hide:all and nothing in its place: 01's
+  // calendar link.
+  const calendarLink = `href="${SITE}/conversation/calendar.ics" target="_blank" style="`;
+  assert.ok(page("01").includes(calendarLink));
+  assert.deepEqual(
+    scan(
+      "01",
+      page("01").replace(calendarLink, `${calendarLink}mso-hide:all;`),
+    ),
+    [{ level: "problem", message: outlookCalendar }],
+  );
+
+  const hello = "<p>*|IF:FNAME|*Hello *|FNAME|*,*|ELSE:|*Hello,*|END:IF|*</p>";
+  const join = `${SITE}/conversation/join`;
+  const webButton = `<a href="${join}" style="display:block;mso-hide:all;">Join the conversation →</a>`;
+  // Outlook reads <!--[if mso]> blocks and skips <!--[if !mso]> ones.
+  for (const [name, part] of [
+    [
+      "a web button only Outlook skips",
+      `<!--[if !mso]><!-->${webButton}<!--<![endif]-->`,
+    ],
+    ["a web button only Outlook hides", webButton],
+    [
+      "an Outlook button inside a block for other clients",
+      `<!--[if IE]><v:roundrect href="${join}"><center>Join</center></v:roundrect><![endif]-->${webButton}`,
+    ],
+  ]) {
+    assert.deepEqual(
+      scan("04", `${hello}${part}`),
+      [{ level: "problem", message: outlookJoin }],
+      name,
+    );
+  }
+  for (const [name, part] of [
+    [
+      "a VML button in <!--[if gte mso 9]>",
+      `<!--[if gte mso 9]><v:roundrect href="${join}"><w:anchorlock/><center>Join</center></v:roundrect><![endif]-->${webButton}`,
+    ],
+    [
+      "a plain link in <!--[if mso]>",
+      `<!--[if mso]><a href="${join}">Join the conversation →</a><![endif]-->${webButton}`,
+    ],
+    ["a link every reader sees", `<p><a href="${join}">Join now</a></p>`],
+  ]) {
+    assert.deepEqual(scan("04", `${hello}${part}`), [], name);
+  }
+});
+
+test("ops (Codex W1 round 3 #2) a link's address is trimmed only as a browser trims it: a no-break space or a BOM at either end stays in it, so the button leads to another page and the email has no link to its destination; spaces, tabs and line breaks are dropped and still pass", async () => {
+  const calendar = OPS_MODS.calendar();
+  const paths = {
+    joinPath: calendar.JOIN_PATH,
+    calendarPath: calendar.CALENDAR_PATH,
+    replayPath: OPS_MODS.routes().REPLAY_PATH,
+  };
+  const scan = (emailId, html, strict = true) =>
+    ops.scanDraftContent(
+      { html, plainText: "" },
+      ops.contentContext(
+        OPS_DEF,
+        { emailId, sessionId: null },
+        { strict, ...paths },
+      ),
+    );
+  // Not `join`: this test also needs node:path's join.
+  const joinUrl = `${SITE}/conversation/join`;
+  const notJoin =
+    "a joining link that is not the stable BF join link (/conversation/join)";
+  const notAddress = "a link that is not a full https:// address";
+  const noJoin =
+    "no link to the stable BF join link (/conversation/join): its join button must point there";
+  /** launch-check's findings, then check's, where the missing link warns. */
+  const expectFindings = (emailId, html, problems, missing, label) => {
+    const asProblems = problems.map((message) => ({
+      level: "problem",
+      message,
+    }));
+    assert.deepEqual(
+      scan(emailId, html),
+      [...asProblems, { level: "problem", message: missing }],
+      label,
+    );
+    assert.deepEqual(
+      scan(emailId, html, false),
+      [...asProblems, { level: "warning", message: missing }],
+      `${label} (check)`,
+    );
+  };
+
+  const { run, pages, read } = await renderEmails(EMAIL_OFFER_ENV);
+  assert.equal(run.code, 0, run.text);
+  const page = (emailId) =>
+    read(pages.find((name) => name.startsWith(emailId)));
+  /** Every link to `url` (the web button and its Outlook twin) changed. */
+  const around = (html, url, before, after) => {
+    assert.ok(html.includes(`href="${url}"`), url);
+    return html.replaceAll(`href="${url}"`, `href="${before}${url}${after}"`);
+  };
+
+  // The reviewers' case: a browser keeps these at the end or the start of
+  // 04's join address, so its join button (web and Outlook) opens
+  // /conversation/join%C2%A0 and the like, which is another page, or
+  // nothing at all. A no-break space at the end is what pasting an address
+  // from formatted text can leave.
+  for (const [label, before, after, problem] of [
+    ["&nbsp; at the end", "", "&nbsp;", notJoin],
+    ["a no-break space typed at the end", "", "\u{a0}", notJoin],
+    ["&#160; at the end", "", "&#160;", notJoin],
+    ["an ideographic space at the end", "", "\u{3000}", notJoin],
+    ["&#x2009; (a thin space) at the end", "", "&#x2009;", notJoin],
+    ["a line separator (U+2028) at the end", "", "\u{2028}", notJoin],
+    ["a BOM at the start", "\u{feff}", "", notAddress],
+    ["&nbsp; at the start", "&nbsp;", "", notAddress],
+  ]) {
+    expectFindings(
+      "04",
+      around(page("04"), joinUrl, before, after),
+      [problem],
+      noJoin,
+      `04: ${label}`,
+    );
+  }
+  // A NUL at the end: the HTML tokenizer turns it into U+FFFD (readTag), so
+  // the button opens /conversation/join%EF%BF%BD. The links list, read by
+  // pattern, drops it as a URL parser would, so only the missing link shows.
+  expectFindings(
+    "04",
+    around(page("04"), joinUrl, "", "\u{0}"),
+    [],
+    noJoin,
+    "04: a NUL at the end",
+  );
+  // The calendar file and the replay page too.
+  expectFindings(
+    "02",
+    around(page("02"), `${SITE}/conversation/calendar.ics`, "", "&nbsp;"),
+    [
+      "a calendar link that is not the BF calendar file (/conversation/calendar.ics)",
+    ],
+    "no link to the BF calendar file (/conversation/calendar.ics): its calendar link must point there",
+    "02: &nbsp; at the end of the calendar link",
+  );
+  expectFindings(
+    "05",
+    around(page("05"), `${SITE}/conversation/replay`, "", "&nbsp;"),
+    [],
+    "no link to the BF replay page (/conversation/replay): its replay link must point there",
+    "05: &nbsp; at the end of the replay link",
+  );
+
+  // A browser drops spaces, tabs and line breaks at either end, and tabs
+  // and line breaks anywhere, so these still reach the join page and pass.
+  for (const [label, html] of [
+    ["a space at the end", around(page("04"), joinUrl, "", " ")],
+    ["spaces at both ends", around(page("04"), joinUrl, "  ", "  ")],
+    ["&#32; at the end", around(page("04"), joinUrl, "", "&#32;")],
+    ["a tab at the end", around(page("04"), joinUrl, "", "\t")],
+    ["a line break at the end", around(page("04"), joinUrl, "", "\n")],
+    ["&#10; at the end", around(page("04"), joinUrl, "", "&#10;")],
+    ["&#9; at the start", around(page("04"), joinUrl, "&#9;", "")],
+    [
+      "a line break inside the address",
+      page("04").replaceAll(
+        `href="${joinUrl}"`,
+        `href="${SITE}/conversation/\njoin"`,
+      ),
+    ],
+  ]) {
+    assert.deepEqual(scan("04", html), [], `04: ${label}`);
+  }
+
+  // `emails` refuses such a template too: its link check trims the same way.
+  const source = new URL("docs/content/webinar-emails/", ROOT);
+  const templates = mkdtempSync(join(TMP, "templates-"));
+  for (const name of readdirSync(source).filter((file) =>
+    /^0[1-7]-/.test(file),
+  )) {
+    const text = readFileSync(new URL(name, source), "utf8");
+    writeFileSync(
+      join(templates, name),
+      name.startsWith("04-")
+        ? text.replaceAll('href="{{JOIN_URL}}"', 'href="{{JOIN_URL}}&nbsp;"')
+        : text,
+    );
+  }
+  const refused = await renderEmails(EMAIL_OFFER_ENV, { templates });
+  assert.equal(refused.run.code, 1, refused.run.text);
+  assert.ok(refused.run.stdout.includes(notJoin), refused.run.text);
+  assert.deepEqual(readdirSync(refused.out), [], "nothing written");
 });
 
 test("emails: the footer is #65717a (WCAG AA on white), never the launch email's fainter #7a858d", async () => {

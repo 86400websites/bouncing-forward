@@ -76,14 +76,54 @@ export async function startCheckout(
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
     "Go all the way.",
   );
-  await page.getByRole("button", { name: BUY }).first().click();
-  await page.waitForURL(STRIPE_CHECKOUT, { timeout: 30_000 });
-  const id = sessionIdFromUrl(page.url());
-  if (!id)
+  // Observe the real browser request. Chromium can discard the preceding JSON
+  // response body as soon as the page navigates to a different process.
+  const [response, navigation] = await Promise.all([
+    page
+      .waitForResponse(
+        (r) =>
+          r.url() === target.origin + "/api/checkout" &&
+          r.request().method() === "POST",
+        { timeout: 30_000 },
+      )
+      .catch(() => {
+        throw new Error("CI_CHECKOUT_REQUEST_MISSING");
+      }),
+    page
+      .waitForRequest(
+        (r) => r.isNavigationRequest() && r.frame() === page.mainFrame(),
+        { timeout: 30_000 },
+      )
+      .catch(() => null),
+    page.getByRole("button", { name: BUY }).first().click(),
+  ]);
+  if (response.status() !== 200)
+    throw new Error("CI_CHECKOUT_HTTP_" + response.status());
+  if (!response.headers()["content-type"]?.includes("application/json"))
+    throw new Error("CI_CHECKOUT_NOT_JSON");
+  if (!navigation) throw new Error("CI_CHECKOUT_NAVIGATION");
+  const destination = new URL(navigation.url());
+  if (destination.origin === target.origin) {
     throw new Error(
-      "[launch-gate] No test-mode checkout session id in the Stripe URL.",
+      destination.pathname === "/account"
+        ? "CI_CHECKOUT_ALREADY_OWNED"
+        : "CI_CHECKOUT_INTERNAL_URL",
     );
+  }
+  if (destination.origin !== "https://checkout.stripe.com")
+    throw new Error("CI_CHECKOUT_OTHER_HOST");
+  const id = sessionIdFromUrl(destination.href);
+  if (!id) throw new Error("CI_CHECKOUT_UNEXPECTED_STRIPE_PATH");
   recordFixture({ kind: "stripe-session", ref: id, createdBy });
+  await page
+    .waitForURL(
+      (url) =>
+        url.origin === destination.origin && sessionIdFromUrl(url.href) === id,
+      { waitUntil: "commit", timeout: 30_000 },
+    )
+    .catch(() => {
+      throw new Error("CI_CHECKOUT_NAVIGATION");
+    });
   await assertSessionReturnsToTarget(target, id);
   return id;
 }

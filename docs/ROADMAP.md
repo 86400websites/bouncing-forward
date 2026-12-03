@@ -48,6 +48,10 @@ Add only approved features that are not required for the barebones primary journ
 
 Every sprint gets a record at `docs/sprint-prompts/[SPRINT_ID]-[SLUG].md`.
 
+## CI1 — before the webinar merge
+
+In progress. Require current-head Code Check and critical Preview journeys in the owner’s close workflow. Complete after a broken/fixed disposable PR demonstrates NO-GO and recovery, followed by the deployment smoke check.
+
 ## Launch Gate
 
 - [ ] All launch-scope sprints are Done; accepted deferrals cite a decision ID and backlog owner.

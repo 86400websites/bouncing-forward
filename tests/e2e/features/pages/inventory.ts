@@ -1,3 +1,5 @@
+import POST_SCHEDULE from "./blog-inventory.json";
+
 /**
  * The public page inventory the pages specs share (docs/FEATURE-LIST.md
  * section A). Strings are the exact copy the components render; a change
@@ -105,32 +107,20 @@ export const PUBLIC_PAGES: readonly PublicPage[] = [
   },
 ];
 
-/** The eight posts in the order the Blog index and the sitemap list them. */
-export const BLOG_POSTS: readonly { slug: string; title: string }[] = [
-  {
-    slug: "losses-nobody-sends-flowers-for",
-    title: "The Losses Nobody Sends Flowers For",
-  },
-  { slug: "when-there-is-no-goodbye", title: "When There Is No Goodbye" },
-  {
-    slug: "why-month-eight-is-harder",
-    title: "Why Month Eight Is Harder Than Week Two",
-  },
-  {
-    slug: "a-setback-is-not-a-staircase",
-    title: "A Setback Is Not a Staircase",
-  },
-  { slug: "the-friends-who-disappeared", title: "The Friends Who Disappeared" },
-  { slug: "you-do-not-have-to-let-go", title: "You Do Not Have to Let Go" },
-  {
-    slug: "this-will-make-you-stronger",
-    title: "When People Say This Will Make You Stronger",
-  },
-  {
-    slug: "someone-who-has-been-through-something",
-    title: "Becoming Someone Who Has Been Through Something",
-  },
-];
+/** Approved editorial inventory in series order. Scheduled posts go live on South African dates. */
+const publicationDate = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Africa/Johannesburg",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+}).format(new Date());
+
+export const BLOG_POSTS = POST_SCHEDULE.filter(
+  (post) => !post.publishOn || post.publishOn <= publicationDate,
+);
+export const UPCOMING_POSTS = POST_SCHEDULE.filter(
+  (post) => post.publishOn && post.publishOn > publicationDate,
+);
 
 /** Old address → new address (next.config.ts permanent redirects). */
 export const REDIRECTS: readonly [string, string][] = [
@@ -156,7 +146,7 @@ export const REDIRECTS: readonly [string, string][] = [
   ],
 ];
 
-/** The 13 indexable pages the sitemap must list (plus the 8 posts). */
+/** The 13 indexable pages the sitemap must list (plus published posts). */
 export const SITEMAP_PAGES = [
   "/",
   "/book",

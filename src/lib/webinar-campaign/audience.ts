@@ -13,6 +13,11 @@ import type { Env } from "./config";
  * what puts the person on the list (new or restored), never to people who
  * were already subscribed.
  *
+ * A contact archived at the read is never restored by a sign-up: Mailchimp
+ * does not promise that the exclusion tag survives an unarchive, so nothing
+ * is written and the answer is the honest "can't email" one, which still
+ * gives the visitor the joining link (leaveArchived).
+ *
  * A sign-up never replaces details a contact already has: an existing
  * contact gets only the name and country fields it has empty, so a form
  * filled in with someone else's address cannot rename them.
@@ -128,7 +133,10 @@ export type AudienceOutcome =
       kind: "emailable";
       /** This sign-up created the contact. */
       created: boolean;
-      /** This sign-up restored an unsubscribed, archived or transactional contact. */
+      /**
+       * This sign-up restored an unsubscribed or transactional contact (one
+       * archived at the read is never restored: leaveArchived).
+       */
       restored: boolean;
       /**
        * The contact carries the exclusion tag. For a contact that was already
@@ -604,11 +612,24 @@ async function createMember(
   return { kind: "emailable", created: true, restored: false, excluded: true };
 }
 
+/** The honest "can't email" reason for a status other than subscribed. */
+function notEmailableReason(status: string): NotEmailableReason {
+  return status === "cleaned" || status === "pending"
+    ? status
+    : "not_subscribed";
+}
+
 /**
  * Already subscribed: fill in only the details the contact has empty,
  * without touching the status, then add the event tag only. This sign-up
  * did not put the person on the list, so the exclusion tag is not added
  * (A9).
+ *
+ * The status that counts is the one in Mailchimp's answer to the update,
+ * not the one read before it: an opt-out can land in between (the person
+ * unsubscribing from an earlier email while this sign-up runs). Such a
+ * contact gets no tag and the honest "can't email" answer, instead of being
+ * told that the joining details are on their way (Codex W1 round 3 #3).
  */
 async function refreshSubscribed(
   signup: Signup,
@@ -627,7 +648,21 @@ async function refreshSubscribed(
     }),
   );
   if (!write.ok) return failureOutcome(write.failure);
-  discard(write.response);
+  const updated = await readJson(write.response);
+  if (!isRecord(updated) || typeof updated.status !== "string") {
+    // No tag without knowing the contact is still subscribed. A retry is
+    // safe: it reads the member again, and the update only fills in details
+    // the contact has empty.
+    note("update", "unreadable member");
+    return { kind: "upstream" };
+  }
+  if (updated.status !== "subscribed") {
+    note("update", "no longer subscribed");
+    return {
+      kind: "not_emailable",
+      reason: notEmailableReason(updated.status),
+    };
+  }
   const tagged = await addTags(signup, "tag", [signup.request.eventTag]);
   if (!tagged.ok) return { kind: "upstream" };
   return {
@@ -690,22 +725,20 @@ async function takeBackExclusion(signup: Signup): Promise<void> {
  * 429, 5xx, or a success we cannot read). Before answering "upstream", make
  * sure the person is not left subscribed without the exclusion: a fresh
  * read; subscribed without it → add it, and should that fail, put the
- * contact back to unsubscribed. If that read fails too, the same two steps
- * run anyway — unless (a) put the exclusion on a contact that was never
- * archived, where it holds whatever the PUT did.
+ * contact back to unsubscribed. If that read fails too, nothing more is
+ * written: (a) put the exclusion on the contact before the PUT, and it
+ * holds whatever the PUT did, unless the contact was archived after the
+ * read (the PUT may then have unarchived it).
  */
-async function settleUncertainRestore(
-  signup: Signup,
-  exclusionMayBeMissing: boolean,
-): Promise<void> {
+async function settleUncertainRestore(signup: Signup): Promise<void> {
   const { exclusionTag } = signup.request;
   note("restore", "outcome unknown: reading the member again");
   const now = await readMember(signup, "recheck", signup.compensate);
-  if (now.kind === "found") {
-    if (now.status !== "subscribed" || now.tags.includes(exclusionTag)) {
-      return;
-    }
-  } else if (now.kind === "missing" || !exclusionMayBeMissing) {
+  if (
+    now.kind !== "found" ||
+    now.status !== "subscribed" ||
+    now.tags.includes(exclusionTag)
+  ) {
     return;
   }
   const excluded = await addTags(
@@ -719,33 +752,29 @@ async function settleUncertainRestore(
 }
 
 /**
- * Unsubscribed, archived or transactional: an explicit sign-up restores the
+ * Unsubscribed or transactional: an explicit sign-up restores the
  * subscription (A8). The rule throughout: the person is never subscribed
  * without the exclusion tag, so a retry after any partial failure — which
  * finds them subscribed and takes the "already subscribed" path — still
  * leaves them excluded from broad mail. Nothing is restored until Mailchimp
  * has accepted the exclusion. Every call that protects the rule after a
  * failure is a compensating call, with its own timeout outside the budget.
+ * A contact archived at the read never comes here (leaveArchived).
  */
 async function restore(
   signup: Signup,
   member: ExistingMember,
 ): Promise<AudienceOutcome> {
   const { eventTag, exclusionTag } = signup.request;
-  const archived = member.status === "archived";
   const hadExclusion = member.tags.includes(exclusionTag);
 
   // (a) Exclusion first. It never triggers a journey. Unless Mailchimp
   // accepts it, the contact is not restored: it stays unsubscribed or
-  // archived and the answer is "upstream" (try again). No restore can then
-  // end subscribed without the exclusion because a later write failed.
+  // transactional and the answer is "upstream" (try again). No restore can
+  // then end subscribed without the exclusion because a later write failed.
   const marked = await addTags(signup, "pre-mark", [exclusionTag]);
   if (!marked.ok) return { kind: "upstream" };
   const addedExclusion = !hadExclusion;
-  // Once subscribed, an archived contact may lack the exclusion: Mailchimp
-  // does not document that a tag written to the archived record survives
-  // the unarchive.
-  const exclusionMayBeMissing = archived;
 
   // Only a refusal of the contact itself — blocked for compliance, or
   // deleted on request — takes back the exclusion this sign-up added
@@ -787,13 +816,13 @@ async function restore(
   );
   if (!write.ok) {
     if (!write.uncertain) return refused(failureOutcome(write.failure));
-    await settleUncertainRestore(signup, exclusionMayBeMissing);
+    await settleUncertainRestore(signup);
     return { kind: "upstream" };
   }
   const restored = await readJson(write.response);
   if (!isRecord(restored) || typeof restored.status !== "string") {
     note("restore", "unreadable member");
-    await settleUncertainRestore(signup, exclusionMayBeMissing);
+    await settleUncertainRestore(signup);
     return { kind: "upstream" };
   }
   if (restored.status !== "subscribed") {
@@ -801,24 +830,36 @@ async function restore(
     return refused({ kind: "not_emailable", reason: "not_subscribed" });
   }
 
-  // (c) An archived contact gets the exclusion again now, on its own and
-  // before the trigger. Should that fail, the contact goes back to
-  // unsubscribed, so nobody is left subscribed without it.
-  if (exclusionMayBeMissing) {
-    const excluded = await addTags(signup, "mark", [exclusionTag]);
-    if (!excluded.ok) {
-      if (!(await undoRestore(signup))) reportUnprotected();
-      return { kind: "upstream" };
-    }
-  }
-
-  // (d) The trigger, with the exclusion again in the same call. A parallel
+  // (c) The trigger, with the exclusion again in the same call. A parallel
   // sign-up for the same address that Mailchimp refused for compliance or
   // deletion may have taken the exclusion back before this restore; adding
   // both tags together means a contact this path subscribed ends excluded.
   const tagged = await addTags(signup, "tag", [exclusionTag, eventTag]);
   if (!tagged.ok) return { kind: "upstream" };
   return { kind: "emailable", created: false, restored: true, excluded: true };
+}
+
+/**
+ * Archived: no write at all, and the honest "can't email" answer, which
+ * still gives the visitor the joining link and the calendar file. Restoring
+ * the contact would mean unarchiving it, and Mailchimp does not promise that
+ * the exclusion tag survives an unarchive: were it lost, and the calls that
+ * put it back failed too, the person would be subscribed without it and
+ * open to broad mail (Codex W1 round 3 #1). No retry changes this, so the
+ * answer is never "try again".
+ *
+ * The contact stays archived. Mailchimp brings a contact unarchived by hand
+ * back with its most recent status, so one archived while subscribed comes
+ * back subscribed, and a later sign-up then adds only the seat tag (A9):
+ * whoever unarchives it adds the exclusion tag at the same time
+ * (docs/WEBINAR-CAMPAIGN.md, "What a sign-up writes"). The warning, like
+ * every log here, never names the contact.
+ */
+function leaveArchived(): AudienceOutcome {
+  console.warn(
+    "[conversation] mailchimp: an archived contact signed up and was left archived, because Mailchimp does not promise that the exclusion tag survives an unarchive; the visitor was told we cannot email them and shown the joining link. Whoever unarchives it by hand in Mailchimp adds the exclusion tag at the same time",
+  );
+  return { kind: "not_emailable", reason: "not_subscribed" };
 }
 
 function continueExisting(
@@ -829,9 +870,10 @@ function continueExisting(
     case "subscribed":
       return refreshSubscribed(signup, member);
     case "unsubscribed":
-    case "archived":
     case "transactional":
       return restore(signup, member);
+    case "archived":
+      return leaveArchived();
     case "cleaned":
       return { kind: "not_emailable", reason: "cleaned" };
     case "pending":
@@ -847,11 +889,13 @@ function continueExisting(
  * - not found → create subscribed with the exclusion tag and every detail
  *   typed, then add the event tag (a "Member Exists" race reads once more
  *   and continues as existing);
- * - subscribed → fill in only the details it has empty, add the event tag;
- * - unsubscribed, archived, transactional → restore (A8): exclusion (no
- *   restore until Mailchimp accepts it), subscribe (filling in only empty
- *   details), event tag — with compensating calls so a failure never leaves
- *   the person subscribed without the exclusion;
+ * - subscribed → fill in only the details it has empty, then add the event
+ *   tag while Mailchimp's answer still says subscribed (else not emailable);
+ * - unsubscribed, transactional → restore (A8): exclusion (no restore until
+ *   Mailchimp accepts it), subscribe (filling in only empty details), event
+ *   tag — with compensating calls so a failure never leaves the person
+ *   subscribed without the exclusion;
+ * - archived → not emailable, no writes (leaveArchived);
  * - cleaned, pending → not emailable, no writes.
  */
 export async function upsertEventContact(

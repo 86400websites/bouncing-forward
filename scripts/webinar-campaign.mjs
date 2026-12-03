@@ -1836,15 +1836,25 @@ const GREETING = /(?:^|[\s>("'“])(?:hi|hello|hey|dear)\b/i;
 const MERGE_TAGS = /\*\|[^|*\s]{1,60}\|\*/g;
 const MERGE_TAG_ONLY = /^\*\|[^|*\s]{1,60}\|\*$/;
 const TEXT_URLS = /\bhttps?:\/\/[^\s"'<>]+/gi;
+/**
+ * Every link's href, wherever it sits (comments included): <a>, <area> and
+ * Outlook's VML shapes such as <v:roundrect href>, the button Outlook for
+ * Windows shows instead of the web one.
+ */
 const ANCHORS =
-  /<(?:a|area)\b[^>]*?\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi;
+  /<(?:a|area|v:[a-z]+)\b[^>]*?\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi;
+/**
+ * `&nbsp;` is the no-break space (U+00A0), as in HTML, not a plain space: a
+ * browser keeps it at the end of a link's address, where it drops a plain
+ * space, so "…/join&nbsp;" leads to another page.
+ */
 const NAMED_ENTITIES = Object.freeze({
   amp: "&",
   lt: "<",
   gt: ">",
   quot: '"',
   apos: "'",
-  nbsp: " ",
+  nbsp: "\u{a0}",
 });
 
 function decodeEntities(value) {
@@ -1876,10 +1886,471 @@ function visibleText(html) {
     .trim();
 }
 
+/**
+ * A link's address as a browser's URL parser takes it: without the C0
+ * controls and spaces (U+0000–U+0020) at either end, and nothing else.
+ * JavaScript's trim() also drops a no-break space, a BOM, an ideographic
+ * space and the like, which a browser keeps: "…/join" followed by a
+ * no-break space opens "/conversation/join%C2%A0", which is another page.
+ */
+function trimUrl(value) {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value.charCodeAt(start) <= 0x20) start += 1;
+  while (end > start && value.charCodeAt(end - 1) <= 0x20) end -= 1;
+  return value.slice(start, end);
+}
+
 function anchorHrefs(html) {
   return [...html.matchAll(ANCHORS)].map((match) =>
-    decodeEntities(match[1] ?? match[2] ?? match[3] ?? "").trim(),
+    trimUrl(decodeEntities(match[1] ?? match[2] ?? match[3] ?? "")),
   );
+}
+
+/**
+ * Elements whose content is text up to their own end tag, never markup, so
+ * a link written inside one is never a link. `plaintext` never ends.
+ */
+const RAW_TEXT_ELEMENTS = new Set([
+  "script",
+  "style",
+  "title",
+  "textarea",
+  "xmp",
+  "iframe",
+  "noembed",
+  "noframes",
+]);
+/** Elements read as markup but never shown. */
+const UNSHOWN_ELEMENTS = new Set(["head", "template"]);
+/** Elements with no content and no end tag. */
+const VOID_ELEMENTS = new Set([
+  "area",
+  "base",
+  "br",
+  "col",
+  "embed",
+  "hr",
+  "img",
+  "input",
+  "link",
+  "meta",
+  "source",
+  "track",
+  "wbr",
+]);
+/** Elements a browser never closes: hidden, they hide the rest of the email. */
+const UNCLOSED_ELEMENTS = new Set(["html", "body"]);
+/**
+ * Table parts: a browser ends a table cell (or caption) at any of their
+ * tags, and with it a link opened inside that cell.
+ */
+const CELL_EDGES = new Set([
+  "table",
+  "caption",
+  "colgroup",
+  "col",
+  "thead",
+  "tbody",
+  "tfoot",
+  "tr",
+  "td",
+  "th",
+]);
+/** A comment, ended as a browser ends it: <!-->, <!--->, --> or --!>. */
+const COMMENT = /<!--(?:-?>|[\s\S]*?--!?>)/y;
+/** An Outlook conditional comment's start: <!--[if mso]> or <![if mso]>. */
+const CONDITION = /<!(?:--)?\[if\b([^\]]*)\]>/iy;
+/** Its end: <![endif]--> or <![endif]>. */
+const END_CONDITION = /<!\[endif\](?:--)?>?/gi;
+/**
+ * Characters that show nothing: the soft hyphen, the grapheme joiner, the
+ * Mongolian vowel separator, the zero-width spaces, joiners and direction
+ * marks, the word joiner, the invisible maths operators (function
+ * application, times, separator, plus), the BOM.
+ */
+const INVISIBLE_CODES = new Set([
+  0xad, 0x34f, 0x180e, 0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x2060, 0x2061,
+  0x2062, 0x2063, 0x2064, 0xfeff,
+]);
+/**
+ * Their HTML names, which decodeEntities leaves as they are. HTML names are
+ * case-sensitive: a browser shows "&ZWNJ;" or "&zerowidthspace;" as text,
+ * so only the exact names count as nothing.
+ */
+const INVISIBLE_ENTITIES =
+  /&(?:shy|zwnj|zwj|lrm|rlm|ZeroWidthSpace|NegativeVeryThinSpace|NegativeThinSpace|NegativeMediumSpace|NegativeThickSpace|NoBreak|ApplyFunction|af|InvisibleTimes|it|InvisibleComma|ic);/g;
+
+/** White space inside a tag, as the HTML tokenizer has it (a CR counts). */
+function isTagSpace(character) {
+  return (
+    character === " " ||
+    character === "\n" ||
+    character === "\t" ||
+    character === "\f" ||
+    character === "\r"
+  );
+}
+
+/**
+ * The start or end tag whose "<" is at `at`, read as a browser's HTML
+ * tokenizer reads it: `{ name, closing, selfClosing, attributes, end }`,
+ * names in lower case, values decoded (of two same-named attributes the
+ * first wins) and `end` just past the tag's ">". A quote opens a value only
+ * right after "=": a value missing its closing quote runs on to the next
+ * quote of its kind, swallowing any ">" and "<a …>" on the way, and a quote
+ * anywhere else is a plain character. Values are never trimmed, as in a
+ * browser (a link's address is trimmed later, as its URL parser does:
+ * trimUrl), and a NUL in one becomes U+FFFD. Null when the tag never ends:
+ * a browser then drops it and the rest of the email with it.
+ */
+function readTag(html, at) {
+  const closing = html[at + 1] === "/";
+  let name = "";
+  const attributes = new Map();
+  let key = null;
+  let value = "";
+  const keep = () => {
+    if (key !== null && !attributes.has(key)) {
+      attributes.set(key, decodeEntities(value));
+    }
+    key = null;
+    value = "";
+  };
+  // The tokenizer turns a NUL in a value into U+FFFD, which the URL parser
+  // then keeps, where it would drop a NUL at a link's end.
+  const addToValue = (character) => {
+    value += character === "\u{0}" ? "\u{fffd}" : character;
+  };
+  const tag = (end, selfClosing) => {
+    keep();
+    return { name: name.toLowerCase(), closing, selfClosing, attributes, end };
+  };
+  let state = "name";
+  let i = at + (closing ? 2 : 1);
+  // `continue` reads the same character again in the new state.
+  while (i < html.length) {
+    const character = html[i];
+    const space = isTagSpace(character);
+    switch (state) {
+      case "name":
+        if (space) state = "before";
+        else if (character === "/") state = "slash";
+        else if (character === ">") return tag(i + 1, false);
+        else name += character;
+        break;
+      case "before": // before an attribute's name
+        if (space) break;
+        if (character === "/" || character === ">") {
+          state = "afterKey";
+          continue;
+        }
+        keep();
+        state = "key";
+        if (character === "=") {
+          // Here "=" is the first character of a name, not a value's start.
+          key = "=";
+          break;
+        }
+        key = "";
+        continue;
+      case "key":
+        if (space || character === "/" || character === ">") {
+          state = "afterKey";
+          continue;
+        }
+        if (character === "=") state = "beforeValue";
+        else key += character.toLowerCase();
+        break;
+      case "afterKey":
+        if (space) break;
+        if (character === "/") state = "slash";
+        else if (character === "=") state = "beforeValue";
+        else if (character === ">") return tag(i + 1, false);
+        else {
+          keep();
+          key = "";
+          state = "key";
+          continue;
+        }
+        break;
+      case "beforeValue":
+        if (space) break;
+        if (character === '"') state = "double";
+        else if (character === "'") state = "single";
+        else if (character === ">") return tag(i + 1, false);
+        else {
+          state = "unquoted";
+          continue;
+        }
+        break;
+      case "double":
+      case "single":
+        if (character === (state === "double" ? '"' : "'")) {
+          state = "afterValue";
+        } else {
+          addToValue(character);
+        }
+        break;
+      case "unquoted":
+        if (space) state = "before";
+        else if (character === ">") return tag(i + 1, false);
+        else addToValue(character);
+        break;
+      case "afterValue":
+        if (space) state = "before";
+        else if (character === "/") state = "slash";
+        else if (character === ">") return tag(i + 1, false);
+        else {
+          state = "before";
+          continue;
+        }
+        break;
+      case "slash":
+        if (character === ">") return tag(i + 1, true);
+        state = "before";
+        continue;
+    }
+    i += 1;
+  }
+  return null;
+}
+
+/** Where a bogus comment (<!x…>, <?…>, </1…>) ends: just past its first ">". */
+function bogusCommentEnd(html, at) {
+  const close = html.indexOf(">", at + 2);
+  return close === -1 ? -1 : close + 1;
+}
+
+/**
+ * Whether Outlook for Windows shows a conditional block: "mso" or
+ * "gte mso 9", alone or as one choice of several ("mso | IE"). Anything
+ * else, "!mso" included, counts as not shown: the safe side for a check of
+ * what Outlook readers can click.
+ */
+function outlookShows(condition) {
+  return condition
+    .toLowerCase()
+    .replace(/[()]/g, " ")
+    .split("|")
+    .some((choice) => /^\s*(?:gte\s+mso\s+9|mso)\s*$/.test(choice));
+}
+
+/**
+ * The piece of markup whose "<" is at `at`, as a browser reads it: null
+ * when that "<" is only text, else `{ end, tag }`, `end` just past it (-1
+ * when it runs to the end of the email) and `tag` a start or end tag
+ * (readTag), or null for a comment, a <!DOCTYPE>, <?…> and the like. With
+ * `outlook`, conditional comments are read as Outlook for Windows reads
+ * them: a block it shows (outlookShows) is markup like any other, and any
+ * other block is skipped up to its <![endif]>.
+ */
+function readMarkup(html, at, outlook) {
+  const next = html[at + 1] ?? "";
+  if (next === "!") {
+    if (outlook) {
+      CONDITION.lastIndex = at;
+      const condition = CONDITION.exec(html);
+      if (condition) {
+        if (outlookShows(condition[1])) {
+          return { end: CONDITION.lastIndex, tag: null };
+        }
+        END_CONDITION.lastIndex = CONDITION.lastIndex;
+        const found = END_CONDITION.exec(html);
+        return { end: found ? END_CONDITION.lastIndex : -1, tag: null };
+      }
+    }
+    if (html.startsWith("<!--", at)) {
+      COMMENT.lastIndex = at;
+      return { end: COMMENT.exec(html) ? COMMENT.lastIndex : -1, tag: null };
+    }
+    return { end: bogusCommentEnd(html, at), tag: null };
+  }
+  if (next === "?") return { end: bogusCommentEnd(html, at), tag: null };
+  if (next === "/") {
+    const first = html[at + 2] ?? "";
+    if (first === "") return null;
+    if (first === ">") return { end: at + 3, tag: null };
+    if (!/^[A-Za-z]$/.test(first)) {
+      return { end: bogusCommentEnd(html, at), tag: null };
+    }
+  } else if (!/^[A-Za-z]$/.test(next)) {
+    return null;
+  }
+  const tag = readTag(html, at);
+  return { end: tag ? tag.end : -1, tag };
+}
+
+/**
+ * True when an element's own tag hides it: the hidden attribute, or an
+ * inline display:none or visibility:hidden; for Outlook for Windows also
+ * mso-hide:all, with which the approved emails hide their web buttons
+ * there, because Outlook shows their VML buttons instead.
+ */
+function hiddenByTag(attributes, outlook) {
+  if (attributes.has("hidden")) return true;
+  const style = (attributes.get("style") ?? "").replace(
+    /\/\*[\s\S]*?\*\//g,
+    "",
+  );
+  return style.split(";").some((declaration) => {
+    const [property, ...rest] = declaration.split(":");
+    const value = rest
+      .join(":")
+      .replace(/!\s*important\s*$/i, "")
+      .trim()
+      .toLowerCase();
+    switch (property.trim().toLowerCase()) {
+      case "display":
+        return value === "none";
+      case "visibility":
+        return value === "hidden" || value === "collapse";
+      case "mso-hide":
+        return outlook && value === "all";
+      default:
+        return false;
+    }
+  });
+}
+
+/** Words a reader would see: more than spaces, invisible marks or merge tags. */
+function hasWords(fragment) {
+  const text = decodeEntities(fragment)
+    .replace(MERGE_TAGS, "")
+    .replace(INVISIBLE_ENTITIES, "");
+  return [...text].some(
+    (character) =>
+      !/\s/.test(character) && !INVISIBLE_CODES.has(character.codePointAt(0)),
+  );
+}
+
+/**
+ * The hrefs of the links a reader can click in an email's html, read the
+ * way a browser reads it (readMarkup, readTag) or, with `outlook`, the way
+ * Outlook for Windows does: there an <!--[if mso]> block shows and an
+ * <!--[if !mso]> block does not, mso-hide:all hides, and a VML shape's href
+ * (the Outlook button) is a link.
+ *
+ * A link counts only where it is shown: never inside a comment, the head, a
+ * script, style, title, template or textarea, or an element its own tag
+ * hides (hiddenByTag). Such a part ends only at its own end tag once every
+ * element opened inside it has closed; before that a browser may ignore
+ * that end tag (a table cell, or another element still open, makes it), so
+ * the part keeps hiding, and one never closed hides the rest of the email:
+ * the safe side for a launch check. An <a> must also have something to
+ * click, words or an image, and ends with the table cell it opened in.
+ *
+ * An image map's <area> never counts: a reader can click one only over a
+ * shown image that names its map, and none of the approved emails has one,
+ * so an email whose only link to a destination is an <area> fails the
+ * check (the safe side). The links list in scanDraftContent still checks
+ * every href, comments and <area> included.
+ */
+function clickableHrefs(html, { outlook = false } = {}) {
+  const hrefs = [];
+  /** The element hiding what follows, and the elements open inside it. */
+  let hidden = null;
+  /**
+   * The open <a>: its href, whether it has anything to click yet, and how
+   * many tables opened inside it are still open.
+   */
+  let anchor = null;
+  const closeAnchor = () => {
+    if (anchor?.clickable) hrefs.push(anchor.href);
+    anchor = null;
+  };
+  /** Where the text since the last piece of markup starts. */
+  let from = 0;
+  const readWords = (to) => {
+    if (anchor && !hidden && hasWords(html.slice(from, to))) {
+      anchor.clickable = true;
+    }
+  };
+  let at = html.indexOf("<");
+  while (at !== -1) {
+    const piece = readMarkup(html, at, outlook);
+    if (piece === null) {
+      at = html.indexOf("<", at + 1);
+      continue;
+    }
+    readWords(at);
+    if (piece.end === -1) {
+      // A tag or comment that never ends: a browser shows nothing after it.
+      from = html.length;
+      break;
+    }
+    from = piece.end;
+    at = html.indexOf("<", from);
+    const { tag } = piece;
+    if (!tag) continue;
+    const { name, attributes } = tag;
+    // A table opened inside a link is part of it; any other table part ends
+    // the cell the link opened in, and the link with it.
+    if (anchor && CELL_EDGES.has(name)) {
+      if (name !== "table") {
+        if (anchor.tables === 0) closeAnchor();
+      } else if (!tag.closing) {
+        anchor.tables += 1;
+      } else if (anchor.tables > 0) {
+        anchor.tables -= 1;
+      } else {
+        closeAnchor();
+      }
+    }
+    // Links never nest: any <a> or </a> ends the one before.
+    if (name === "a") closeAnchor();
+    if (tag.closing) {
+      if (hidden) {
+        const { open } = hidden;
+        if (open.length > 0) {
+          if (open[open.length - 1] === name) open.pop();
+        } else if (name === hidden.name && !UNCLOSED_ELEMENTS.has(name)) {
+          hidden = null;
+        }
+      }
+      continue;
+    }
+    if (name === "plaintext") {
+      from = html.length;
+      break;
+    }
+    if (RAW_TEXT_ELEMENTS.has(name)) {
+      const end = new RegExp(`</${name}(?=[\\t\\n\\f\\r />])`, "gi");
+      end.lastIndex = from;
+      const found = end.exec(html);
+      const close = found ? readTag(html, found.index) : null;
+      if (!close) {
+        from = html.length;
+        break;
+      }
+      from = close.end;
+      at = html.indexOf("<", from);
+      continue;
+    }
+    // Outlook reads "<x/>" as an element that is already closed.
+    const opens = !VOID_ELEMENTS.has(name) && !(outlook && tag.selfClosing);
+    if (hidden) {
+      if (opens) hidden.open.push(name);
+      continue;
+    }
+    if (UNSHOWN_ELEMENTS.has(name) || hiddenByTag(attributes, outlook)) {
+      // Nothing inside counts, the element itself included.
+      if (opens) hidden = { name, open: [] };
+      continue;
+    }
+    if (name === "a") {
+      if (attributes.has("href")) {
+        anchor = { href: attributes.get("href"), clickable: false, tables: 0 };
+      }
+    } else if (outlook && name.startsWith("v:")) {
+      if (attributes.has("href")) hrefs.push(attributes.get("href"));
+    } else if (name === "img" && anchor) {
+      anchor.clickable = true;
+    }
+  }
+  readWords(html.length);
+  closeAnchor();
+  return hrefs;
 }
 
 function textUrls(value) {
@@ -1994,10 +2465,11 @@ function siteLinkProblem(url, context) {
  * One clickable link's problem, or null. Allowed: https://www.bouncing-forward.com
  * pages (join and calendar links exactly as expected) and a whole Mailchimp
  * merge tag such as *|UNSUB|*. `lenient` (the draft checks) also lets an
- * empty or in-page "#" link pass. Messages name hosts at most.
+ * empty or in-page "#" link pass. `raw` is trimmed only as a browser trims
+ * it (trimUrl). Messages name hosts at most.
  */
 function linkProblem(raw, context, { lenient = false } = {}) {
-  const href = raw.trim();
+  const href = trimUrl(raw);
   if (MERGE_TAG_ONLY.test(href)) return null;
   if (lenient && (!href || href.startsWith("#"))) return null;
   if (!href) return "an empty link";
@@ -2040,7 +2512,7 @@ function classifyLink(raw, context) {
  * exactly as expected for this email, or null.
  */
 function destinationOf(raw, context) {
-  const href = raw.trim();
+  const href = trimUrl(raw);
   if (!href || linkProblem(href, context) !== null) return null;
   let url;
   try {
@@ -2069,11 +2541,31 @@ function missingDestination(destination, context) {
 }
 
 /**
+ * The finding for an email whose web link reaches a destination while
+ * Outlook for Windows readers have no link there: Outlook hides the web
+ * button and shows its VML twin, whose address can drift on its own.
+ */
+function missingOutlookDestination(destination, context) {
+  switch (destination) {
+    case "join":
+      return `no link to the stable BF join link (${context.joinHint}) in Outlook for Windows: its Outlook (VML) button must point there too`;
+    case "calendar":
+      return `no link to the BF calendar file (${context.calendarHint}) in Outlook for Windows: its Outlook (VML) link must point there too`;
+    default:
+      return `no link to the BF replay page (${context.replayHint}) in Outlook for Windows: its Outlook (VML) button must point there too`;
+  }
+}
+
+/**
  * Scans one draft body (Mailchimp's html and plain_text) and returns
  * findings `{ level: "problem" | "warning" | "info", message }`. A body with
  * words must carry a clickable link to each destination its email needs
  * (context.required): a problem when strict (launch-check), else a warning.
- * Messages name hosts at most, never a full address.
+ * Only a link a reader can click counts (clickableHrefs): not one inside a
+ * comment or a hidden part, not one with nothing to click and not an image
+ * map's <area> (Codex W1 round 3 #2). That holds in Outlook for Windows
+ * too, where the VML button stands in for the web one. Messages name hosts
+ * at most, never a full address.
  */
 export function scanDraftContent(content, context) {
   const findings = [];
@@ -2115,15 +2607,20 @@ export function scanDraftContent(content, context) {
     add("problem", MESSAGES.greeting);
   }
   if (words) {
-    const reached = new Set(
-      anchorHrefs(html).map((href) => destinationOf(href, context)),
-    );
+    const reached = (outlook) =>
+      new Set(
+        clickableHrefs(html, { outlook }).map((href) =>
+          destinationOf(href, context),
+        ),
+      );
+    const inBrowsers = reached(false);
+    const inOutlook = reached(true);
+    const level = context.strict ? "problem" : "warning";
     for (const destination of context.required ?? []) {
-      if (!reached.has(destination)) {
-        add(
-          context.strict ? "problem" : "warning",
-          missingDestination(destination, context),
-        );
+      if (!inBrowsers.has(destination)) {
+        add(level, missingDestination(destination, context));
+      } else if (!inOutlook.has(destination)) {
+        add(level, missingOutlookDestination(destination, context));
       }
     }
   }
@@ -2873,14 +3370,17 @@ export function emailContentProblems(html, context) {
     if (element === "form") add("a <form> element: emails do not collect data");
     for (const attribute of tag[2].matchAll(HTML_ATTRIBUTE)) {
       const name = attribute[1].toLowerCase();
-      const value = decodeEntities(
+      const raw = decodeEntities(
         attribute[2] ?? attribute[3] ?? attribute[4] ?? "",
-      ).trim();
+      );
+      const value = raw.trim();
       if (LINK_ATTRIBUTES.has(name)) {
+        // A clickable link is trimmed only as a browser trims it (trimUrl,
+        // inside linkProblem): a no-break space at its end is kept.
         add(
           element === "link"
             ? resourceProblem(value, EMAIL_FONT_HOSTS, "a stylesheet")
-            : linkProblem(value, context),
+            : linkProblem(raw, context),
         );
       } else if (RESOURCE_ATTRIBUTES.has(name)) {
         const urls =
@@ -6140,6 +6640,26 @@ async function launchScenario(ctx, expect) {
         hasFinding(destinations[emailId].strict, "problem", emailId, part) &&
         hasFinding(destinations[emailId].loose, "warning", emailId, part),
     ),
+  );
+
+  // Only a link a reader can click counts (Codex W1 round 3 #2): 04's Join
+  // now button points at the privacy page, and the right link sits only
+  // inside an HTML comment.
+  const joinDraft = campaignFor("04");
+  fake.setContent(
+    joinDraft.id,
+    `${elsewhere["04"]}<!-- <p><a href="${EMAIL_LINK_ORIGIN}/conversation/join">Join now</a></p> -->`,
+  );
+  const commented = {
+    strict: await step("launch-check"),
+    loose: await step("check"),
+  };
+  fake.setContent(joinDraft.id, rehearsalBody(definition, draftFor("04")));
+  expect(
+    "a join link a reader cannot click does not count: a Join now button pointing at the privacy page, with the right link only inside an HTML comment, fails launch-check and is a warning in check",
+    commented.strict.code === 1 &&
+      hasFinding(commented.strict, "problem", "04", needs["04"]) &&
+      hasFinding(commented.loose, "warning", "04", needs["04"]),
   );
 
   const replayDraft = campaignFor("05");

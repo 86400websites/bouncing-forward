@@ -6,7 +6,8 @@ import {
   type Locator,
   type Page,
 } from "@playwright/test";
-import type { Credentials } from "./target";
+import { randomUUID } from "node:crypto";
+import { resolveTarget, type Credentials } from "./target";
 
 /**
  * Signs a fixture account in through the real login form and saves the
@@ -56,14 +57,51 @@ export async function submitLogin(
   options?: { intent?: "premium" },
 ): Promise<void> {
   const premium = options?.intent === "premium";
-  await page.goto(premium ? "/login?intent=premium" : "/login");
-  await fillQuietly(page.locator("#auth-email"), creds.email, "email address");
+  const { origin } = resolveTarget(process.env);
+  const marker = randomUUID();
+  await page.goto(
+    new URL(premium ? "/login?intent=premium" : "/login", origin).href,
+  );
+  // The login form renders inside Suspense. Wait for it on the verified login page
+  // before binding this specific document and form for credential entry.
+  await page.waitForFunction(
+    (origin) => {
+      if (location.origin !== origin || location.pathname !== "/login")
+        throw new Error("Fixture login reached an unexpected page.");
+      return Boolean(
+        document.querySelector<HTMLInputElement>("#current-password")?.form,
+      );
+    },
+    origin,
+    { timeout: 30_000 },
+  );
+  // Scope every locator to this verified document. Navigation invalidates the
+  // marker, even if the destination happens to use identical field names.
+  await page.evaluate(
+    ({ origin, marker }) => {
+      if (location.origin !== origin || location.pathname !== "/login")
+        throw new Error("Fixture login reached an unexpected page.");
+      const form =
+        document.querySelector<HTMLInputElement>("#current-password")?.form;
+      if (!form || new URL(form.action).origin !== origin)
+        throw new Error("Fixture login requires the verified origin's form.");
+      const policy = document.createElement("meta");
+      policy.httpEquiv = "Content-Security-Policy";
+      policy.content =
+        "form-action 'self'; connect-src 'self'; base-uri 'self'";
+      document.head.appendChild(policy);
+      form.dataset.ciLogin = marker;
+    },
+    { origin, marker },
+  );
+  const form = page.locator(`form[data-ci-login="${marker}"]`);
+  await fillQuietly(form.locator("#auth-email"), creds.email, "email address");
   await fillQuietly(
-    page.locator("#current-password"),
+    form.locator("#current-password"),
     creds.password,
     "password",
   );
-  await page
+  await form
     .getByRole("button", {
       name: premium ? "Log in & continue to payment" : "Log in",
       exact: true,
