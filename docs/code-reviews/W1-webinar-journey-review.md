@@ -1,21 +1,43 @@
 # Codex review brief — W1-webinar-journey
 
-**Dispatch state: round 3, ready for independent review (3 December 2026).** The factual fields below were recorded by the builder from the PR; this brief carries no verdict. Round 2's returned record (REQUEST CHANGES at `5d40480`) and the builder's response are at the end.
+**Dispatch state: round 4, ready for independent review (3 December 2026).** The factual fields below were recorded by the builder from the PR; this brief carries no verdict. Round 3's returned record (REQUEST CHANGES at `d0d267b`) and the builder's response are at the end, after round 2's.
 
 ## Review target
 
 Repository 86400websites/bouncing-forward. Branch claude/w1-webinar-journey. Sprint record docs/sprint-prompts/W1-webinar-journey.md. Recorded at dispatch (3 December 2026):
 
 - **PR:** #56 — https://github.com/86400websites/bouncing-forward/pull/56
-- **Merge-base (origin/main):** `de9d7d031bcb4437844755a043f11a57c89e769d` (origin/main has not moved since round 2)
-- **Reviewed head:** `d0d267b2938b501fa0a8d365d38f7a048ddeb8ef` (the code head; the only later commit on the branch updates this brief — check with `git diff --stat d0d267b..HEAD`)
-- **Range:** `git diff --name-status de9d7d031bcb4437844755a043f11a57c89e769d..d0d267b2938b501fa0a8d365d38f7a048ddeb8ef` — 56 paths (49 added, 7 modified): round 2's 55 paths plus `.gitleaks.toml`.
-- **Since round 2** (`git diff --stat 5d40480..d0d267b`): `ab7597d` (round 2's brief), `38a7f0a` (the fixes: `src/lib/webinar-campaign/audience.ts`, `scripts/webinar-campaign.mjs`, `tests/unit/webinar-campaign.test.mjs`, `docs/WEBINAR-CAMPAIGN.md`), `f509923` (the sprint record's review round) and `d0d267b` (`.gitleaks.toml`, byte-identical to W2's, plus a CI note in the sprint record).
-- **Code Check** (GitHub Actions run 46951687820, head d0d267b, Node v20.20.2): typecheck, lint, format ("All matched files use Prettier code style!"), unit tests `# tests 126 # pass 126 # fail 0 # skipped 0`, build, audit and gitleaks ("no leaks found") — pass. The run before it (46947852687, head f509923) failed only at "No secrets in history": the CI checkout fetches every branch, and W2's commits carry two non-secret strings that only W2's `.gitleaks.toml` allowlisted. `d0d267b` adds that file unchanged (every default rule kept; exactly those two strings allowlisted, each explained in the file).
-- **Preview deployment** for the head: https://bouncing-forward-3kzbsvy6e-86400-s-projects.vercel.app (deployment 8235682615, state success). The campaign is switched off there unless the owner sets its Preview settings.
-- **Local checks** at the head (Windows, Node 24): typecheck, lint, `prettier --check --end-of-line auto .`, `git diff --check`, `pnpm run test:unit` 126/126 (critical-fixes 7, webinar-campaign 114, webinar-registration 5), `node scripts/webinar-campaign.mjs self-test` PASS (56 checks), `copy-file --check` (100 strings), `pnpm build`, `pnpm test:e2e:list` (159 tests in 49 files; 22 webinar-campaign entries for WB-001…WB-016), gitleaks over every branch's history (no leaks).
-- **Owner decisions** that change the planning brief (unchanged since round 2): no toolkit (one seat form, seven emails); the test webinar is Fri 4 Dec 2026 08:00 SAST; "approve all" of the words, emails and WB-001…WB-016 (1 Dec); G2 (webinar-only people never get broad sends) and G3 (privacy fixes + recording notice) decided 2 Dec — all recorded in docs/PROJECT-STATUS.md. Not yet done: Preview e2e with owner fixtures, the real-provider rehearsal (WB-015/WB-016 MANUAL), and the archived-contact check below.
-- **Open owner check (from finding 2's fix):** nobody has verified whether Mailchimp accepts a tag on an archived contact. If it refuses one, an archived contact who signs up is asked to try again and stays archived until someone restores it in Mailchimp (the owner's guide says how); WB-010 says the sign-up restores it. One controlled live tag write to an archived `+bf-e2e-` test contact settles it. Reviewers do not run it.
+- **Merge-base (origin/main):** `58019b18195aa95e8ca08d5ea66390b77afefc7a`. main moved after round 3: CI1 (PR #57) merged there, and `3d615ae` merges it into this branch.
+- **Reviewed head:** `3d615ae45bd8f4887f996a642b66df7235106128`. This is the code head. The only later commit on the branch updates this brief; check with `git diff --stat 3d615ae..HEAD`.
+- **Range:** `git diff --name-status 58019b18195aa95e8ca08d5ea66390b77afefc7a..3d615ae45bd8f4887f996a642b66df7235106128`: 55 paths (49 added, 6 modified). That is round 3's 56 paths less `package.json`, because main (CI1) now carries the same change.
+- **Since round 3** (`git log --oneline d0d267b..3d615ae`):
+  - `5fba7ad`: round 3's brief.
+  - `5879634`: the fixes, in `src/lib/webinar-campaign/audience.ts`, `scripts/webinar-campaign.mjs`, `tests/unit/webinar-campaign.test.mjs`, `tests/e2e/features/webinar-campaign/seat-signup.spec.ts`, `docs/WEBINAR-CAMPAIGN.md`, `docs/FEATURE-LIST.md` (PROPOSED lines and their change log) and the sprint record.
+  - `3d615ae`: the merge of main at `58019b1`. No conflict. main and W1 both changed `docs/FEATURE-LIST.md`, `docs/PROJECT-STATUS.md` and `docs/ROADMAP.md`, which merged on their own, and made the same change to `package.json`.
+- **Code Check** (GitHub Actions run 47067237782, head 3d615ae, Node v22.23.5): typecheck, lint, format ("All matched files use Prettier code style!"), unit tests `# tests 137 # pass 137 # fail 0 # skipped 0`, build, audit and gitleaks ("no leaks found"). All pass.
+- **Preview regression** (CI1's check of main's critical journeys against this head's Preview): run 47067433928, "Preview regression 3d615ae45bd8f4887f996a642b66df7235106128", success: job "Verified Preview regression" passed, and the head's "Preview regression" commit status is success and points at that run.
+- **Preview deployment** for the head: https://bouncing-forward-lk0qxr7dh-86400-s-projects.vercel.app (deployment 8250659072, state success). The owner finished the Mailchimp and Vercel setup on 3 December 2026; reviewers do not change it.
+- **Local checks** at the head (Windows, Node 24): all pass.
+  - typecheck, lint, `prettier --check --end-of-line auto .` and `git diff --check`
+  - `pnpm run test:unit` 137/137 (webinar-campaign 119, critical-fixes 7, webinar-registration 5, and main's ci-browser-guards 3, ci-regression-report 1, live-mailchimp-verdict 1, sitemap 1)
+  - `node scripts/webinar-campaign.mjs self-test` PASS (57 checks), and `copy-file --check` (100 strings)
+  - `pnpm build`
+  - `pnpm test:e2e:list`: 160 tests in 49 files; 22 webinar-campaign entries for WB-001…WB-016
+  - gitleaks over every branch's history: no leaks
+- **Owner decisions** that change the planning brief, all recorded in docs/PROJECT-STATUS.md:
+  - No toolkit: one seat form and seven emails.
+  - The test webinar is Fri 4 Dec 2026 08:00 SAST.
+  - "Approve all" of the words, the emails and WB-001…WB-016 (1 Dec).
+  - G2, webinar-only people never get broad sends, and G3, the privacy fixes and the recording notice (both decided 2 Dec).
+  - On 3 Dec the owner asked for every Blocking finding to be fixed, and the Should-fix findings too where small.
+- **Still open:**
+  - Round 3's PROPOSED words, listed in the sprint record's round-3 section:
+    - WB-010's last clause and its test column, and WB-009's test column
+    - the FEATURE-LIST change-log entry
+    - the runbook's "Archived" row
+    - the server warning
+    - the three Outlook findings messages
+  - Not yet done: the Preview e2e with owner fixtures and the real-provider rehearsal (WB-015 and WB-016 MANUAL).
 
 Compare all paths against the sprint allowlist; document explicit owner exceptions. Verify deployment, CI and review refer to that head. Return a mismatch before reviewing if they disagree.
 
@@ -33,7 +55,13 @@ Run pnpm typecheck, pnpm lint, pnpm format:check, git diff --check, node --test 
 
 ## Hunt list
 
-- **Round 2's findings at the new head:** the take-back after a parallel restore (`audience.ts`, `restore`), no restore before Mailchimp accepts the exclusion, and each email's required destinations (`EMAIL_DESTINATIONS` in `scripts/webinar-campaign.mjs`). Confirm each fix and that none opens a new path to broad mail.
+- **Round 3's findings at the new head:**
+  - An archived contact is left archived with no write and gets the honest "can't email" answer (`audience.ts`, `leaveArchived`).
+  - The already-subscribed path trusts Mailchimp's answer to its own update (`refreshSubscribed`).
+  - Only a destination a reader can click counts, in the browser view and in Outlook's (`clickableHrefs` and `scanDraftContent` in `scripts/webinar-campaign.mjs`).
+
+  Confirm each fix and that none opens a new path to broad mail. Confirm the seven approved emails still pass `launch-check` as rendered.
+
 - Trace legacy /webinar (ended/noindex) and /api/webinar (410), October sessions, existing newsletter journal, Full Assessment/All In and Premium delivery. Confirm eligible BF purchases still grant access and existing retryable webhook failures still ask Stripe to retry.
 - Follow the seat sign-up (the toolkit was dropped by the owner on 1 Dec 2026) through actual tag assignment, consent, confirmation and delivery. Check restored/archived/suppressed contacts, repeated submissions, session-specific Zoom registration and stable join/calendar links. Verify no duplicate journey, accidental broad-send enrollment or late sales send to an excluded buyer.
 - Review distributed abuse controls, dormant/closed boundaries, provider failure responses, replay and offer deadline, idempotent setup, content/recipient verification and scoped cleanup. Confirm no site or CI path can send/schedule a live campaign as a side effect.
@@ -73,3 +101,70 @@ All three findings were confirmed against the code and fixed, each with a new or
 1. **Blocking, a refused sign-up's take-back after a parallel restore.** Only a refusal of the contact itself (blocked for compliance, or deleted on request) still takes `webinar` back. Every other refusal leaves it on the contact, which is not subscribed, so the tag changes nothing for it. Codex preferred removing the take-back altogether; that would break the approved WB-010 line ("a compliance-blocked one keeps no exclusion tag from the attempt"), so it was narrowed instead. Test: "Codex W1 #1: a take-back can never land after a parallel restore's final tag write…" (the removal is held until the parallel restore's last tag write has landed).
 2. **Blocking, an archived contact subscribed before its exclusion was secured.** Nothing is restored until Mailchimp has accepted `webinar`. A refused or failed write answers "upstream" (try again, existing words) and leaves the contact archived, unsubscribed or transactional: Codex's "keep the contact suppressed and return a retryable outcome". Mailchimp's documented payloads have no single write that restores a member and tags it. Test: "WB-010 (Codex W1 #2) a contact whose exclusion write is refused is not restored…" (400, 404 and 503, alone and with every later write failing). See the open owner check above.
 3. **Should-fix, the strict draft check passed an email with no usable destination.** `EMAIL_DESTINATIONS` records each approved email's destinations: 01–02 the joining link and the calendar file, 03–04 the joining link, 05–07 the replay page, each exactly as expected for its session. A missing one is a problem in `launch-check` and a warning in `check`. Test: "ops (Codex W1 #3): the strict draft check needs each email's own destination…"; Codex's "Join now" → privacy page example now fails.
+
+## Round 3 — REQUEST CHANGES at `d0d267b` (Codex, 3 December 2026)
+
+The returned record, verbatim as the owner pasted it (the reviewer's link labels included):
+
+Range and scope. GitHub’s PR head matched 5fba7add9e3d639e2012b851969d59f61ba72b21. The pinned range contains 56 paths, 49 added and 7 modified. The sole later commit changed only docs/code-reviews/W1-webinar-journey-review.md, as authorized. I reviewed the registration, join, calendar and replay routes, audience and rate-limit adapters, operator tool, seven email templates, tests and secret-scan configuration. The single seat form, seven emails and webinar-only broad-mail exclusion match the recorded owner decisions. The legacy webinar, newsletter, checkout and entitlement handlers have no changes in this range. Branch brief
+
+Round‑2 disposition. Finding 1’s concurrent ordinary-refusal case is fixed. A refused registration leaves the exclusion in place, with take-back restricted to compliance-blocked or forgotten contacts under WB‑010. Finding 2’s rejected pre-mark case is fixed, but an accepted pre-mark can still be lost during unarchive. Finding 3’s original privacy-link example now fails the launch check, but a commented-out anchor can still produce a false pass.
+
+1. Blocking — An archived contact can still end up subscribed without the broad-mail exclusion.
+   Location src/lib/webinar-campaign/audience.ts:810, archived-contact restore.
+   Issue and failure scenario The provider accepts the exclusion on the archived record, then drops it during unarchive. If reapplying the tag and the compensating unsubscribe both fail, the contact remains eligible for broad mail. The adapter logs the failure. A later retry takes the already-subscribed path and adds only the event tag. The repository’s own fake-provider test models this sequence at tests/unit/webinar-campaign.test.mjs:1895. Whether the live provider preserves the tag remains unverified.
+   Suggested fix Keep archived contacts suppressed and return the retryable outcome until the restore path can guarantee exclusion. Checking only that the provider accepts the pre-mark would leave its durability across unarchive unresolved. Confidence high in the code path. Fix before merge.
+2. Should-fix — A commented-out join link passes the strict launch check.
+   Location scripts/webinar-campaign.mjs:2119, email destination verification.
+   Issue and failure scenario In an offline check, email 04 correctly failed when its visible “Join now” button led to the privacy page. Adding the correct join anchor inside an ordinary HTML comment cleared the finding. Recipients would still have no working join button.
+   Suggested fix Exclude comments and non-rendered content before checking required clickable destinations. Keep the commented-anchor case as a regression test. Confidence high. May defer through merge if the owner verifies the rendered CTAs before scheduling.
+3. Should-fix — A concurrent opt-out can produce a false email confirmation.
+   Location src/lib/webinar-campaign/audience.ts:630, already-subscribed registration.
+   Issue and failure scenario The adapter discards the member-update response. An offline adapter check started with a subscribed contact, returned unsubscribed from the update, then accepted the tag write. The adapter reported the contact as emailable, so the visitor would be told that joining details were on their way.
+   Suggested fix Inspect the returned member status before triggering the journey. Use the existing non-emailable confirmation for a suppressed contact. Confidence high. May defer through a dormant merge. Fix before activation.
+
+Checks and evidence. On the detached reviewed head, typecheck, lint, pnpm exec prettier --check --end-of-line auto ., range git diff --check, both focused Node suites, pnpm run test:unit, production build and Playwright discovery passed. The focused suites passed 12/12 and 114/114. The full suite passed 126/126 with zero skips. Discovery listed 159 tests in 49 files. The offline campaign self-test passed 56 checks, and copy-file --check passed. GitHub confirmed the format, unit, build, audit and secret-scan steps and successful Preview deployment 8235682615 on the reviewed SHA. Protected Preview smoke, proofs, full e2e and the real-provider rehearsal remain unverified. Code Check · Preview
+
+REQUEST CHANGES — review base de9d7d031bcb4437844755a043f11a57c89e769d · reviewed head d0d267b2938b501fa0a8d365d38f7a048ddeb8ef
+
+### Builder's response (commits `5879634`, `3d615ae`)
+
+All three findings were confirmed against the code and fixed. Each has new tests that fail on the reviewed code. No visitor-facing words changed: the visitor sees the existing "try again" or honest "can't email" words. Before commit, independent reviewers checked the fix three more times. Everything they confirmed is fixed and listed in the sprint record, "Independent review round 3 (Codex, 3 December 2026)", with the residuals. `3d615ae` merges main at `58019b1` (CI1, PR #57), with no conflict.
+
+1. **Blocking: an archived contact could end up subscribed without the exclusion.**
+   - A sign-up never restores a contact it reads as archived (`leaveArchived`). It reads once and writes nothing. The visitor gets the existing honest "can't email" answer, with the joining link and the calendar file still on the page.
+   - The answer is not "try again", because no retry could succeed. WB-008 keeps the 502 for a failed provider call.
+   - The server logs one fixed warning that names nobody. The contact stays archived until someone unarchives it by hand and straight away adds `webinar`, as the runbook's new "Archived" row says.
+   - This is Codex's first suggestion: keep the contact suppressed. Unsubscribed and transactional contacts are restored exactly as before.
+
+   Test: "WB-010 (Codex W1 round 3 #1) an archived contact who signs up is left archived: …". It also covers a contact found archived only at the second read (a "Member Exists" race).
+
+   The WB-009 and WB-010 wording change is PROPOSED. Round 2's open owner check (does Mailchimp keep a tag on an archived contact) no longer applies.
+
+   Residual: a contact archived after the sign-up's read, and before its restoring write (normally under a second), still takes the restore path.
+
+2. **Should-fix: a commented-out join link passed the strict launch check.** Only a destination a reader can click now counts (`clickableHrefs`).
+   - The check reads markup as a browser's HTML tokenizer does (`readTag`, `readMarkup`).
+   - It skips comments (Outlook-only blocks included), the head, and `script`, `style`, `title`, `template`, `textarea` and similar blocks. It also skips parts hidden by their own `hidden` attribute or an inline `display:none` or `visibility:hidden`.
+   - A link with nothing visible to click never counts, and neither does an image-map `<area>`.
+   - An address is trimmed only as a browser's URL parser trims it, so a no-break space at either end fails.
+   - The check also reads each email as Outlook for Windows does (VML buttons), and each destination must be reached there too.
+
+   Tests:
+   - "ops (Codex W1 round 3 #2): only a link a reader can click counts as an email's destination: …" covers Codex's case and many more.
+   - "… markup is read as a browser reads it, …"
+   - "… Outlook for Windows shows the VML button instead of the web one: …"
+   - "… a link's address is trimmed only as a browser trims it: …"
+
+   The self-test carries Codex's case (57 checks). The three new Outlook finding messages and the runbook's sentence are PROPOSED.
+
+   Residual, recorded: the check reads the HTML without rendering it. It does not see hiding done by a style sheet, a class, other inline styles, or an element that hides its content by nature, such as a closed `<details>`. None is in the approved emails.
+
+   Known residual, found after commit by the builder's last pre-dispatch check and not fixed this round, because it fails closed: `launch-check` reports the destinations missing for a valid draft that leaves out the optional `</head>` end tag. The check ends the head only at `</head>`, while a browser ends it at `<body>`. The approved emails, and every draft the operator tool renders, write `</head>`. A draft without it gets a false finding, never a false pass. It is recorded for a follow-up.
+
+3. **Should-fix: a concurrent opt-out could produce a false email confirmation.** The update of an already subscribed contact now reads Mailchimp's answer (`refreshSubscribed`):
+   - Only "subscribed" gets the seat tag.
+   - Any other status gets no tag and the honest "can't email" answer.
+   - An answer that cannot be read gets "upstream" (try again) and no tag.
+
+   Test: "WB-010 (Codex W1 round 3 #3) an opt-out that lands between the read and the update: …".

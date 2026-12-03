@@ -523,6 +523,17 @@ function fakeMailchimp({ members = {}, fail } = {}) {
       store.set(hash, member);
       return Response.json({ status: member.status });
     }
+    if (method === "PATCH") {
+      const member = store.get(hash);
+      if (!member)
+        return Response.json({ title: "Resource Not Found" }, { status: 404 });
+      if (body.status) member.status = body.status;
+      member.merge_fields = {
+        ...member.merge_fields,
+        ...(body.merge_fields ?? {}),
+      };
+      return Response.json({ status: member.status });
+    }
     if (method === "POST" && path.endsWith("/tags")) {
       const member = store.get(hash);
       if (!member)
