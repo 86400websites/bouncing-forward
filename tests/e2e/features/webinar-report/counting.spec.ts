@@ -53,8 +53,12 @@ import {
  * addresses never counted (WB-019).
  *
  * WB-017 is TEST-DB: it opens the eight links for real, adding eight visits
- * to the TEST store, which WB-023's "start again" clears later in this
- * folder when the period holds nothing but this run's rows. WB-018 answers
+ * to the TEST store, which WB-023's clearing proof clears later in this
+ * folder only on a run that reserved the store (E2E_REPORT_RESET_RESERVED)
+ * and while the period's counts match what this run stored, row by row
+ * (counts cannot tell another rehearsal's rows from this run's when they
+ * match; the reservation vouches for that); otherwise they stay until
+ * someone uses "Start again". WB-018 answers
  * every arrival request inside the browser, so it writes nothing and runs
  * at 390 px too. WB-019 only reads: its accepted
  * sign-up is the run's one live sign-up, WB-004's.

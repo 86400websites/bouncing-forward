@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import type { APIResponse } from "@playwright/test";
+import type { APIResponse, Page } from "@playwright/test";
 import { fillQuietly, statePath } from "../../harness/auth";
 import { test, expect } from "../../harness/fixtures";
 import { identity } from "../../harness/identities";
@@ -66,27 +66,49 @@ import {
   visitsStoredHere,
   type ReportNumbers,
 } from "./shared";
-import { EMPTY_PERIOD_MARKER, resetOwnershipRefusal } from "./guards";
+import {
+  EMPTY_PERIOD_MARKER,
+  RESET_RESERVED_VARIABLE,
+  resetOwnershipRefusal,
+  resetReservationRefusal,
+} from "./guards";
 
 /**
  * Section H (sprint W2) — the private report: honest when something is
- * wrong (WB-022), a safe "start again" (WB-023), and private, with a limit
- * on wrong passwords (WB-021).
+ * wrong (WB-022), a safe "start again" (WB-023, in two tests: its refusals,
+ * then its clearing proof), and private, with a limit on wrong passwords
+ * (WB-021).
  *
  * Order matters, and the tests run in the order written: every password
- * attempt — a sign-in, and each reset that reaches the password check —
- * counts against the report's per-address window (10 per 15 minutes).
- * WB-021's limit probe uses the rest of that window, so it comes last:
- * WB-022 and WB-023 (and counting.spec.ts, earlier in this folder) sign in
- * before it, reusing one session kept in memory; sign-up.spec.ts, which
- * runs after this file, never signs in. A re-run within 15 minutes of
- * WB-021 meets "Too many attempts" and says so.
+ * attempt — a sign-in, and each reset sent with a session (the limiter
+ * comes before the tick and the password) — counts against the report's
+ * per-address window (10 per 15 minutes). WB-021's limit probe uses the
+ * rest of that window, so it comes last. Before it, a run spends at most
+ * six: one sign-in (normally WB-017's, in counting.spec.ts, earlier in this
+ * folder; WB-019, WB-022, both WB-023 tests and WB-021 itself reuse the
+ * session it keeps in memory), WB-023's two refusals that reach the limiter
+ * (without the tick, and a wrong password), and its clearing proof's three
+ * real resets (the stale case, the clear and the repeat; none unless the
+ * store is reserved, the campaign is open and counting is on).
+ * A failed test starts a new worker, which signs in once more.
+ * sign-up.spec.ts, which runs after this file, never signs in. A re-run
+ * within 15 minutes of WB-021 meets "Too many attempts" and says so.
  *
- * WB-023 is TEST-DB: it really clears this webinar's numbers in the TEST
- * store (WB-017's visits from earlier in the run included), after the
- * Preview's store is confirmed to be the TEST project — but only when every
- * row in the period is one this run stored (guards.ts). Otherwise its real
- * resets are not sent, the line says why, and nothing is deleted.
+ * WB-023's refusals never send a real reset: each carries an empty period's
+ * marker (0.0.0.0), and the test never keeps or sends the period's own. Its
+ * clearing proof is TEST-DB and destructive: it really clears this webinar's
+ * numbers in the TEST store (WB-017's visits from earlier in the run
+ * included), after the Preview's store is confirmed to be the TEST project —
+ * but only when the operator reserved that store for the run
+ * (E2E_REPORT_RESET_RESERVED names this webinar and the run's commit;
+ * guards.ts, decision 3), the campaign is open with counting on, and, before
+ * each real reset, the period's counts match what this run stored, row by
+ * row (decision 2). Counts cannot tell another rehearsal's rows from this
+ * run's when they match; the reservation vouches for that. Otherwise it is
+ * reported skipped, so the clearing is unproven on that run, and nothing
+ * more is deleted (if it stops at the repeat's check, only the clear, of
+ * this run's counted rows, deleted anything). A pass means all three real
+ * resets ran.
  */
 
 /** The run's test member (WB-004's), when this run can read it back. */
@@ -221,17 +243,106 @@ test(
   },
 );
 
+/** A period as the confirmation page shows it: what its reset would clear. */
+type Period = {
+  /** The signed-in report's numbers, read just before the page opened. */
+  readonly shown: ReportNumbers;
+  /** The page's hidden fields: exactly what its reset sends. */
+  readonly campaign: string;
+  readonly marker: string;
+};
+
+/** The confirmation page (/report/start-again) on `page`: its parts and checks. */
+function startAgainPage(page: Page) {
+  const main = page.getByRole("main");
+  // The form that posts to this site's own /report/reset.
+  const resetForm = () => main.locator(`form[action="${RESET_PATH}"]`);
+
+  /** Opens the confirmation page; returns the period it shows. */
+  const openStartAgain = async (shown: ReportNumbers) => {
+    await page.goto(START_AGAIN_PATH);
+    await expect(main.getByRole("heading", { level: 1 })).toHaveText(
+      reportCopy("startAgain.heading"),
+    );
+    const phrase = (count: number, one: string, many: string) =>
+      count === 1
+        ? reportCopy(one)
+        : fill(reportCopy(many), { count: formatCount(count) });
+    await expect(
+      main.getByText(
+        fill(reportCopy("startAgain.body"), {
+          visits: phrase(
+            shown.total.visits,
+            "counts.visitOne",
+            "counts.visitMany",
+          ),
+          registrations: phrase(
+            shown.total.registrations,
+            "counts.registrationOne",
+            "counts.registrationMany",
+          ),
+          title: campaignCopy("page.headline"),
+        }),
+        { exact: true },
+      ),
+      "it says exactly what is deleted",
+    ).toBeVisible();
+    for (const key of ["startAgain.untouched", "startAgain.tip"]) {
+      await expect(
+        main.getByText(reportCopy(key), { exact: true }),
+      ).toBeVisible();
+    }
+    const campaign = await main
+      .locator('input[type="hidden"][name="campaign"]')
+      .inputValue();
+    const marker = await main
+      .locator('input[type="hidden"][name="marker"]')
+      .inputValue();
+    expect(campaign, "the server's own webinar").toBe(EVENT.id);
+    expect(marker, "the period shown").toMatch(/^\d+\.\d+\.\d+\.\d+$/);
+    return { campaign, marker };
+  };
+
+  return {
+    openStartAgain,
+    /** Opens /report, then the confirmation page: the period a reset would clear. */
+    openPeriod: async (): Promise<Period> => {
+      await page.goto(REPORT_PATH);
+      const shown = await readReportNumbers(page);
+      return { shown, ...(await openStartAgain(shown)) };
+    },
+    /** The form's hidden marker: the period its own button's reset sends. */
+    markerField: () =>
+      resetForm().locator('input[type="hidden"][name="marker"]'),
+    confirmBox: () =>
+      resetForm().getByRole("checkbox", {
+        name: reportCopy("startAgain.confirm"),
+        exact: true,
+      }),
+    passwordBox: () =>
+      resetForm().getByLabel(reportCopy("startAgain.password"), {
+        exact: true,
+      }),
+    deleteButton: () =>
+      resetForm().getByRole("button", {
+        name: reportCopy("startAgain.submit"),
+        exact: true,
+      }),
+    notice: (key: string) => main.getByText(reportCopy(key), { exact: true }),
+  };
+}
+
 test(
-  "WB-023 “start again” is safe: it needs the report password again and a tick, clears only this webinar's numbers, refuses if anything changed since the page was opened or someone already cleared it, and never touches Mailchimp, emails or anyone's seat",
+  "WB-023 “start again” is safe — its refusals: it needs the report password again and a tick, and it refuses without a session or from another site's page",
   {
     tag: ["@WB-023", "@webinar-campaign", "@webinar-report", "@desktop-only"],
     annotation: {
       type: "note",
       description:
-        "TEST-DB: the reset really clears this webinar's numbers in the TEST store, once the Preview's store is confirmed to be the TEST project — and only when every row in the period is one this run stored (no sign-up record, and row by row exactly the visits this worker saw stored). Otherwise its real resets (the stale case, the reset and the repeat) are not sent, the line says why, and nothing is deleted. The refusals carry an empty period's marker (0.0.0.0), so even a build that failed to refuse could not delete a row. That another webinar's rows stay is the TEST proof (docs/test-reports/2026-12-01-w2-test-sql-proof.md, #33–34); that the reset makes no Mailchimp request is unit-proven (§10 reset ok: one store call). When this run has a test member (WB-004's), it is read back before and after the reset.",
+        "Never sends a real reset: every reset it posts carries an empty period's marker (0.0.0.0), which only ever matches an empty period, so even a build that failed to refuse could not delete a row (TEST proof #30, #35). The stale case, the clear and the repeat are WB-023's clearing proof, the next test, which sends real resets only on a report store reserved for the run. Runs on a verified Preview whose report store is the TEST project.",
     },
   },
-  async ({ page, api, browser, target }, testInfo) => {
+  async ({ page, api, target }, testInfo) => {
     test.setTimeout(240_000);
     requireTestDbTarget(target, "WB-023");
     await requireReportOn(api, target, testInfo, "WB-023");
@@ -239,106 +350,28 @@ test(
     await requireTestStore(page, "WB-023");
     const password = reportPassword(target, "WB-023");
     const session = await sessionClient(page, target);
-    const main = page.getByRole("main");
+    const {
+      openStartAgain,
+      markerField,
+      confirmBox,
+      passwordBox,
+      deleteButton,
+      notice,
+    } = startAgainPage(page);
 
-    /** Opens the confirmation page; returns the period it shows. */
-    const openStartAgain = async (shown: ReportNumbers) => {
-      await page.goto(START_AGAIN_PATH);
-      await expect(main.getByRole("heading", { level: 1 })).toHaveText(
-        reportCopy("startAgain.heading"),
-      );
-      const phrase = (count: number, one: string, many: string) =>
-        count === 1
-          ? reportCopy(one)
-          : fill(reportCopy(many), { count: formatCount(count) });
-      await expect(
-        main.getByText(
-          fill(reportCopy("startAgain.body"), {
-            visits: phrase(
-              shown.total.visits,
-              "counts.visitOne",
-              "counts.visitMany",
-            ),
-            registrations: phrase(
-              shown.total.registrations,
-              "counts.registrationOne",
-              "counts.registrationMany",
-            ),
-            title: campaignCopy("page.headline"),
-          }),
-          { exact: true },
-        ),
-        "it says exactly what is deleted",
-      ).toBeVisible();
-      for (const key of ["startAgain.untouched", "startAgain.tip"]) {
-        await expect(
-          main.getByText(reportCopy(key), { exact: true }),
-        ).toBeVisible();
-      }
-      const campaign = await main
-        .locator('input[type="hidden"][name="campaign"]')
-        .inputValue();
-      const marker = await main
-        .locator('input[type="hidden"][name="marker"]')
-        .inputValue();
-      expect(campaign, "the server's own webinar").toBe(EVENT.id);
-      expect(marker, "the period shown").toMatch(/^\d+\.\d+\.\d+\.\d+$/);
-      return { campaign, marker };
-    };
-    // The form that posts to this site's own /report/reset.
-    const resetForm = () => main.locator(`form[action="${RESET_PATH}"]`);
-    const confirmBox = () =>
-      resetForm().getByRole("checkbox", {
-        name: reportCopy("startAgain.confirm"),
-        exact: true,
-      });
-    const passwordBox = () =>
-      resetForm().getByLabel(reportCopy("startAgain.password"), {
-        exact: true,
-      });
-    const deleteButton = () =>
-      resetForm().getByRole("button", {
-        name: reportCopy("startAgain.submit"),
-        exact: true,
-      });
-    const notice = (key: string) =>
-      main.getByText(reportCopy(key), { exact: true });
-
-    const first = await readReportNumbers(page);
-    const period = await openStartAgain(first);
-    const fields = {
+    // Only the page's campaign is kept: openStartAgain reads the period's
+    // own marker, but it is never kept or sent here, so no reset below can
+    // carry it.
+    const { campaign } = await openStartAgain(await readReportNumbers(page));
+    // Every reset posted here carries an empty period's marker, never the
+    // one shown: the server refuses each before it reads the marker, and
+    // 0.0.0.0 only ever matches an empty period, so even a build that failed
+    // to refuse could not delete a row (TEST proof #30, #35).
+    const refusal = {
       password,
-      campaign: period.campaign,
-      marker: period.marker,
+      campaign,
+      marker: EMPTY_PERIOD_MARKER,
       confirm: "yes",
-    };
-    // The refusals carry an empty period's marker, never the one shown: the
-    // server refuses each before it reads the marker, and 0.0.0.0 only ever
-    // matches an empty period, so even a build that failed to refuse could
-    // not delete a row (TEST proof #30, #35).
-    const refusal = { ...fields, marker: EMPTY_PERIOD_MARKER };
-
-    /**
-     * A real reset deletes the whole period, so one is sent (the stale case,
-     * the reset itself, the repeat) only while every row of the period shown
-     * is one this run stored. The first "no" is noted, and from then on no
-     * real reset is sent.
-     */
-    let notOurs: string | null = null;
-    const periodIsOurs = (shown: ReportNumbers, marker: string): boolean => {
-      if (notOurs === null) {
-        notOurs = resetOwnershipRefusal(
-          { marker, visits: visitsByRow(shown) },
-          visitsStoredHere(),
-        );
-        if (notOurs !== null) {
-          testInfo.annotations.push({
-            type: "note",
-            description: `Real resets not sent, so nothing was deleted: ${notOurs}. A reset clears the whole period, so it is sent only when every row in it is one this run stored (this worker's count also starts again after any failed test). If the rows are left from an earlier run and nobody else uses this Preview's report, clear them with “Start again” on its /report, then run again. The refusals still ran.`,
-          });
-        }
-      }
-      return notOurs === null;
     };
 
     await test.step("without a session: refused before anything is read", async () => {
@@ -372,6 +405,18 @@ test(
     });
 
     await test.step("without the tick: the page will not send it, and the server refuses it", async () => {
+      // The page's own form carries the real marker of the period shown,
+      // and only the browser's required tick stops its button sending it.
+      // So, like every other reset here, it is made to carry an empty
+      // period's marker before anything can send it: even a build that
+      // dropped the tick and failed to refuse could not delete a row.
+      await markerField().evaluate((field, empty) => {
+        (field as HTMLInputElement).value = empty;
+      }, EMPTY_PERIOD_MARKER);
+      await expect(
+        markerField(),
+        "the page's own form now carries an empty period's marker",
+      ).toHaveValue(EMPTY_PERIOD_MARKER);
       const resets: string[] = [];
       const onRequest = (request: { method(): string; url(): string }) => {
         if (
@@ -422,9 +467,79 @@ test(
       await expect(notice("startAgainNotices.wrong")).toBeVisible();
       await expect(passwordBox()).toHaveAttribute("aria-invalid", "true");
     });
+  },
+);
 
-    const submitReset = async () => {
+test(
+  "WB-023 “start again” is safe — its clearing proof: with everything right it clears only this webinar's numbers, it refuses if anything changed since the page was opened or someone already cleared it, and it never touches Mailchimp, emails or anyone's seat (real resets only on a report store reserved for the run)",
+  {
+    tag: ["@WB-023", "@webinar-campaign", "@webinar-report", "@desktop-only"],
+    annotation: {
+      type: "note",
+      description: `TEST-DB and destructive: it really clears this webinar's numbers in the TEST store (WB-017's visits from earlier in the run included), once the Preview's store is confirmed to be the TEST project. It sends a real reset (the stale case, the clear and the repeat) only on a run whose operator reserved that store (${RESET_RESERVED_VARIABLE} set to ${EVENT.id}, “@” and the first 7 characters of the run's commit; every Preview shares the store), only while the campaign is open with counting on, and before each one only while the period's counts match what this run stored (no sign-up record, and row by row exactly the visits this worker saw stored; counts cannot tell another rehearsal's rows from this run's when they match, so ownership rests on the reservation). Otherwise it is reported skipped, so the clearing is unproven on that run, and nothing more is deleted (if it stops at the repeat's check, only the clear, of this run's counted rows, deleted anything). The clearing, and that another webinar's rows stay, are also the TEST proof (docs/test-reports/2026-12-01-w2-test-sql-proof.md, #30–35); that the reset makes no Mailchimp request is unit-proven (§10 reset ok: one store call). When this run has a test member (WB-004's), it is read back before and after the reset.`,
+    },
+  },
+  async ({ page, api, browser, target }, testInfo) => {
+    test.setTimeout(240_000);
+    requireTestDbTarget(target, "WB-023");
+    // Decision 3 (guards.ts), first, before anything is read, sent or signed
+    // in: counts alone cannot prove whose rows they are across resets, so a
+    // real reset is sent only on a report store the operator reserved for
+    // this run's commit.
+    const unreserved = resetReservationRefusal(
+      process.env[RESET_RESERVED_VARIABLE],
+      EVENT.id,
+      target.expectedSha,
+    );
+    if (unreserved !== null) {
+      test.skip(
+        true,
+        `WB-023's clearing proof is unproven on this run: ${unreserved}. No real reset was sent and nothing was deleted; WB-023's refusals ran in the test before this one. Reserve the store for one run only, and only while nobody else uses this webinar's numbers in the TEST project: every Preview shares them, and the harness cannot check that.`,
+      );
+    }
+    testInfo.annotations.push({
+      type: "note",
+      description: `${RESET_RESERVED_VARIABLE} names this webinar and this run's commit: the operator reserved its report store for this run.`,
+    });
+    // The stale case needs a visit to arrive after the page opened, and the
+    // clear needs this run's own visits: both only while the campaign is open
+    // with counting on. Checked before the sign-in, so a run that cannot
+    // prove the clearing spends no password attempt here.
+    const campaignState = await readCampaignState(api);
+    const collection = await readCollectionState(api);
+    if (campaignState.state !== "open" || collection.state !== "on") {
+      test.skip(
+        true,
+        `WB-023's clearing proof is unproven on this run: it needs an open campaign with counting on (campaign ${campaignState.state}, counting ${collection.state}), so that this run stores visits to clear and one can arrive after the page opened. No real reset was sent and nothing was deleted.`,
+      );
+    }
+    await requireReportOn(api, target, testInfo, "WB-023");
+    await openSignedInReport(page, target, "WB-023");
+    await requireTestStore(page, "WB-023");
+    const password = reportPassword(target, "WB-023");
+    const session = await sessionClient(page, target);
+    const {
+      openPeriod,
+      markerField,
+      confirmBox,
+      passwordBox,
+      deleteButton,
+      notice,
+    } = startAgainPage(page);
+
+    /**
+     * Sends the confirmation page's own reset for `period`, the period the
+     * ownership guard last passed. The form must still carry exactly that
+     * period's marker, checked before anything is ticked, typed or clicked,
+     * so nothing in between (a reload, another page) can send a period the
+     * guard never saw.
+     */
+    const submitReset = async (period: Period) => {
       expectOnTarget(page, target, "the start-again form");
+      expect(
+        await markerField().inputValue(),
+        "the form sends the period the ownership check passed",
+      ).toBe(period.marker);
       await confirmBox().check();
       await fillQuietly(passwordBox(), password, "report password");
       return submitAndFollow(page, target, RESET_PATH, () =>
@@ -432,64 +547,84 @@ test(
       );
     };
 
-    const campaignState = await readCampaignState(api);
-    const collection = await readCollectionState(api);
-    if (campaignState.state === "open" && collection.state === "on") {
-      await test.step("a page opened before a new visit: refused as stale, nothing deleted", async () => {
-        await page.goto(REPORT_PATH);
-        const shown = await readReportNumbers(page);
-        const opened = await openStartAgain(shown);
-        // A real reset, refused only because a visit arrives after the page
-        // opened: sent only for a period that is all this run's.
-        if (!periodIsOurs(shown, opened.marker)) return;
-        const visitor = await newDeviceContext(browser, target, false);
-        try {
-          await optInToCounting(visitor);
-          const tab = await visitor.newPage();
-          const answered = tab.waitForResponse(
-            (response) => isArrivalPost(response.request(), target),
-            { timeout: 30_000 },
-          );
-          await tab.goto("/conversation");
-          await expectVisitStored(await answered, "a new visit");
-        } finally {
-          await visitor.close();
-        }
-        const landed = await submitReset();
-        expect(landed, "the stale page's reset").toBe(
-          `${START_AGAIN_PATH}?m=stale`,
-        );
-        await expect(notice("startAgainNotices.stale")).toBeVisible();
-        await page.goto(REPORT_PATH);
-        expect(
-          (await readReportNumbers(page)).total.visits,
-          "nothing was deleted: the new visit is there too",
-        ).toBe(shown.total.visits + 1);
-      });
-    } else {
+    let cleared = false;
+    /**
+     * Decision 2 (guards.ts), before each real reset: a reset clears the
+     * whole period while its marker matches, so it is sent only while the
+     * period's counts match what this run stored, row by row. Counts cannot
+     * tell another rehearsal's rows from this run's when they match; the
+     * reservation vouches for that. Otherwise the test stops here and is
+     * reported skipped (unproven), never passed. The skip's reason says what
+     * was deleted: the gate's report shows only the reason for a skipped
+     * line, not its notes.
+     */
+    const requireOwnPeriod = (period: Period, next: string): void => {
+      const why = resetOwnershipRefusal(
+        { marker: period.marker, visits: visitsByRow(period.shown) },
+        visitsStoredHere(),
+      );
+      if (why === null) return;
       testInfo.annotations.push({
         type: "note",
-        description: `The “a visit arrived after the page opened” half needs an open campaign with counting on (campaign ${campaignState.state}, counting ${collection.state}); it is the TEST proof (#30–31) and unit-proven. The “someone already cleared it” half runs below.`,
+        description: `A reset clears the whole period, so it is sent only while the period's counts match what this run stored, row by row (this worker's count also starts again after any failed test); counts cannot tell another rehearsal's rows from this run's when they match, so ownership rests on the reservation. If the rows are left from an earlier run and nobody else uses this webinar's numbers in the TEST project, clear them with “Start again” on the Preview's /report, then run again at least 15 minutes later (that sign-in and reset count against the report's password window).`,
       });
-    }
+      test.skip(
+        true,
+        `WB-023's clearing proof is unproven on this run: it stopped before ${next}, because ${why}. ${cleared ? "Only this run's counted rows were cleared (by the clear; ownership rests on the reservation), and nothing more was deleted." : "Nothing was deleted."}`,
+      );
+    };
 
-    let resetDone = false;
-    await test.step("with everything right: this webinar's numbers are cleared", async () => {
+    // The stale case: a real reset, refused only because a visit arrives
+    // after the page opened.
+    const opened = await openPeriod();
+    requireOwnPeriod(opened, "the stale case");
+    await test.step("a page opened before a new visit: refused as stale, nothing deleted", async () => {
+      const visitor = await newDeviceContext(browser, target, false);
+      try {
+        await optInToCounting(visitor);
+        const tab = await visitor.newPage();
+        const answered = tab.waitForResponse(
+          (response) => isArrivalPost(response.request(), target),
+          { timeout: 30_000 },
+        );
+        await tab.goto("/conversation");
+        await expectVisitStored(await answered, "a new visit");
+      } finally {
+        await visitor.close();
+      }
+      const landed = await submitReset(opened);
+      expect(landed, "the stale page's reset").toBe(
+        `${START_AGAIN_PATH}?m=stale`,
+      );
+      await expect(notice("startAgainNotices.stale")).toBeVisible();
       await page.goto(REPORT_PATH);
-      const shown = await readReportNumbers(page);
-      const opened = await openStartAgain(shown);
-      if (!periodIsOurs(shown, opened.marker)) return;
+      expect(
+        (await readReportNumbers(page)).total.visits,
+        "nothing was deleted: the new visit is there too",
+      ).toBe(opened.shown.total.visits + 1);
+    });
+
+    // The clear: only a period whose counts match what this run stored,
+    // which includes the stale case's visit, so it is never empty: an empty
+    // period now could only mean someone else cleared it, and the guard
+    // refuses that.
+    const toClear = await openPeriod();
+    requireOwnPeriod(toClear, "the clear");
+    await test.step("with everything right: this webinar's numbers are cleared", async () => {
       const memberBefore = await runMember(target);
-      const landed = await submitReset();
-      // The period held only this run's rows, and now holds none of them.
-      if (landed === `${REPORT_PATH}?m=reset-done`) forgetVisitsStored();
+      const landed = await submitReset(toClear);
+      // The period's counts matched this run's, and it is now empty, so this
+      // worker's count starts again.
+      if (landed === `${REPORT_PATH}?m=reset-done`) {
+        forgetVisitsStored();
+        cleared = true;
+      }
       expect(landed, "where a reset lands").toBe(`${REPORT_PATH}?m=reset-done`);
-      resetDone = true;
       await expect(notice("notices.resetDone")).toBeVisible();
-      const cleared = await readReportNumbers(page);
+      const after = await readReportNumbers(page);
       for (const key of SOURCE_KEYS) {
         expect(
-          countsFor(cleared, key),
+          countsFor(after, key),
           `${rowLabel(key)} after starting again`,
         ).toEqual({
           visits: 0,
@@ -498,7 +633,7 @@ test(
           spoken: reportCopy("table.noVisits"),
         });
       }
-      expectConsistentNumbers(cleared);
+      expectConsistentNumbers(after);
       const memberAfter = await runMember(target);
       if (memberBefore) {
         expect(
@@ -512,29 +647,28 @@ test(
             "No test member of this run to read back (WB-004 did not run, or this run has no Mailchimp read-back): “never touches Mailchimp” rests on the unit suite here.",
         });
       }
-      testInfo.annotations.push({
+      // The gate's report shows a passing line's first note, so this one goes
+      // ahead of the line's own: a run that really deleted rows says so, and
+      // on whose reservation.
+      testInfo.annotations.unshift({
         type: "note",
-        description: `Cleared ${shown.total.visits} visit(s) and ${shown.total.registrations} registration(s) for ${EVENT.id} in the TEST store.`,
+        description: `A reserved run (${RESET_RESERVED_VARIABLE} named this webinar and this run's commit): cleared ${toClear.shown.total.visits} visit(s) and ${toClear.shown.total.registrations} registration(s) for ${EVENT.id} in the TEST store, matching this run's counts row by row (ownership rests on the reservation).`,
       });
     });
 
+    // The repeat re-sends the cleared page's real reset, whose period no
+    // longer exists: checked like the others first, on the period now shown.
+    requireOwnPeriod(await openPeriod(), "the repeat (the clear itself ran)");
     await test.step("the same page again (someone already cleared it): refused as stale", async () => {
-      // It re-sends the first page's real reset: only after this run cleared
-      // its own period above (otherwise the note above says why not).
-      if (!resetDone) return;
-      // The period shown before the reset no longer exists.
-      if (first.total.visits + first.total.registrations === 0) {
-        testInfo.annotations.push({
-          type: "note",
-          description:
-            "The period was empty when the first page opened (marker 0.0.0.0, which only ever matches an empty period and so can never delete a row — TEST proof #30, #35): a repeat is harmless and is not a stale case.",
-        });
-        return;
-      }
       expectSeeOther(
-        await postReportForm(session, RESET_PATH, fields),
+        await postReportForm(session, RESET_PATH, {
+          password,
+          campaign: toClear.campaign,
+          marker: toClear.marker,
+          confirm: "yes",
+        }),
         `${START_AGAIN_PATH}?m=stale`,
-        "the first page's reset, after the numbers were cleared",
+        "the cleared page's reset, sent again",
       );
       await page.goto(`${START_AGAIN_PATH}?m=stale`);
       await expect(notice("startAgainNotices.stale")).toBeVisible();
@@ -667,13 +801,22 @@ test(
       const empty = SOURCE_KEYS.filter(
         (key) => countsFor(numbers, key).visits === 0,
       );
-      testInfo.annotations.push({
-        type: "note",
-        description:
-          empty.length > 0
-            ? `“—” shown for the ${empty.length} row(s) with no visits.`
-            : "Every row had visits on this run, so no row showed “—”; the arithmetic of each row was checked.",
-      });
+      if (empty.length > 0) {
+        testInfo.annotations.push({
+          type: "note",
+          description: `“—” shown for the ${empty.length} row(s) with no visits.`,
+        });
+      } else {
+        // This run did not see "—": every row had visits (WB-017 adds one to
+        // each; within a run only WB-023's clearing proof clears them, and
+        // only on a reserved run). The gate's report shows a passing line's
+        // first note, so this one goes ahead of the line's own, where the
+        // owner reads the result.
+        testInfo.annotations.unshift({
+          type: "note",
+          description: `Every row had visits on this run, so no row showed “—”: here “—” for no visits rests on the unit suite (§10 formatConversion, §10 §11 table, §10 /report loaded). A run whose WB-023 clearing proof clears the period (it needs ${RESET_RESERVED_VARIABLE}) shows it. The arithmetic of each row was checked.`,
+        });
+      }
       const links = await readTrackedLinks(page);
       expect(
         links.map((link) => link.label),
