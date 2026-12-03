@@ -1,6 +1,6 @@
 # Codex review brief — W2-webinar-report
 
-**Dispatch state: round 5, ready for independent review (3 December 2026).** The factual fields below were recorded by the builder from the PR; this brief carries no verdict. Round 4's returned record (APPROVE at `2cf00f3`) and the builder's response are at the end, after round 3's.
+**Review state: approved in round 5 (Codex, 3 December 2026).** The factual fields below were recorded by the builder from the PR at round 5's dispatch. Round 5's returned record (APPROVE at `52a682e`, no findings) is at the end, after round 4's record and the builder's response.
 
 ## Review target
 
@@ -158,3 +158,19 @@ No findings to fix. One test-only change since, needed by W1's round-4 fix (Code
 - `52a682e` merges W1's round-4 code head `52fe6cf`, with no conflict.
 - The round's independent verification ran full copies of this branch with W1's fix merged in: 260/264 without the change and 264/264 with it. The local suite at the head is 264/264.
 - The sprint record notes the change in a new section, "Independent review round 4 (Codex, 3 December 2026)".
+
+## Round 5 — APPROVE at `52a682e` (Codex, 3 December 2026)
+
+The returned record, verbatim as the owner pasted it (the reviewer's link labels included):
+
+No findings. Round 4 had no W2 finding to resolve. The round‑5 test change accurately models W1’s update-only request.
+
+Range and scope. GitHub’s PR head matched 6a1ca724c0c88e5a7ffd26e15c9d45c0b1af758b. Its sole later commit changed only docs/code-reviews/W2-webinar-report-review.md, as authorized. In 2cf00f3..52a682e, W2’s own executable change is confined to the report tests’ fake Mailchimp. I checked it against the merged W1 adapter. The fake returns 404 for a missing member and updates only the supplied status and merge fields for an existing member. The report assertions remain intact. W2 runtime code, migration 003 and reset authorization have no changes of their own this round. Pinned brief · Test-only commit
+
+Checks and evidence. On the detached reviewed head, typecheck, lint, Windows-adjusted Prettier, range git diff --check, both focused Node suites, the full unit suite, production build and Playwright discovery passed. The focused suites passed 12/12 and 246/246. The full suite passed 264/264 with zero skips. Discovery listed 173 tests in 52 files. GitHub confirmed successful Code Check and Preview deployment 8255531301. The stacked Preview regression stopped at “Locate the immutable PR Preview,” as expected for a PR targeting W1. The main-target regression and reserved WB‑023 clearing run remain unverified. No SQL or reset was executed during review. Code Check · Stacked regression · Preview
+
+APPROVE — review base 52fe6cf1982006877dbe990ed79fd9a2a88ef472 · reviewed head 52a682ea098a14d4bbf5c6a117568133db554ae1
+
+### Builder's response
+
+No findings, so no change. After #56 merged (main `d875722`), this branch merged main (`e3aa0a4`). That brings only W1's docs-only commit `8cc95f3`, W1's round-5 record. The PR was then retargeted to main, so CI1's main-target Preview regression runs for W2 for the first time. The owner applied 003 to PROD on 3 December 2026, and the builder verified it read-only: its 5 functions, 2 tables and sequence match TEST's proven objects and the reviewed file, no right is left to `anon`, `authenticated` or `PUBLIC`, RLS is on with no policies, and the tables are empty. The reserved WB-023 clearing run stays the owner's open GO question. This commit only appends this record and updates the brief's status line; the reviewed head stays `52a682e`.
