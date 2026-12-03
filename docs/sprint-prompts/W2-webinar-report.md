@@ -250,3 +250,14 @@ Items marked "second check" are new or changed by the second independent check o
 - `pnpm exec playwright test --list`: 172 tests in 52 files (171 before); WB-017…WB-024 have 13 entries (12 before). Listed for the first version of this fix. Neither independent check nor the round-4 dry run adds or removes an e2e test (WB-023 is still two), so it was not listed again; the second check's brief and the round-4 brief did not allow it, because `playwright.config.ts` loads `.env.e2e.local`.
 
 **Not run:** `pnpm build` (no app code changed) and the Preview e2e, as in round 2.
+
+## Independent review round 4 (Codex, 3 December 2026)
+
+Codex approved PR #58 at the reviewed head `2cf00f3` with no findings (APPROVE). Both round-3 findings were confirmed fixed, under the documented requirement that the operator reserve the TEST store for one run.
+
+One test-only change since, for W1's round-4 fix (Codex W1 round 4, Blocking). That fix moves the update of a contact found by the read from Mailchimp's add-or-update PUT to the update-only PATCH, so that a contact removed after the read is never re-created without its exclusion. The report tests' own fake Mailchimp (`tests/unit/webinar-report.test.mjs`, `fakeMailchimp`) knew only PUT. Once that fix is merged in, four report tests get a 502 on a repeat sign-up: the two "§9 handler" tests ("recorded at both accepted outcomes…" and "no refusal records anything…"), "§11 data oracle end to end…" and "§11 start again end to end…".
+
+- **Change:** the fake now answers PATCH as W1's fake does: 404 "Resource Not Found" when the contact is absent; otherwise it applies `status` if sent, merges `merge_fields` and answers as its PUT does. No W2 runtime file changed. The change is committed before the merge of W1's fix, so each commit passes on its own: with W2's adapter the new branch is never reached.
+- **Proof:** the round's independent verification ran full copies of this branch's head with W1's fix merged in: 260/264 without this change (the four tests above), 264/264 with it.
+- **Checks before commit:** `node --test tests/unit/webinar-report.test.mjs` 123/123; `pnpm run test:unit` 260/260, no skips; `pnpm exec prettier --check --end-of-line auto` on the two changed files and `git diff --check` clean.
+- This is W2's only change for Codex's next round, with the merge of W1's fix.
