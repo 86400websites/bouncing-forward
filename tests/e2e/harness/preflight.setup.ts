@@ -1,3 +1,4 @@
+import { listTestWebhookEndpoints, stripeCallbackOrigin } from "./stripe";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test as setup, expect } from "@playwright/test";
@@ -310,6 +311,55 @@ setup(
       };
     }
 
+    if (process.env.CI_PREVIEW_REGRESSION === "1") {
+      expect(target.mode).toBe("preview");
+      expect(health.stripeMode, "CI_STRIPE_TEST_WIRING").toBe("test");
+      expect(
+        health.stripePriceConfigured && health.webhookSecretConfigured,
+        "CI_STRIPE_TEST_WIRING",
+      ).toBe(true);
+      expect(health.mailchimpConfigured, "CI_MAILCHIMP_WIRING").toBe(true);
+      const callback = stripeCallbackOrigin(target);
+      const delivery = await request.get(callback + "/api/health", {
+        headers: target.bypassSecret
+          ? { "x-vercel-protection-bypass": target.bypassSecret }
+          : {},
+        maxRedirects: 0,
+      });
+      expect(delivery.status(), "CI_GATE_BRANCH").toBe(200);
+      const receiver = (await delivery.json()) as Health;
+      expect(
+        receiver.environment === "preview" &&
+          receiver.branch === "claude/t1-gate-suite" &&
+          (process.env.LIVE_MAILCHIMP !== "true" ||
+            receiver.commit === target.expectedSha) &&
+          PRODUCTION_HOSTS.includes(
+            (receiver.productionUrl ?? "").toLowerCase(),
+          ) &&
+          receiver.stripeMode === "test" &&
+          receiver.webhookSecretConfigured === true &&
+          receiver.supabaseProjectRef === TEST_SUPABASE_REF &&
+          [TEST_SUPABASE_REF, "opaque"].includes(
+            receiver.privilegedSupabaseRef ?? "",
+          ),
+        "CI_GATE_BRANCH",
+      ).toBe(true);
+      const endpoints = await listTestWebhookEndpoints(target);
+      const ours = endpoints.filter(
+        (e) =>
+          e.status === "enabled" &&
+          e.pathname === "/api/stripe/webhook" &&
+          (e.enabled_events.includes("*") ||
+            e.enabled_events.includes("checkout.session.completed")) &&
+          (e.origin === callback ||
+            PRODUCTION_HOSTS.includes(new URL(e.origin).hostname) ||
+            new URL(e.origin).hostname.startsWith("bouncing-forward-")),
+      );
+      expect(
+        ours.map((e) => [e.origin, e.livemode]),
+        "CI_STRIPE_DESTINATION: Stripe TEST must deliver Bouncing Forward checkout to the existing gate branch.",
+      ).toEqual([[callback, false]]);
+    }
     writeRecord(record);
   },
 );

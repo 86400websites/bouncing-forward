@@ -77,6 +77,10 @@ _Last updated: 1 December 2026 (sprint W1 — webinar journey, in progress)._
   tests (no `test:unit` script — W1 adds it); Privacy says "We do not use an
   analytics tool" while Vercel Analytics has run sitewide since 18 Oct.
 
+## CI1 — pre-merge regression checks
+
+CI1 is proceeding in a separate worktree before the webinar merge. Code Check and a verified candidate Preview are the owner’s pre-merge checks on GitHub Free. Hosted setup, independent review, the disposable-PR proof and post-merge Morning Check are pending. See `docs/sprint-prompts/CI1-pre-merge-checks.md`.
+
 ## November content — 17 Nov (Heather)
 
 - **Stories:** 3 new cards at the top of /stories, verbatim from

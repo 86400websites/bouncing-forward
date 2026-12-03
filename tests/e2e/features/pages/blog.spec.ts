@@ -1,28 +1,34 @@
 import { test, expect } from "../../harness/fixtures";
-import { BLOG_POSTS } from "./inventory";
+import { BLOG_POSTS, UPCOMING_POSTS } from "./inventory";
 
 /** Section A — the Blog (PG-006). Read-only; both projects. */
 
 test(
-  "PG-006 each of the 8 blog posts opens with its title, previous/next links move between posts, and the index lists all 8",
+  "PG-006 published posts open, the index lists newest first, and previous/next links follow series order",
   { tag: ["@PG-006", "@pages"] },
-  async ({ page }) => {
+  async ({ page, api }) => {
     test.setTimeout(120_000);
     const titles = BLOG_POSTS.map((p) => p.title);
+    const newestFirst = [...BLOG_POSTS].reverse();
 
     await page.goto("/blog");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(
       "Honest words for the hardest seasons.",
     );
     const cards = page.getByRole("article");
-    await expect(cards).toHaveCount(8);
-    await expect(cards.getByRole("heading", { level: 2 })).toHaveText(titles);
-    for (const [i, post] of BLOG_POSTS.entries()) {
+    await expect(cards).toHaveCount(BLOG_POSTS.length);
+    await expect(cards.getByRole("heading", { level: 2 })).toHaveText(
+      [...titles].reverse(),
+    );
+    for (const [i, post] of newestFirst.entries()) {
       const link = cards.nth(i).getByRole("link", { name: "Read the post →" });
       await expect(link).toHaveAttribute("href", `/blog/${post.slug}`);
     }
 
-    await cards.first().getByRole("link", { name: "Read the post →" }).click();
+    for (const post of UPCOMING_POSTS) {
+      expect((await api.get(`/blog/${post.slug}`)).status()).toBe(404);
+    }
+    await cards.last().getByRole("link", { name: "Read the post →" }).click();
     await expect(page).toHaveURL(new RegExp(`/blog/${BLOG_POSTS[0].slug}$`));
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(titles[0]);
     const nav = () => page.getByRole("navigation", { name: "More posts" });
@@ -46,7 +52,11 @@ test(
     }
     await expect(nav().getByRole("link", { name: "Next →" })).toHaveCount(0);
     await nav().getByRole("link", { name: "← Previous" }).click();
-    await expect(page).toHaveURL(new RegExp(`/blog/${BLOG_POSTS[6].slug}$`));
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(titles[6]);
+    await expect(page).toHaveURL(
+      new RegExp(`/blog/${BLOG_POSTS[BLOG_POSTS.length - 2].slug}$`),
+    );
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+      titles[titles.length - 2],
+    );
   },
 );
