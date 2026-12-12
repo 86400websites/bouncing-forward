@@ -26,6 +26,9 @@ const nextConfig: NextConfig = {
   // Vercel bundles them with that route.
   outputFileTracingIncludes: {
     "/api/premium/download": ["./private-content/book-package/*.pdf"],
+    "/webinar/workbooks/\\[slug\\]/\\[format\\]": [
+      "./private-content/webinar/*.{html,pdf}",
+    ],
   },
   async headers() {
     return [{ source: "/(.*)", headers: securityHeaders }];
@@ -57,10 +60,12 @@ const nextConfig: NextConfig = {
       },
       { source: "/workshops", destination: "/enterprise", permanent: true },
       { source: "/enterprises", destination: "/enterprise", permanent: true },
-      // 21 Oct 2026 webinar is over (Heather, 25 Oct): hide the page by
-      // sending old ad/email links home. Temporary (307) so /webinar can be
-      // reused for the next event — delete this entry to bring it back.
-      { source: "/webinar", destination: "/", permanent: false },
+      {
+        source:
+          "/downloads/webinar/everyone-thinks-youre-fine-workbook.:ext(html|pdf)",
+        destination: "/webinar#workbook-everyone-thinks-youre-fine",
+        permanent: false,
+      },
       ...blog.map(([from, to]) => ({
         source: `/blog/${from}`,
         destination: `/blog/${to}`,

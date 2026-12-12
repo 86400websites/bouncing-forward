@@ -64,6 +64,29 @@ the brief specifies.
 
 ## Webinars — one confirmation workflow per session
 
+The confirmation workflow below is for the historical October live event.
+Recorded webinar workbooks on `/webinar` use `webinar-workbook` and a tag for
+each recording, currently `webinar-everyone-thinks-youre-fine`. The tags count
+unique audience contacts even when the same address requests access again.
+Workbook requests add new contacts as non-subscribed by default and preserve
+existing subscription statuses. Access opens on the site after a successful
+contact and tag write.
+
+Leave `WEBINAR_WORKBOOK_SINGLE_OPT_IN` off unless single opt-in is approved for
+this audience. Verify that contact creation, subscription, and the workbook
+tags will send no automated email.
+
+On the branch's protected Vercel Preview, set
+`WEBINAR_WORKBOOK_PREVIEW_MODE=mock` to simulate the workbook signup. It makes
+no Mailchimp request and labels the simulation in the browser. Without this
+setting, the Preview endpoint refuses workbook registration. Before pushing,
+confirm that other paths on this branch cannot use the shared live audience.
+Use branch-scoped Preview settings that remove live Mailchimp access or
+select an isolated test account/key and audience with no sending automations.
+Keep `BF_MANAGER_MAILCHIMP` off, use TEST Supabase credentials and sandbox
+Stripe credentials, and scope the Preview's workbook signing secret separately
+from Production.
+
 Set up once per webinar, before the registration page goes live.
 
 **What the site sends** (`/api/webinar`, configured in `src/lib/webinar.ts`):
@@ -73,8 +96,8 @@ Set up once per webinar, before the registration page goes live.
   sends) **plus exactly one session tag**, e.g. `webinar-oct21-1000`.
 - Status: subscribed. A previously unsubscribed/archived person who
   registers is restored (explicit opt-in), so the journey can reach them.
-- After `WEBINAR_ENDS_AT` the page shows "has taken place" and the API
-  stops accepting registrations.
+- After `WEBINAR_ENDS_AT` the historical live-registration API stops
+  accepting registrations.
 
 **Rules (these prevent the 21 Oct issues):**
 
@@ -142,9 +165,9 @@ From the test webinar of 4 December 2026 on, sign-ups happen at
 The full operator runbook (settings, launch order, rehearsal, the replay step,
 buyers, wrap-up, rollback and the seven-email worksheet) is
 `docs/WEBINAR-CAMPAIGN.md`; this section is the Mailchimp summary. The
-Webinars section above still describes the ended October event. Its rule 7
-link, `/webinar`, now redirects to the homepage, so do not use it for new
-invitations.
+Webinars section above still describes the ended October event. Its old
+invitation link, `/webinar`, now opens the recorded webinar library. New live
+invitations use `/conversation`.
 
 **Before launch, pause the October journeys.** "Webinar-19" and "Webinar-21"
 were still Active on 1 December 2026. Nothing can feed them any more (their

@@ -66,6 +66,7 @@ export const NAV_ITEMS: NavItem[] = [
       { href: "/compass-and-path#path", label: "The 4-Step Path" },
       { href: "/assess", label: "Where’s Here?" },
       { href: "/stories", label: "Stories" },
+      { href: "/webinar", label: "Webinars" },
       { href: "/blog", label: "Blog" },
     ],
   },
