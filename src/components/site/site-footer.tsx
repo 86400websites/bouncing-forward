@@ -1,3 +1,4 @@
+import { createLucideIcon } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { NAV_ITEMS, SITE_NAME, type NavItem } from "@/lib/site";
@@ -22,6 +23,57 @@ function isGroup(item: NavItem): item is {
 
 const flatLinks = [...NAV_ITEMS.filter(isFlat)];
 const groups = NAV_ITEMS.filter(isGroup);
+
+// Brand glyphs from the Lucide 0.468 icon set (Feather, MIT).
+const Facebook = createLucideIcon("Facebook", [
+  [
+    "path",
+    {
+      d: "M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z",
+      key: "mark",
+    },
+  ],
+]);
+const Instagram = createLucideIcon("Instagram", [
+  [
+    "rect",
+    { width: "20", height: "20", x: "2", y: "2", rx: "5", key: "frame" },
+  ],
+  [
+    "path",
+    { d: "M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z", key: "lens" },
+  ],
+  ["line", { x1: "17.5", x2: "17.51", y1: "6.5", y2: "6.5", key: "dot" }],
+]);
+const LinkedIn = createLucideIcon("LinkedIn", [
+  [
+    "path",
+    {
+      d: "M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-2-2 2 2 0 0 0-2 2v7h-4v-7a6 6 0 0 1 6-6z",
+      key: "letter-n",
+    },
+  ],
+  ["rect", { width: "4", height: "12", x: "2", y: "9", key: "letter-i" }],
+  ["circle", { cx: "4", cy: "4", r: "2", key: "dot" }],
+]);
+
+const socialLinks = [
+  {
+    name: "Facebook",
+    href: "https://www.facebook.com/profile.php?id=61594126137612",
+    Icon: Facebook,
+  },
+  {
+    name: "Instagram",
+    href: "https://www.instagram.com/86400.studio/",
+    Icon: Instagram,
+  },
+  {
+    name: "LinkedIn",
+    href: "https://www.linkedin.com/company/144532912/",
+    Icon: LinkedIn,
+  },
+];
 
 export function SiteFooter() {
   return (
@@ -59,6 +111,23 @@ export function SiteFooter() {
               &ldquo;Not going back to who you were. Going forward to who you
               are capable of becoming.&rdquo;
             </p>
+            <nav
+              aria-label="86400 social media"
+              className="mt-4 flex flex-wrap gap-2"
+            >
+              {socialLinks.map(({ name, href, Icon }) => (
+                <a
+                  key={name}
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`86400 on ${name} (opens in a new tab)`}
+                  className="text-primary-foreground/75 hover:text-brand-accent focus-visible:outline-brand-accent inline-flex size-11 items-center justify-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2"
+                >
+                  <Icon size={20} aria-hidden="true" />
+                </a>
+              ))}
+            </nav>
           </div>
 
           <nav aria-label="Menu">
