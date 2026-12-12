@@ -38,6 +38,9 @@ export async function mailchimpSubscribe(opts: {
   mergeFields?: Record<string, string>;
   tags?: string[];
   resubscribe?: boolean;
+  /** Webinar access alone records a non-marketing contact. */
+  statusIfNew?: "transactional" | "subscribed";
+  emailOnly?: boolean;
 }): Promise<SubscribeResult> {
   const apiKey = process.env.MAILCHIMP_API_KEY ?? "";
   const audienceId = process.env.MAILCHIMP_AUDIENCE_ID ?? "";
@@ -60,21 +63,28 @@ export async function mailchimpSubscribe(opts: {
   const base = `https://${server}.api.mailchimp.com/3.0/lists/${audienceId}`;
 
   try {
-    const res = await fetch(`${base}/members/${hash}`, {
-      method: "PUT",
-      headers: { Authorization: auth, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        email_address: email,
-        status_if_new: "subscribed",
-        ...(opts.resubscribe ? { status: "subscribed" } : {}),
-        merge_fields: {
-          ...(opts.firstName ? { FNAME: opts.firstName } : {}),
-          ...(opts.lastName ? { LNAME: opts.lastName } : {}),
-          ...(opts.mergeFields ?? {}),
-        },
-      }),
-      cache: "no-store",
-    });
+    const memberUrl = `${base}/members/${hash}`;
+    const res = await fetch(
+      opts.emailOnly ? `${memberUrl}?skip_merge_validation=true` : memberUrl,
+      {
+        method: "PUT",
+        headers: { Authorization: auth, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email_address: email,
+          status_if_new: opts.statusIfNew ?? "subscribed",
+          ...(opts.resubscribe ? { status: "subscribed" } : {}),
+          ...(!opts.emailOnly && {
+            merge_fields: {
+              ...(opts.firstName ? { FNAME: opts.firstName } : {}),
+              ...(opts.lastName ? { LNAME: opts.lastName } : {}),
+              ...(opts.mergeFields ?? {}),
+            },
+          }),
+        }),
+        cache: "no-store",
+        signal: opts.emailOnly ? AbortSignal.timeout(8000) : undefined,
+      },
+    );
 
     if (!res.ok) {
       const err = (await res.json().catch(() => null)) as {
@@ -132,13 +142,14 @@ export async function mailchimpSubscribe(opts: {
     // success: the webhook uses retryable failures to request Stripe delivery again.
     const tags = (opts.tags ?? []).filter(Boolean);
     if (tags.length > 0) {
-      const tagResponse = await fetch(`${base}/members/${hash}/tags`, {
+      const tagResponse = await fetch(`${memberUrl}/tags`, {
         method: "POST",
         headers: { Authorization: auth, "Content-Type": "application/json" },
         body: JSON.stringify({
           tags: tags.map((name) => ({ name, status: "active" })),
         }),
         cache: "no-store",
+        signal: opts.emailOnly ? AbortSignal.timeout(8000) : undefined,
       });
       if (!tagResponse.ok) {
         return {

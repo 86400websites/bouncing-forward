@@ -28,6 +28,7 @@ const RESOURCES_LINKS: [string, string][] = [
   ["The 4-Step Path", "/compass-and-path#path"],
   ["Where’s Here?", "/assess"],
   ["Stories", "/stories"],
+  ["Webinars", "/webinar"],
   ["Blog", "/blog"],
 ];
 const ALL_IN_LINKS: [string, string][] = [
@@ -90,7 +91,12 @@ test(
       const resources = main.getByRole("button", { name: "Resources menu" });
       await resources.hover();
       await expect(resources).toHaveAttribute("aria-expanded", "true");
-      await expect(main.getByRole("menuitem")).toHaveCount(5);
+      await expect(main.getByRole("menuitem")).toHaveCount(
+        RESOURCES_LINKS.length,
+      );
+      await expect(
+        main.getByRole("menuitem", { name: "Webinars" }),
+      ).toHaveAttribute("href", "/webinar");
       await expect(main.getByRole("menuitem").first()).toBeVisible();
     }
 

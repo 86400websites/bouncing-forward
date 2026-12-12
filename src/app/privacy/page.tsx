@@ -66,6 +66,13 @@ export default function PrivacyPage() {
           the Monthly Letter.
         </p>
         <p className={p}>
+          <strong>Recorded webinar workbooks.</strong> We use Mailchimp to
+          record your email address when you request access. A cookie keeps the
+          workbook open on this browser for 30 days. Interactive workbook
+          answers stay on your device. You can choose whether to sign up for
+          marketing emails.
+        </p>
+        <p className={p}>
           <strong>Your account.</strong> If you create an account to log in, we
           store your email address and a password. We store the password in a
           form we cannot read. We use your account to open the Book Package and

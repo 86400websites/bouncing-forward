@@ -18,6 +18,7 @@ const routes = [
   "/faq",
   "/all-in",
   "/blog",
+  "/webinar",
   "/premium",
 ];
 

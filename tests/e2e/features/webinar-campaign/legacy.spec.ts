@@ -18,22 +18,21 @@ import {
 const LEGACY_CLOSED = "This webinar has taken place. Registration is closed.";
 
 test(
-  "WB-012 the October event's old addresses keep today's behaviour: /webinar goes home with a temporary redirect, /api/webinar answers 410, and the new campaign never reuses an earlier event's tag",
+  "WB-012 /webinar opens the recorded library, the October signup stays closed, and the live campaign never reuses an earlier event's tag",
   {
     tag: ["@WB-012", "@webinar-campaign"],
     annotation: {
       type: "note",
       description:
-        'PG-004\'s "permanent redirect" proof does not apply: this redirect is deliberately temporary. Zero provider calls for /api/webinar, and no earlier tag anywhere in the new code, are proven by the unit suite ("WB-012 …"); the run\'s live member carries only the new event\'s tags (WB-009).',
+        'Zero provider calls for /api/webinar and no earlier tag in the live campaign are proven by the unit suite ("WB-012 …").',
     },
   },
   async ({ api }, testInfo) => {
-    const old = await api.get("/webinar");
-    expect(old.status(), "/webinar: a temporary redirect").toBe(307);
-    const home = new URL(old.headers()["location"] ?? "", `${api.origin}/`);
-    expect(home.origin, "/webinar stays on the site").toBe(api.origin);
-    expect(home.pathname, "/webinar sends people home").toBe("/");
-    expect(home.search).toBe("");
+    const library = await api.get("/webinar");
+    expect(library.status(), "/webinar: recorded library").toBe(200);
+    expect(await library.text()).toContain(
+      "youtube-nocookie.com/embed/38Nblo13BPw",
+    );
 
     const legacy = await api.post("/api/webinar", { data: {} });
     const body = await expectFriendlyJson(legacy, {

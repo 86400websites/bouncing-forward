@@ -49,6 +49,7 @@ export const PUBLIC_PAGES: readonly PublicPage[] = [
     h1: "Honest words for the hardest seasons.",
     title: "The Blog | Honest Words for the Hardest Seasons",
   },
+  { path: "/webinar", h1: "Webinars", title: "Webinars · Bouncing Forward" },
   {
     path: "/all-in",
     h1: "Commit to Bouncing Forward.",
@@ -146,7 +147,7 @@ export const REDIRECTS: readonly [string, string][] = [
   ],
 ];
 
-/** The 13 indexable pages the sitemap must list (plus published posts). */
+/** The indexable pages the sitemap must list (plus published posts). */
 export const SITEMAP_PAGES = [
   "/",
   "/book",
@@ -160,6 +161,7 @@ export const SITEMAP_PAGES = [
   "/faq",
   "/all-in",
   "/blog",
+  "/webinar",
   "/premium",
 ];
 

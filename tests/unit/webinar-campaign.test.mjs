@@ -3560,7 +3560,7 @@ test("the copy file mirrors copy.ts and event.ts word for word", () => {
     assert.ok(expected.has(key), `${key} exists in the code`);
 });
 
-test("WB-012 the October event is untouched and never reused", () => {
+test("WB-012 the live campaign never reuses the October registration or owns the recorded library", () => {
   const files = [
     "lib/webinar-campaign/campaign.ts",
     "lib/webinar-campaign/config.ts",
@@ -3573,12 +3573,12 @@ test("WB-012 the October event is untouched and never reused", () => {
   for (const file of files) {
     const text = readFileSync(new URL(file, SRC), "utf8");
     assert.ok(
-      !/from ["']@\/lib\/webinar["']/.test(text),
-      `${file} never imports the October module`,
+      !/from ["']@\/lib\/(?:webinar|recorded-webinars)["']/.test(text),
+      `${file} stays independent of the October module and recorded library`,
     );
   }
   const next = readFileSync(new URL("next.config.ts", ROOT), "utf8");
-  assert.match(
+  assert.doesNotMatch(
     next,
     /source: "\/webinar", destination: "\/", permanent: false/,
   );
