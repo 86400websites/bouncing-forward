@@ -161,7 +161,6 @@ export const SITEMAP_PAGES = [
   "/faq",
   "/all-in",
   "/blog",
-  "/webinar",
   "/premium",
 ];
 

@@ -208,7 +208,7 @@ test(
         "On a Preview the sitemap/robots host is whatever NEXT_PUBLIC_SITE_URL is set to (intentional difference C11); only the paths are asserted and every listed path is requested on the target origin.",
     },
   },
-  async ({ api }, testInfo) => {
+  async ({ api, target }, testInfo) => {
     const sitemap = await api.get("/sitemap.xml");
     expect(sitemap.status()).toBe(200);
     expect(sitemap.headers()["content-type"] ?? "").toMatch(/xml/);
@@ -222,6 +222,7 @@ test(
     const paths = locs.map((u) => new URL(u).pathname || "/");
     const expected = [
       ...SITEMAP_PAGES,
+      ...(target.mode === "preview" ? [] : ["/webinar"]),
       ...BLOG_POSTS.map((p) => `/blog/${p.slug}`),
     ];
     expect(

@@ -26,6 +26,10 @@ export const publishedWebinars = webinars.filter(
   (webinar) => webinar.published,
 );
 
+export function recordedWebinarsIndexable() {
+  return process.env.VERCEL_ENV !== "preview";
+}
+
 export function findPublishedWebinar(slug: string) {
   return publishedWebinars.find((webinar) => webinar.slug === slug);
 }

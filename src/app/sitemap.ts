@@ -1,6 +1,7 @@
 import type { MetadataRoute } from "next";
 import { SITE_URL } from "@/lib/site";
 import { publishedPosts } from "@/lib/blog";
+import { recordedWebinarsIndexable } from "@/lib/recorded-webinars";
 
 // Use the same publication clock and refresh interval as the blog index.
 export const revalidate = 3600;
@@ -18,13 +19,13 @@ const routes = [
   "/faq",
   "/all-in",
   "/blog",
-  "/webinar",
   "/premium",
 ];
 
 export default function sitemap(): MetadataRoute.Sitemap {
   const posts = publishedPosts().map((post) => `/blog/${post.slug}`);
-  return [...routes, ...posts].map((path) => ({
+  const webinars = recordedWebinarsIndexable() ? ["/webinar"] : [];
+  return [...routes, ...webinars, ...posts].map((path) => ({
     url: `${SITE_URL}${path}`,
     lastModified: new Date(),
   }));

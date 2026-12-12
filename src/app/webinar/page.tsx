@@ -2,7 +2,10 @@
 import { cookies } from "next/headers";
 import { VideoEmbed } from "@/components/course/video-embed";
 import { WorkbookAccessForm } from "@/components/webinar/workbook-access-form";
-import { publishedWebinars } from "@/lib/recorded-webinars";
+import {
+  publishedWebinars,
+  recordedWebinarsIndexable,
+} from "@/lib/recorded-webinars";
 import {
   hasWorkbookAccess,
   workbookCookieName,
@@ -15,17 +18,20 @@ const description =
   "Watch recorded Bouncing Forward webinars and access their companion workbooks.";
 const firstRecording = publishedWebinars[0];
 
-export const metadata: Metadata = {
-  title,
-  description,
-  alternates: { canonical: "/webinar" },
-  openGraph: {
-    title: "Webinars | Bouncing Forward",
+export function generateMetadata(): Metadata {
+  return {
+    title,
     description,
-    url: "/webinar",
-    images: [firstRecording?.shareImage ?? "/assets/book/cover-3d.jpeg"],
-  },
-};
+    alternates: { canonical: "/webinar" },
+    openGraph: {
+      title: "Webinars | Bouncing Forward",
+      description,
+      url: "/webinar",
+      images: [firstRecording?.shareImage ?? "/assets/book/cover-3d.jpeg"],
+    },
+    ...(recordedWebinarsIndexable() ? {} : { robots: { index: false } }),
+  };
+}
 
 export default async function WebinarPage() {
   const cookieStore = await cookies();
