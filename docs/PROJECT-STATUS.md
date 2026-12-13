@@ -1,8 +1,8 @@
 # Bouncing Forward — Project Status
 
-_Last updated: 13 December 2026 (W4, the owner's own webinar emails and the simple form: built and checked locally, not merged; it waits for the independent review. W1, W2 and W3 are merged and live since 3 December)._
+_Last updated: 13 December 2026 (W4, the owner's own webinar emails and the simple form: pull request #63, not merged; it waits for the independent review. W1, W2 and W3 are merged and live since 3 December)._
 
-## W4 — own webinar emails and the simple form — built, not merged (12–13 Dec)
+## W4 — own webinar emails and the simple form — PR #63, not merged (12–13 Dec)
 
 - **What the owner asked for** (in chat, 12 Dec), to run the live webinar of
   Wednesday 20 January 2027 with it:

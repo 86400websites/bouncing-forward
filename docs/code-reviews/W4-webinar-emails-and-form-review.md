@@ -1,16 +1,15 @@
 # Codex review brief — W4 — own webinar emails and the simple form
 
-**Review state: not dispatched yet.** The builder fills in the pull request, the reviewed head and the check results below when the pull request is open. The returned record is appended at the end.
+**Review state: dispatched on 13 December 2026.** The returned record is appended at the end.
 
 ## Review target
 
 Repository 86400websites/bouncing-forward. Branch claude/w4-webinar-emails-and-form into main. Sprint record docs/sprint-prompts/W4-webinar-emails-and-form.md.
 
-- **PR:** _at dispatch_
+- **PR:** [#63](https://github.com/86400websites/bouncing-forward/pull/63), one commit of code and one of documents.
 - **Review base:** `6306930b73d4346f061a7f24332d130be1ff814d` (main).
-- **Reviewed head:** _at dispatch_. This is the code head. A later commit may update only this brief, docs/PROJECT-STATUS.md and docs/ROADMAP.md; check with `git diff --stat <reviewed head>..HEAD`.
-- **Code Check and Preview regression:** _at dispatch_
-- **Preview deployment for the head:** _at dispatch_
+- **Reviewed head:** `96084607646221232276c0e7a26696b9fe98636c`. This is the code head. A later commit may update only this brief, docs/PROJECT-STATUS.md and docs/ROADMAP.md; check with `git diff --stat 9608460..HEAD`.
+- **Code Check, Preview regression and Preview deployment:** on the pull request's own head, which differs from the reviewed head in those three documents only. Read them with `gh pr checks 63`; `/api/health` on the Preview names the commit it runs.
 - **Database:** no SQL in the range. W4 uses 003 and 004 as they are on TEST and PROD.
 - **Local checks and rehearsals:** docs/test-reports/2026-12-13-w4-candidate.md.
 
