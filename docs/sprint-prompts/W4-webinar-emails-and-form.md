@@ -78,11 +78,11 @@ As W1 to W3: no live env file opened; names only. No new setting, no public env 
 ## Git action policy
 
 - Commit and Push: YES, by the owner in the session on 13 December 2026, to `claude/w4-webinar-emails-and-form` only, with a pull request into `main`.
-- Never to `main`, never merge, never force-push.
+- Never to `main`, never force-push. The merge of #63 was done in the session, on the owner's explicit word.
 
 ## Status (13 December 2026)
 
-Built and checked. The independent review's first round is worked in (below). Open: its second look, at those fixes only. The wording marked PROPOSED doesn't hold up the merge: the manager's words in `docs/content/page-copy/webinar-manager.md`, WB-003, WB-004 and WB-033…WB-037.
+Merged as `63f5e01` (#63) and live the same day. The independent review's first round is worked in; what its second look still found is accepted by the owner (both below). Still open with the owner is the wording marked PROPOSED: the manager's words in `docs/content/page-copy/webinar-manager.md`, WB-003, WB-004 and WB-033…WB-037.
 
 ## Builder's review round (12 December 2026, before the independent review)
 
@@ -140,3 +140,11 @@ Codex reviewed `9608460` and asked for changes: seven blocking findings and thre
 **Left for later, with the reviewer's agreement:** the browser's Back and Forward buttons can leave the manager without the question about unsaved changes, when the owner came to it through a link on the site. Catching that means changing how the site's router handles the browser's history, which is more than W4 needs. Until then: press **Save draft** before using Back or Forward (`docs/WEBINAR-CAMPAIGN.md`, the table of section 22.9).
 
 The owner asked for one short round: fix what was found, have only those fixes checked again, and merge.
+
+## Independent review, second look (13 December 2026)
+
+Codex looked at the fixes only, on `346d5a3`, and again asked for changes. Five of the nine are closed. For the other four it found cases that remain: two pieces of advice about emails minutes before they go out, and unusual HTML in an own email (parts that only Outlook shows, links hidden by a stylesheet, a hidden line without its closing tag). The owner was told this in plain words and decided to merge. The record, the decision and what to do until they are fixed are at the end of `docs/code-reviews/W4-webinar-emails-and-form-review.md`.
+
+## On the live site (13 December 2026)
+
+`/api/health` named `63f5e01` on production within a minute of the merge. Looked at read-only, on phone and desktop size: the page of the 20 January webinar shows the new form (first name, email address, the one sentence), without errors in the browser and without sideways scrolling. The joining link still opens the Zoom meeting, the calendar file is the one from before, and the replay page, `/report` and the rest of the site answer. Nobody was signed up and nothing was saved. Not tried: a real sign-up, and how Mailchimp stores an email's HTML. The owner's first sign-up and first Prepare will show both.

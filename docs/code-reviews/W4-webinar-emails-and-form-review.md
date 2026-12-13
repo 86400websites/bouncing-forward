@@ -1,6 +1,6 @@
 # Codex review brief — W4 — own webinar emails and the simple form
 
-**Review state (13 December 2026):** round 1 came back with REQUEST CHANGES; its record and what was done about it are at the end. Round 2 looks at those fixes only.
+**Review state (13 December 2026): closed by the owner's decision to merge.** Both rounds came back with REQUEST CHANGES. Nine of round 1's ten findings were worked on in `346d5a3`, and round 2 looked at those fixes only: five are closed, and for the other four rare cases remain. The owner was told what remains and asked for the merge. Both records, what was done and the decision are at the end.
 
 ## Review target
 
@@ -166,3 +166,111 @@ Range: `9608460..346d5a3`. The owner asked for one short round, so this is a loo
 - **The standard emails.** With a code of 3 to 30 characters and without one they must equal the ones on `6306930`, byte for byte, in the site's renderer and in the operations script.
 
 Return the same kind of record: the confirmed range, checks run, findings that a fix left open or caused, and one verdict with both SHAs.
+
+## Round 2: the returned record (13 December 2026)
+
+Word for word; only its title is left out, and its four section titles are set in bold.
+
+**Range and scope**
+
+Confirmed PR merge base `6306930b73d4346f061a7f24332d130be1ff814d` and detached code head `346d5a3edb5d21644394a1e2f84b3b370e62f16a`. The fix range `96084607646221232276c0e7a26696b9fe98636c..346d5a3edb5d21644394a1e2f84b3b370e62f16a` contains 19 changed paths, including documentation commit `4be79ea`. PR head `98e2f3ca9bb3ee7ce73a6824630bbc51076cb549` is the immediate child of the reviewed head. Its only changes are the review brief, `docs/PROJECT-STATUS.md` and `docs/ROADMAP.md`.
+
+**Round 1 dispositions**
+
+1. **Wrong audience — not fully closed.** With 06 ten minutes from sending and set to the whole audience, Schedule refused and made zero writes. Prepare and Status identified 06 for immediate unscheduling. Status gives conflicting instructions when the planned replacement time has also passed. See A.
+2. **Standard emails — closed.** I compared all seven emails directly between `6306930` and `346d5a3`, using the site and operations renderers at both commits. The full HTML, subject and preview matched in all 203 cases: no code and one valid code at every length from 3 through 30.
+3. **Moved send time — not fully closed.** At 15:10 SAST, moving 02 from 17:00 to 15:00 now tells the owner to choose a later time first. A replacement six minutes away still produces the instruction to cancel the working send. See B.
+4. **Visible required links — not fully closed.** The original empty unsubscribe anchor and empty main button are rejected. A footer hidden from Outlook or hidden by a stylesheet still passes. The change also rejects valid hidden-preheader markup. See C, D and G.
+5. **Outlook joining button — not fully closed.** Changing only the fixture’s Outlook button to `/premium` is rejected. A separate text link or a version-specific Outlook branch can still mask the wrong button. See E and F. Image buttons, the fixture’s Mailchimp conditions and an additional link hidden only on phones passed.
+6. **Mailchimp merge-field destinations — closed.** The fixture checks rejected audience fields as link and image destinations and accepted the approved Mailchimp navigation tags.
+7. **Escaped CSS resource addresses — closed.** The original escaped external-address cases were rejected in stylesheets, inline styles and Outlook conditional markup. Benign CSS escapes passed.
+8. **Preview navigation — closed.** In a local Chromium sandboxed frame, the `_self` control navigated to the test fragment. The same click on `framedEmail` output left the preview at `about:srcdoc`. Unit checks also covered image-map areas and explicit target variants.
+9. **Cleared replay URL — closed.** The Publish tests identified 05 when it was the only replay email and identified 05, 06 and 07 with an offer. Replacing one populated recording URL with another did not trigger the removal warning.
+
+Finding 10 remains deferred under the save-before-history workaround in section 22.9.
+
+**Checks and evidence**
+
+Typecheck, ESLint, Prettier `--check --end-of-line auto .`, `git diff --check 9608460..346d5a3` and the production build passed. All 480 unit tests passed, zero skipped. The template generator matched all seven templates, and `copy-file --check` matched all 98 strings. ESLint passed through the installed `node_modules/.bin` launcher after direct invocation of its JavaScript entry point failed to resolve a plugin. The tracked worktree and index were clean afterward.
+
+No requested local check was skipped. The builder reported successful Code Check `49105581901` and Preview regression `49105721922` on `98e2f3c`. I verified its code equivalence locally. GitHub and deployed Preview results were not independently accessed. Provider scenarios used in-memory fakes.
+
+**Findings**
+
+**A. Status gives opposite instructions for a wrong-audience send**
+
+- **Severity:** Blocking
+- **Location:** `src/lib/webinar-campaign/mailchimp-manager.ts:3625` and `:2783` — Check Mailchimp and Schedule.
+- **Issue:** The wrong-audience warning says to unschedule immediately. The timeline warning for the same email says to choose and publish a later time before unscheduling.
+- **Failure scenario:** At 12:56, 06 was scheduled for the whole audience at 13:00, with a planned replacement of 12:45. Status returned both instructions. Following the timeline instruction leaves the wrong-audience send active during editing. Following the immediate instruction through Prepare and Schedule left 06 in draft because 12:45 had passed.
+- **Suggested fix:** Give wrong recipients precedence in the timeline too. Tell the owner to unschedule immediately, then choose and publish a viable time if needed before preparing and scheduling.
+- **Confidence:** High. **Deferral:** No.
+
+**B. A replacement six minutes away can cost the owner the working send**
+
+- **Severity:** Blocking
+- **Location:** `src/lib/webinar-campaign/mailchimp-manager.ts:2770` and `src/lib/webinar-campaign/manager.ts:1790` — Publish, Status and rescheduling.
+- **Issue:** The advice uses the five-minute Schedule cutoff to judge whether there is time to unschedule, prepare and schedule again. Section 22.9 gives that workflow a 15-minute margin.
+- **Failure scenario:** At 12:39, moving 06 from 13:00 to 12:45 produced “unschedule” in both Publish and Status. I followed the steps against the fake and ran Schedule at 12:40. Schedule skipped 06. The original 13:00 send was gone and 06 remained a draft.
+- **Suggested fix:** For a moved, correctly addressed campaign, apply the 15-minute change margin to the replacement time before recommending cancellation. Use the same disposition in Publish, Status and the timeline. Preserve 05’s late-replay rule.
+- **Confidence:** High. **Deferral:** No.
+
+**C. Outlook can receive no unsubscribe control**
+
+- **Severity:** Blocking
+- **Location:** `src/lib/webinar-campaign/email-render.ts:1615` — own-email Save and Prepare.
+- **Issue:** The validator computes the Outlook links but checks for unsubscribe only in the ordinary HTML links.
+- **Failure scenario:** I placed the fixture’s sole unsubscribe anchor in its non-Outlook conditional markup. Both save checks passed. Classic Outlook omits that block, leaving the recipient without the control.
+- **Suggested fix:** Require a clickable unsubscribe link in both the ordinary and Outlook renderings of every Mailchimp reader branch.
+- **Confidence:** High. **Deferral:** No.
+
+**D. A stylesheet-hidden unsubscribe link passes validation**
+
+- **Severity:** Blocking
+- **Location:** `src/lib/webinar-campaign/email-render.ts:1277` — required-link visibility.
+- **Issue:** The visibility check reads inline declarations only. An unconditional stylesheet rule can hide the only unsubscribe anchor.
+- **Failure scenario:** I applied a preheader class with `display:none!important` to the fixture’s unsubscribe anchor. The validator returned zero problems. Chromium confirmed that the anchor was invisible.
+- **Suggested fix:** Account for unconditional stylesheet rules that hide a required link or its ancestor. Check responsive alternatives separately so a mobile-only hide rule does not invalidate a visible counterpart.
+- **Confidence:** High. **Deferral:** No.
+
+**E. A fallback text link can mask a wrong Outlook button**
+
+- **Severity:** Blocking
+- **Location:** `src/lib/webinar-campaign/email-render.ts:1619` — email 04 main-button validation.
+- **Issue:** The validator compares totals of links reaching the joining page. A separate correct link can satisfy the count for a misdirected VML button.
+- **Failure scenario:** I pointed 04’s Outlook “Open the page” button at `/premium` and added a smaller “Join here” fallback text link in the Outlook block. Both save checks passed. The prominent button still opens the purchase page as the webinar starts.
+- **Suggested fix:** Compare each Outlook replacement button with its ordinary HTML counterpart. A separate fallback link must not satisfy that button’s destination check.
+- **Confidence:** High. **Deferral:** No.
+
+**F. Version-specific Outlook buttons escape the destination check**
+
+- **Severity:** Blocking
+- **Location:** `src/lib/webinar-campaign/email-render.ts:1376` — Outlook conditional rendering.
+- **Issue:** The simulated Outlook rendering discards every `lt` or `lte` branch. It therefore misses buttons shown to older Outlook recipients and can also reject a correct version-bounded button.
+- **Failure scenario:** An email 04 fixture with a `/premium` button for `lt mso 16` and the correct joining button for `gte mso 16` passed both save checks. A recipient matching the first condition gets the purchase button. A correct joining button guarded by `lte mso 16` was separately rejected as missing.
+- **Suggested fix:** Check the required destinations in each reachable Outlook version branch.
+- **Confidence:** High from validator execution and branch inspection. **Deferral:** No.
+
+**G. A valid hidden preheader can prevent the owner from saving an email**
+
+- **Severity:** Should-fix
+- **Location:** `src/lib/webinar-campaign/email-render.ts:1342` — own-email upload and Save.
+- **Issue:** The hidden-element tracker waits for an explicit closing tag even where HTML implicitly closes the element.
+- **Failure scenario:** A hidden preheader paragraph immediately followed by the email’s layout table passed on `9608460`. On `346d5a3`, Save reported both the joining and unsubscribe links missing. Chromium showed both links. A hidden table cell followed by its sibling cell produced the same regression.
+- **Suggested fix:** Honor HTML’s implied paragraph and table-cell endings when tracking hidden ancestors.
+- **Confidence:** High. **Deferral:** Can be deferred if the owner accepts adding explicit `</p>` or `</td>` tags to affected imports.
+
+**REQUEST CHANGES** — PR merge base `6306930b73d4346f061a7f24332d130be1ff814d`, fix-range base `96084607646221232276c0e7a26696b9fe98636c`, reviewed head `346d5a3edb5d21644394a1e2f84b3b370e62f16a`.
+
+## Round 2: the owner's decision
+
+On 13 December 2026 the owner was told in plain words what round 2 still found, and that its verdict was "changes requested". The owner found these cases not important enough to hold up the release and asked for the merge. #63 was merged that day as `63f5e01`. So the findings below are accepted, not fixed. None of them is in the public page, the sign-up or the standard emails. Nor do C to G touch the owner's seven emails for January, which pass the checks: every button's Outlook version has the same address as the ordinary one, the unsubscribe link stands outside every condition, and nothing hidden is left open.
+
+| Finding                                                                                  | Until it is fixed                                                                               | Where the owner finds it     |
+| ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------- |
+| A. Two instructions for one wrong-audience email                                         | Unschedule it at once: the wrong people go before everything else                               | Runbook 22.9; copy guide, H  |
+| B. A new send time 6 to 15 minutes away                                                  | Choose a new time at least 30 minutes ahead                                                     | Runbook 22.6; copy guide, G  |
+| C to F. Parts of an own email that only Outlook shows, and links that a stylesheet hides | Give every button there and the unsubscribe link the same addresses as in the rest of the email | Runbook 22.12; copy guide, F |
+| G. A hidden line without its closing tag                                                 | Add `</p>` or `</td>` where the manager misses a link that is there                             | Runbook 22.12; copy guide, H |
+
+A sprint that takes them up starts from the suggested fixes above. Its tests must keep what round 2 confirmed: the standard emails byte for byte, image buttons, Mailchimp's conditions, and a second link that only phones show.
