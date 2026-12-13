@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { SECONDARY_CTA_CLASS } from "@/app/conversation/form-parts";
 import { LandingBody } from "@/app/conversation/landing-body";
 import { SITE_URL } from "@/lib/site";
+import { fill } from "@/lib/webinar-campaign/copy";
 import {
   loadPreview,
   MANAGER_PATH,
@@ -12,14 +13,15 @@ import {
   type ManagerPreview,
 } from "@/lib/webinar-campaign/manager";
 import { MANAGER_COPY } from "@/lib/webinar-campaign/manager-copy";
+import { Notice } from "../action-form";
 
 /**
  * /report/webinar/preview — the Webinar Manager's preview (W3): the saved
  * draft of the webinar `?event=` names (else the newest), as the real
  * landing page body shows it while registration is open, under a PREVIEW
- * banner; then its emails, each in a sandboxed frame (no scripts, no
- * navigation out of the frame). Private like /report: no valid session →
- * back to /report; nothing secret reaches the browser.
+ * banner; then its emails, each in a sandboxed frame (no scripts, and links
+ * that open nothing). Private like /report: no valid session → back to
+ * /report; nothing secret reaches the browser.
  *
  * Nothing here can send or count: the seat form's submit is disabled
  * (`preview`), and the arrival counter that the live page mounts is never
@@ -107,7 +109,9 @@ export default async function WebinarPreviewPage({
           >
             {MANAGER_COPY.preview.emailsHeading}
           </h2>
-          <p className={HINT}>{MANAGER_COPY.preview.emailsIntro}</p>
+          <p className={HINT}>
+            {fill(MANAGER_COPY.preview.emailsIntro, { nameTag: "*|FNAME|*" })}
+          </p>
           {preview.emailProblems.length > 0 ? (
             <ProblemList
               heading={MANAGER_COPY.preview.emailProblems}
@@ -131,10 +135,14 @@ export default async function WebinarPreviewPage({
                 <p>{email.preview}</p>
                 <p>{email.audience}</p>
                 <p>{email.sends}</p>
+                <p>{email.source}</p>
               </div>
+              {email.notes.map((note) => (
+                <Notice key={note} text={note} />
+              ))}
               <iframe
                 title={email.frameTitle}
-                srcDoc={email.html}
+                srcDoc={email.frame}
                 sandbox=""
                 loading="lazy"
                 className="border-border mt-5 h-[36rem] w-full rounded-lg border bg-white"

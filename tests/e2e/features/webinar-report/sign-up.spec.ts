@@ -1,7 +1,6 @@
 import { test, expect } from "../../harness/fixtures";
 import {
   FIRST_NAME,
-  LAST_NAME,
   LIMITER_SETTINGS,
   browserOnlyAddress,
   captureSignupBody,
@@ -49,16 +48,15 @@ import {
  */
 
 /**
- * Every field the seat form sends besides the tab's key (WB-009): W1's,
- * and W3's `webinar` (the webinar the form shows, never a tag).
+ * Every field the seat form sends besides the tab's key (WB-009): W1's
+ * without the last name and the country (W4 took them off the form), and
+ * W3's `webinar` (the webinar the form shows, never a tag).
  */
 const W1_FIELDS = [
   "bf_trap",
-  "country",
   "email",
   "first_name",
   "intent",
-  "last_name",
   "session",
   "webinar",
 ];
@@ -89,11 +87,7 @@ test(
       const capture = await captureSignupBody(page);
       await page.goto(trackedPath(trackedLink("instagram")));
       const form = seatForm(page);
-      await fillSeatForm(form, {
-        firstName: FIRST_NAME,
-        lastName: LAST_NAME,
-        email,
-      });
+      await fillSeatForm(form, { firstName: FIRST_NAME, email });
       await submitButton(form).click();
       await expect(
         form.getByText(campaignCopy("errors.network"), { exact: true }),

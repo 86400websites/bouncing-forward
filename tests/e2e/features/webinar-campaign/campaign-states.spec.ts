@@ -17,6 +17,7 @@ import {
   expectRefusal,
   field,
   fill,
+  hasCopy,
   liveSignupAddress,
   postSignup,
   providerHalfUnavailable,
@@ -346,6 +347,7 @@ test(
     );
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(headline);
     for (const key of ["page.eyebrow", "page.subheadline", "page.hostLine"]) {
+      if (!hasCopy(key)) continue;
       await expect(page.getByText(copy(key), { exact: true })).toBeVisible();
     }
     await expect(page.getByText(sessionLine(), { exact: true })).toBeVisible();
@@ -367,25 +369,25 @@ test(
       ).toHaveCount(1);
       const form = seatForm(page);
       await expect(form).toHaveCount(1);
-      await expect(
-        page.getByRole("heading", {
+      // What people get and what it covers: each section only when this
+      // webinar has points for it (W4), under its own or the usual heading.
+      for (const [list, heading, usual] of [
+        ["page.get", "page.getHeading", "landing.getHeading"],
+        ["page.cover", "page.coverHeading", "landing.coverHeading"],
+      ]) {
+        const title = page.getByRole("heading", {
           level: 2,
-          name: copy("page.getHeading"),
+          name: copy(hasCopy(heading) ? heading : usual),
           exact: true,
-        }),
-      ).toBeVisible();
-      for (const item of copyList("page.get")) {
-        await expect(page.getByText(item, { exact: true })).toBeVisible();
-      }
-      await expect(
-        page.getByRole("heading", {
-          level: 2,
-          name: copy("page.coverHeading"),
-          exact: true,
-        }),
-      ).toBeVisible();
-      for (const item of copyList("page.cover")) {
-        await expect(page.getByText(item, { exact: true })).toBeVisible();
+        });
+        if (!hasCopy(list)) {
+          await expect(title, `no ${list} section`).toHaveCount(0);
+          continue;
+        }
+        await expect(title).toBeVisible();
+        for (const item of copyList(list)) {
+          await expect(page.getByText(item, { exact: true })).toBeVisible();
+        }
       }
       await expect(
         form.getByRole("heading", {
@@ -394,27 +396,23 @@ test(
           exact: true,
         }),
       ).toBeVisible();
-      for (const key of ["page.formHelper", "seat.purpose"]) {
-        await expect(form.getByText(copy(key), { exact: true })).toBeVisible();
-      }
-      await expect(
-        form.getByText(
-          fill(copy("seat.recording"), { host: copy("page.host") }),
-          { exact: true },
-        ),
-        "the recording notice under the form",
-      ).toBeVisible();
-      for (const key of [
-        "seat.firstName",
-        "seat.lastName",
-        "seat.email",
-        "seat.country",
-      ]) {
+      // The simple form (W4): a first name, an email, one sentence about the
+      // newsletter and the button. Nothing else to fill in or read. (By role,
+      // so the hidden bot field does not count.)
+      for (const key of ["seat.firstName", "seat.email"]) {
         await expect(field(form, key)).toBeVisible();
       }
       await expect(
-        field(form, "seat.country").locator("option").first(),
-      ).toHaveText(copy("seat.countryNone"));
+        form.getByRole("textbox"),
+        "only a first name and an email to type",
+      ).toHaveCount(2);
+      await expect(form.getByRole("combobox"), "no list to pick").toHaveCount(
+        0,
+      );
+      await expect(
+        form.getByText(copy("seat.newsletter"), { exact: true }),
+        "the newsletter sentence under the form",
+      ).toBeVisible();
       await expect(
         form.getByText(copy("seat.session"), { exact: true }),
         "one session: no session choice",
@@ -422,16 +420,20 @@ test(
       await expect(
         form.getByRole("button", { name: copy("page.submit"), exact: true }),
       ).toBeVisible();
-      await expect(
-        page.getByRole("heading", {
-          level: 2,
-          name: copy("page.closingHeading"),
-          exact: true,
-        }),
-      ).toBeVisible();
-      await expect(
-        page.getByText(copy("page.closingBody"), { exact: true }),
-      ).toBeVisible();
+      if (hasCopy("page.closingHeading")) {
+        await expect(
+          page.getByRole("heading", {
+            level: 2,
+            name: copy("page.closingHeading"),
+            exact: true,
+          }),
+        ).toBeVisible();
+      }
+      if (hasCopy("page.closingBody")) {
+        await expect(
+          page.getByText(copy("page.closingBody"), { exact: true }),
+        ).toBeVisible();
+      }
       const jumps = page.getByRole("link", {
         name: copy("landing.jumpToForm"),
         exact: true,

@@ -1,6 +1,5 @@
 "use client";
 
-import { InfoIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import type {
   ActionResult,
@@ -11,9 +10,11 @@ import {
   ActionAnswer,
   ActionButton,
   IDLE,
+  Notice,
   useManagerForm,
   type ManagerAction,
 } from "./action-form";
+import { useUnsaved } from "./unsaved";
 
 /**
  * Section 5 of the Webinar Manager (W3): Mailchimp. Prepare, schedule and
@@ -21,41 +22,36 @@ import {
  * Mailchimp request runs at a time, and the latest answer — what happened,
  * step by step — shows under the buttons. The table lists each planned
  * email (subject, audience, planned time in SAST and IST); its last column
- * fills in from Mailchimp's answers.
+ * fills in from "Check Mailchimp", and empties again when another button or a
+ * publish may have changed what it says.
  *
  * Why a button can't be used here (not the live site, not published, …)
  * is said in words above the buttons, which are then disabled. The server
- * checks every one of these rules again.
+ * checks every one of these rules again, except one it can't know: prepare
+ * and schedule also wait while something typed on the page isn't saved (W4).
  */
 
 const MAILCHIMP_ANSWER_ID = "manager-mailchimp-answer";
 const TABLE_CAPTION_ID = "manager-mailchimp-caption";
 
-function Notice({ text }: { text: string }) {
-  return (
-    <p className="bg-muted mt-4 flex items-start gap-3 rounded-lg p-4 text-sm leading-relaxed font-semibold">
-      <InfoIcon
-        aria-hidden="true"
-        className="text-brand-accent-text mt-0.5 size-5 shrink-0"
-      />
-      <span>{text}</span>
-    </p>
-  );
-}
+/** Each email's state in Mailchimp, by its number. */
+type Statuses = Readonly<Record<string, string>>;
+const NOT_CHECKED: Statuses = {};
 
-/** Keeps the newest answer and every email state it carried. */
+/**
+ * Shows the newest answer, with the states it read. Only "Check Mailchimp"
+ * reads them: after any other answer the states from before may no longer be
+ * true (an email that was just unscheduled, or a request that got lost).
+ */
 function useLatest(
   state: ActionResult,
   setLatest: (state: ActionResult) => void,
-  setStatuses: (
-    update: (current: Record<string, string>) => Record<string, string>,
-  ) => void,
+  setStatuses: (statuses: Statuses) => void,
 ) {
   useEffect(() => {
     if (state === IDLE) return;
     setLatest(state);
-    const statuses = state.statuses;
-    if (statuses) setStatuses((current) => ({ ...current, ...statuses }));
+    setStatuses(state.statuses ?? NOT_CHECKED);
   }, [state, setLatest, setStatuses]);
 }
 
@@ -78,18 +74,32 @@ export function MailchimpPanel({
   const unschedule = useManagerForm(unscheduleAction);
   const check = useManagerForm(checkAction);
   const [latest, setLatest] = useState<ActionResult>(IDLE);
-  const [statuses, setStatuses] = useState<Record<string, string>>({});
+  const [statuses, setStatuses] = useState<Statuses>(NOT_CHECKED);
   const [chosen, setChosen] = useState<readonly string[]>([]);
+  // After a publish, what Mailchimp said before it was about the words
+  // published then. The answer goes before the new ones are looked at, so one
+  // that arrives together with the publish is still shown. The column goes
+  // after them: a check already running at that moment compared Mailchimp with
+  // the older words.
+  useEffect(() => setLatest(IDLE), [model.publishedAt]);
   useLatest(prepare.state, setLatest, setStatuses);
   useLatest(schedule.state, setLatest, setStatuses);
   useLatest(unschedule.state, setLatest, setStatuses);
   useLatest(check.state, setLatest, setStatuses);
+  useEffect(() => setStatuses(NOT_CHECKED), [model.publishedAt]);
+  // Emails that were just taken back are no longer chosen: a tick left on
+  // would take them back again together with the next one.
+  useEffect(() => {
+    if (unschedule.state.ok) setChosen([]);
+  }, [unschedule.state]);
 
   const running =
     prepare.pending || schedule.pending || unschedule.pending || check.pending;
-  const planBlocked = model.unavailable !== null || model.blocked !== null;
+  const unsaved = useUnsaved();
+  const notice =
+    model.unavailable ?? model.blocked ?? (unsaved ? m.unsaved : null);
+  const planBlocked = notice !== null;
   const readBlocked = model.unavailable !== null || model.readBlocked !== null;
-  const notice = model.unavailable ?? model.blocked;
   const hidden = <input type="hidden" name="event" value={model.eventId} />;
 
   return (
@@ -246,7 +256,7 @@ export function MailchimpPanel({
         </div>
       ) : null}
 
-      {model.campaignIds.length > 0 ? (
+      {model.unschedule.length > 0 ? (
         <form
           method="post"
           noValidate
@@ -265,8 +275,7 @@ export function MailchimpPanel({
               {m.unscheduleHint}
             </p>
             <div className="mt-3 grid gap-1 sm:grid-cols-2">
-              {model.campaignIds.map((id) => {
-                const row = model.rows.find((item) => item.id === id);
+              {model.unschedule.map(({ id, label }) => {
                 const inputId = `manager-unschedule-${id}`;
                 return (
                   <label
@@ -289,7 +298,7 @@ export function MailchimpPanel({
                       }
                       className="accent-brand-accent focus-visible:outline-ring size-5 shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2"
                     />
-                    <span>{row ? row.label : id}</span>
+                    <span>{label}</span>
                   </label>
                 );
               })}

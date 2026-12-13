@@ -66,7 +66,7 @@ export type CampaignDefinition = {
    * deadline setting is present, so a placeholder can never reach a visitor.
    */
   readonly offerWordsReady: boolean;
-  /** Options for the optional country field on the form. */
+  /** Countries a sign-up may name: only a page opened before W4 sends one. */
   readonly countries: readonly string[];
 };
 

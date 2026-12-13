@@ -118,7 +118,18 @@ export function parseAllowedHttpsUrl(
   return allowed ? url.toString() : null;
 }
 
-export const OFFER_CODE_PATTERN = /^[A-Za-z0-9]{3,30}$/;
+/** The promo code's longest form (the manager's form shows it too). */
+export const OFFER_CODE_MAX = 50;
+/**
+ * A promo code as Stripe takes it (W4): letters, digits and dashes, with at
+ * least one letter or digit, such as BF-Webinar. Stripe's own rule for a
+ * promotion code: "Valid characters are lower case letters (a-z), upper case
+ * letters (A-Z), digits (0-9), and dashes (-)." Stripe takes up to 500
+ * characters; the shorter limit here only keeps the code readable on the
+ * replay page and in the emails
+ * (https://docs.stripe.com/api/promotion_codes/create, read 12 Dec 2026).
+ */
+export const OFFER_CODE_PATTERN = /^(?=.*[A-Za-z0-9])[A-Za-z0-9-]{1,50}$/;
 const SESSION_ID_PATTERN = /^[a-z0-9]{1,16}$/;
 const TAG_PATTERN = /^[a-z0-9][a-z0-9-]{0,99}$/;
 
@@ -322,7 +333,9 @@ export function readCampaignConfig(
       );
     }
     if (offerCodeRaw && !OFFER_CODE_PATTERN.test(offerCodeRaw)) {
-      problems.push(`${SETTINGS.offerCode}: must be 3–30 letters or digits`);
+      problems.push(
+        `${SETTINGS.offerCode}: must be letters, digits or dashes, at most ${OFFER_CODE_MAX}`,
+      );
     }
     if (endsAt) offer = { endsAt, code: offerCodeRaw || null };
   } else if (offerCodeRaw) {

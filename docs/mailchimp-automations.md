@@ -131,9 +131,9 @@ Set up once per webinar, before the registration page goes live.
 
 - `FNAME` — set **Default merge tag value** to `friend` so a missing
   name reads "Hi friend," instead of "Hi ,".
-- `COUNTRY` — add a **Text** field with merge tag `COUNTRY`. If it is
-  missing, the site retries without it (registration still succeeds,
-  country is not stored).
+- `COUNTRY` — no longer needed: the webinar form stopped asking for it on
+  12 December 2026 (W4). An existing field can stay. Without one, the site
+  saves a sign-up that still carries a country without it.
 
 **Before going live — test with a brand-new address per session**
 (e.g. `name+wb1@gmail.com`; a re-used address already has the tag, so
@@ -168,6 +168,13 @@ buyers, wrap-up, rollback and the seven-email worksheet) is
 Webinars section above still describes the ended October event. Its old
 invitation link, `/webinar`, now opens the recorded webinar library. New live
 invitations use `/conversation`.
+
+**The live site runs in manager mode** (since 3 December 2026): the Webinar
+Manager at `/report/webinar` prepares and schedules emails 02 to 07, with the
+same tags, segments and times as below, and offers email 01’s HTML to
+download (the runbook, section 22). Where this section names
+`scripts/webinar-campaign.mjs`, it describes the backup path. The journey for
+email 01, the tags and the broad-send rule apply to both.
 
 **Before launch, pause the October journeys.** "Webinar-19" and "Webinar-21"
 were still Active on 1 December 2026. Nothing can feed them any more (their
@@ -222,8 +229,8 @@ SAST, and `node scripts/webinar-campaign.mjs plan` prints them.
   replay works.
 - **06 Your questions answered** → registered non-buyers: four calendar days
   after, 09:00. Only with an offer.
-- **07 Last day** → registered non-buyers: the offer's last day, 09:00,
-  before the offer ends. Only with an offer.
+- **07 Last day** → registered non-buyers: the last 09:00 before the offer
+  ends. Only with an offer.
 
 With several sessions, 02–04 go out per session, each to that session's own
 saved segment, `<event ID>: registered (<session>)`. Each draft holds
@@ -274,9 +281,8 @@ points to `www.bouncing-forward.com`, apart from Mailchimp's own
   on to Zoom, and to the replay page from two hours after the end), never the
   Zoom address itself.
 - Rule 7: invitations link to `https://www.bouncing-forward.com/conversation`.
-- Rules 1, 2, 4 and 5, the audience fields (`FNAME` default "friend", the
-  `COUNTRY` text field) and the test with a brand-new address per journey
-  still apply.
+- Rules 1, 2, 4 and 5, the audience field default (`FNAME` "friend") and the
+  test with a brand-new address per journey still apply.
 
 **Broad sends: an owner decision, and a launch gate (G2).** _Do broad sends
 exclude `webinar` permanently or only while an event is open?_ Rule 6 above

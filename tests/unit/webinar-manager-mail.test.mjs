@@ -18,6 +18,7 @@ import ts from "typescript";
 
 import * as gen from "../../scripts/generate-email-templates.mjs";
 import * as ops from "../../scripts/webinar-campaign.mjs";
+import { OWN_EMAIL_MAIN, ownEmailHtml } from "./own-email-fixture.mjs";
 
 // W3 Webinar Manager — the emails and Mailchimp (SPEC-W3 §3d and §3e), with
 // fakes only: email-templates.ts against the template files and the
@@ -173,7 +174,6 @@ const FIXTURE_PAGE = Object.freeze({
     "One small step for the week ahead.",
   ]),
   formHeading: "Save your free seat",
-  formHelper: "It takes 20 seconds.",
   submit: "Save my free seat",
   closingHeading: "Ready when you are.",
   closingBody: "One hour. Camera off if you like.",
@@ -554,6 +554,83 @@ test(
   },
 );
 
+test("W4 the standard emails are the live version's, byte for byte, with any code it took and without one: campaigns prepared before the update stay current. A longer code may break, in both renderers", async () => {
+  // The start of the SHA-256 of [subject, preview, html], made with the code
+  // before W4 (commit 6306930). One that changes here makes Schedule refuse
+  // every campaign prepared before the change: change it only on purpose.
+  const always = {
+    "01": "7b1f93ff1fb8309a",
+    "02": "c38ef30454bcdc07",
+    "03": "3515f5ee70d40807",
+    "04": "2fa90aac03192f0a",
+  };
+  const made = (code) =>
+    render.renderEmails(
+      MC_EVENT,
+      { ...LIVE, ...(code ? { BF_WEBINAR_OFFER_CODE: code } : {}) },
+      NOW,
+    );
+  for (const [code, rest] of [
+    [
+      "",
+      {
+        "05": "b1b30203b482b365",
+        "06": "d6f03442800d84da",
+        "07": "3132260dcca750df",
+      },
+    ],
+    [
+      OFFER_CODE,
+      {
+        "05": "00a61d48cba8c124",
+        "06": "c6e8bd5c625214bf",
+        "07": "0a0d0bf9f87f2d2d",
+      },
+    ],
+    [
+      "A".repeat(30),
+      {
+        "05": "a4a313d4a3fd00c8",
+        "06": "80114869c16b2714",
+        "07": "4ff4deeb095f75ad",
+      },
+    ],
+  ]) {
+    const { ok, emails } = made(code);
+    assert.equal(ok, true);
+    assert.deepEqual(
+      Object.fromEntries(
+        emails.map(({ id, subject, preview, html }) => [
+          id,
+          createHash("sha256")
+            .update(JSON.stringify([subject, preview, html]))
+            .digest("hex")
+            .slice(0, 16),
+        ]),
+      ),
+      { ...always, ...rest },
+      `with the code "${code}"`,
+    );
+  }
+  const long = `BF-${"W".repeat(28)}`;
+  for (const code of [long, "BF-Webinar"]) {
+    const shown = made(code).emails.filter(({ html }) => html.includes(code));
+    assert.deepEqual(
+      shown.map(({ id }) => id),
+      ["05", "06", "07"],
+    );
+    for (const { id, html } of shown) {
+      const broken = `<span style="display:inline-block;word-break:break-all;">${code}</span></strong>`;
+      assert.equal(html.includes(broken), code === long, id);
+      assert.equal(html.includes(`;">${code}</strong>`), code !== long, id);
+    }
+    await assertParity(MC_EVENT, {
+      ...EVENT_SETTINGS,
+      BF_WEBINAR_OFFER_CODE: code,
+    });
+  }
+});
+
 test(
   "§3d renderEmails = the ops tool's emails mode for the committed event without an offer (replay set): 01–05 identical, 05 not held",
   { skip: committedSkip(false) },
@@ -645,6 +722,28 @@ test("§3d renderEmails = the ops tool for a fixture event with other words, dat
     render.renderEmails(OTHER_EVENT, OTHER_SETTINGS, PARITY_NOW),
     "the words do not depend on the clock",
   );
+});
+
+test("W4 renderEmails = the ops tool for an event without a subheadline: 02 drops the line under its headline, and nothing else changes", async () => {
+  const bare = {
+    ...OTHER_EVENT,
+    page: { ...OTHER_EVENT.page, subheadline: "" },
+  };
+  const full = await assertParity(OTHER_EVENT, OTHER_SETTINGS);
+  const byId = await assertParity(bare, OTHER_SETTINGS);
+  assert.deepEqual(Object.keys(byId), EMAIL_IDS);
+  const LINE = /\s*<p style="margin:10px 0 0;[^>]*>[^<]*<\/p>/;
+  assert.ok(LINE.exec(full["02"].html)?.[0].includes("Ninety minutes on"));
+  assert.doesNotMatch(byId["02"].html, LINE);
+  assert.doesNotMatch(byId["02"].html, /<p\b[^>]*>\s*<\/p>/, "no empty line");
+  const squeeze = (html) => html.replace(/\s+/g, " ");
+  assert.equal(
+    squeeze(byId["02"].html),
+    squeeze(full["02"].html.replace(LINE, "")),
+  );
+  for (const id of EMAIL_IDS.filter((one) => one !== "02")) {
+    assert.deepEqual(byId[id], full[id], `${id}: unchanged`);
+  }
 });
 
 // ── renderEmails refusals ──────────────────────────────────────────────────
@@ -1552,6 +1651,13 @@ async function preparedFake({
 }
 
 /** The fake's campaign id for each email (null when absent). */
+/**
+ * A rendered email as it is sent, apart from the fingerprint: without
+ * Mailchimp's editing marks (W4). The templates and the fixture carry only
+ * mc:edit, always in double quotes, so this needs none of the module's care.
+ */
+const withoutMarks = (html) => html.replace(/ mc:edit="[^"]*"/g, "");
+
 const campaignIds = (fake) =>
   Object.fromEntries(IDS.map((id) => [id, fake.titled(id)[0]?.id ?? null]));
 
@@ -1733,16 +1839,20 @@ test("§3e prepare from an empty audience: exactly the two tags, the two segment
     );
     assert.deepEqual(Object.keys(content.body), ["html"], id);
     assert.equal(content.body.html, mm.campaignHtml(emails[id].html), id);
-    // The content is the rendered email plus one comment line, its SHA-256,
-    // just before </body> (the Manager's content check).
+    // The content is the rendered email, without Mailchimp's editing marks
+    // (W4), plus one comment line, its SHA-256, just before </body> (the
+    // Manager's content check).
+    const sent = withoutMarks(emails[id].html);
+    assert.notEqual(sent, emails[id].html, `${id}: the template has marks`);
     const mark = `<!-- bf-webinar-manager content ${sha256(emails[id].html)} -->\n`;
     assert.equal(content.body.html.split(mark).length, 2, id);
     assert.equal(
       content.body.html.indexOf(mark),
-      emails[id].html.lastIndexOf("</body>"),
+      sent.lastIndexOf("</body>"),
       id,
     );
-    assert.equal(content.body.html.replace(mark, ""), emails[id].html, id);
+    assert.equal(content.body.html.replace(mark, ""), sent, id);
+    assert.doesNotMatch(content.body.html, /\bmc:edit\b/, id);
     assert.equal(campaign.status, "save", id);
     assert.equal(campaign.html, content.body.html, id);
   }
@@ -3857,7 +3967,7 @@ test("§3e schedule's window and deadline rules hold at their exact edges", asyn
 });
 
 test("§3e schedule refuses 06 and 07 after the offer deadline, or out of order", async () => {
-  // The offer ends at 08:00 on its last day: 07 would go at 09:00.
+  // The offer ends at 08:00 on its last day, and 07 is set for 09:00.
   const morning = {
     ...LIVE_REPLAY,
     BF_WEBINAR_OFFER_ENDS_AT: "2026-12-09T08:00:00+02:00",
@@ -3868,6 +3978,7 @@ test("§3e schedule refuses 06 and 07 after the offer deadline, or out of order"
     NOW,
     /07 Last day: it must go out before the offer ends \(Wednesday 9 December 2026 08:00 SAST .*\), not Wednesday 9 December 2026 09:00 SAST/,
     "07 after the deadline",
+    { email07At: "2026-12-09T09:00" },
   );
   // The offer ends on Monday: 06 (Tuesday) is too late, and 07 (Monday)
   // would go before it.
@@ -3900,6 +4011,17 @@ test("§3e schedule refuses 06 and 07 after the offer deadline, or out of order"
     levels(order, "problem").join("\n"),
     /06 Your questions answered: 06 Your questions answered \(Tuesday 8 December 2026 09:00 SAST .*\) would not go after 05 Replay and offer \(Wednesday 9 December 2026 08:00 SAST .*\): keep the order/,
   );
+});
+
+test("W4 an offer that ends in the early hours: 07 goes at 09:00 on the day before", async () => {
+  const earlyHours = {
+    ...LIVE_REPLAY,
+    BF_WEBINAR_OFFER_ENDS_AT: "2026-12-10T01:59:00+02:00",
+  };
+  const fake = await preparedFake({ settings: earlyHours });
+  const report = await mm.schedule(MC_EVENT, earlyHours, deps(fake), NOW);
+  assert.equal(report.outcome, "done", allText(report));
+  assert.equal(fake.titled("07")[0].sendTime, "2026-12-09T07:00:00+00:00");
 });
 
 test("§3e schedule: a campaign still scheduled for a time that has passed is refused", async () => {
@@ -4116,6 +4238,347 @@ test("§3e status: one row per email with its subject, audience, planned time (t
   );
 });
 
+test("W4 status says what every draft waits for, and warns once nothing holds it or its time has passed", async () => {
+  const fake = await preparedFake();
+  const linesAt = async (now, settings) => {
+    const { report, writes } = await runOp(fake, () =>
+      mm.status(MC_EVENT, settings, deps(fake, { now: () => at(now) })),
+    );
+    assert.equal(report.outcome, "done", allText(report));
+    assert.equal(writes.length, 0);
+    assert.deepEqual(levels(report, "problem"), []);
+    const drafts = (level) =>
+      levels(report, level).filter((line) =>
+        /wait|not scheduled|schedule the emails/.test(line),
+      );
+    return { info: drafts("info"), warn: drafts("warn") };
+  };
+  const time = {
+    "02": "Thursday 3 December 2026 08:00 SAST (11:30 IST)",
+    "03": "Friday 4 December 2026 07:00 SAST (10:30 IST)",
+    "04": "Friday 4 December 2026 08:00 SAST (11:30 IST)",
+    "05": "Saturday 5 December 2026 09:00 SAST (12:30 IST)",
+    "06": "Tuesday 8 December 2026 09:00 SAST (12:30 IST)",
+    "07": "Wednesday 9 December 2026 09:00 SAST (12:30 IST)",
+  };
+  const name = {
+    "02": "02 See you tomorrow",
+    "03": "03 Starting in one hour",
+    "04": "04 We’re live",
+    "05": "05 Replay and offer",
+    "06": "06 Your questions answered",
+    "07": "07 Last day",
+  };
+  const notYet = (id) =>
+    `${name[id]}: not scheduled, so it would not go out: schedule the emails (planned for ${time[id]})`;
+  const waits = (id) =>
+    `${name[id]}: it waits for 05 to be scheduled (planned for ${time[id]})`;
+  const missed = (id) =>
+    `${name[id]}: not scheduled, and its time (${time[id]}) has passed or is less than 5 minutes away, so it will not go out`;
+  // Prepared, not scheduled yet, no replay link.
+  assert.deepEqual(await linesAt("2026-12-01T08:00:00Z", LIVE), {
+    warn: ["02", "03", "04"].map(notYet),
+    info: [
+      `${name["05"]}: it waits for the replay link (planned for ${time["05"]}): save the link in Details, publish, then schedule the emails again`,
+      ...["06", "07"].map(waits),
+    ],
+  });
+  // After the webinar: the replay link is saved, and nobody scheduled 05.
+  assert.deepEqual(await linesAt("2026-12-04T10:00:00Z", LIVE_REPLAY), {
+    warn: [...["02", "03", "04"].map(missed), notYet("05")],
+    info: ["06", "07"].map(waits),
+  });
+  // Sunday: 05's time has passed, with and without the link.
+  assert.deepEqual(
+    (await linesAt("2026-12-06T10:00:00Z", LIVE_REPLAY)).warn.at(-1),
+    `${name["05"]}: its planned time (${time["05"]}) has passed: schedule the emails now, and it goes at the first quarter hour at least 15 minutes later`,
+  );
+  assert.deepEqual(
+    (await linesAt("2026-12-06T10:00:00Z", LIVE)).warn.at(-1),
+    `${name["05"]}: its planned time has passed, and it still waits for the replay link (planned for ${time["05"]}): save the link in Details, publish, then schedule the emails again`,
+  );
+});
+
+test("W4 an email changed after it was scheduled: status says how to send the new words, and that nothing can change one that has gone", async () => {
+  const fake = await preparedFake();
+  await mm.schedule(MC_EVENT, LIVE, deps(fake), NOW);
+  fake.base.markSent(fake.titled("02")[0].id);
+  // The owner publishes their own 02, 03 and 04 afterwards.
+  const ownEmails = Object.fromEntries(
+    ["02", "03", "04"].map((id) => [
+      id,
+      { subject: "", html: ownEmailHtml(id) },
+    ]),
+  );
+  const status = async (now = NOW) =>
+    (
+      await runOp(fake, () =>
+        mm.status(MC_EVENT, LIVE, deps(fake, { ownEmails, now: () => now })),
+      )
+    ).report;
+  const report = await status();
+  assert.deepEqual(
+    report.emails.slice(0, 3).map((row) => [row.status, row.upToDate]),
+    [
+      ["sent", false],
+      ["schedule", false],
+      ["schedule", false],
+    ],
+  );
+  const older = levels(report, "warn").filter((line) =>
+    line.includes("older words"),
+  );
+  assert.equal(older.length, 3, allText(report));
+  assert.match(
+    older[0],
+    /^02 See you tomorrow: already sent .* with older words or settings; nothing can change it now$/,
+  );
+  for (const [index, name] of [
+    [1, "03 Starting in one hour"],
+    [2, "04 We’re live"],
+  ]) {
+    assert.match(
+      older[index],
+      new RegExp(
+        `^${name}: scheduled for .* with older words or settings: unschedule it, prepare again, then schedule$`,
+      ),
+    );
+  }
+  // That path works: unschedule, prepare, schedule.
+  await mm.unschedule(MC_EVENT, LIVE, deps(fake, { ownEmails }), ["03", "04"]);
+  await mm.prepare(MC_EVENT, LIVE, deps(fake, { ownEmails }));
+  await mm.schedule(MC_EVENT, LIVE, deps(fake, { ownEmails }), NOW);
+  assert.deepEqual(
+    (await status()).emails
+      .slice(1, 3)
+      .map((row) => [row.status, row.upToDate]),
+    [
+      ["schedule", true],
+      ["schedule", true],
+    ],
+  );
+  // 04 changed again, at the minute it goes out: too late for that advice.
+  const last = { ...ownEmails, "04": { subject: "New subject", html: "" } };
+  const goingOut = await runOp(fake, () =>
+    mm.status(
+      MC_EVENT,
+      LIVE,
+      deps(fake, {
+        ownEmails: last,
+        now: () => at("2026-12-04T06:01:00Z"),
+      }),
+    ),
+  );
+  assert.ok(
+    levels(goingOut.report, "warn").some((line) =>
+      /^04 We’re live: .* with older words or settings; nothing can change it now$/.test(
+        line,
+      ),
+    ),
+    allText(goingOut.report),
+  );
+});
+
+test("W4 changeInTime: new words are advised only for an email that goes out, or is now planned, at least 15 minutes from now; email 05 can always get them, since it still goes after its time", () => {
+  const now = at("2026-12-04T04:45:00Z");
+  const after = (ms) => new Date(now.getTime() + ms);
+  const lead = 15 * 60_000;
+  assert.equal(mm.CHANGE_LEAD_MS, lead);
+  for (const id of ["02", "03", "04", "06", "07"]) {
+    for (const [ms, expected] of [
+      [lead + 1, true],
+      [lead, true],
+      [lead - 1, false],
+      [0, false],
+      [-1, false],
+      [-86_400_000, false],
+    ]) {
+      for (const [sendAt, plannedAt] of [
+        [after(ms), after(ms)],
+        [after(ms), null],
+        [null, after(ms)],
+        // Moved: one of the two times is too close, or past, already.
+        [after(ms), after(lead - 1)],
+        [after(-1), after(ms)],
+      ]) {
+        assert.equal(
+          mm.changeInTime(id, sendAt, plannedAt, now),
+          expected,
+          `${id} ${ms}: ${sendAt} and ${plannedAt}`,
+        );
+      }
+    }
+    assert.equal(mm.changeInTime(id, null, null, now), false);
+  }
+  for (const ms of [lead, lead - 1, 0, -86_400_000]) {
+    assert.equal(
+      mm.changeInTime("05", after(ms), after(ms), now),
+      true,
+      `05 ${ms}`,
+    );
+  }
+});
+
+test("W4 an email changed minutes before it goes out: prepare, schedule and status say it is too late, never to unschedule it (nobody would get it then); the moment it is due it counts as going out; email 05 can still be changed", async () => {
+  const fake = await preparedFake();
+  const first = await mm.schedule(MC_EVENT, LIVE_REPLAY, deps(fake), NOW);
+  assert.equal(first.outcome, "done", allText(first));
+  fake.base.markSent(fake.titled("02")[0].id);
+  // 03 goes on Friday 4 December at 07:00 SAST, 04 at 08:00, 05 on Saturday
+  // at 09:00. The owner publishes new subjects for all three.
+  const ownEmails = Object.fromEntries(
+    ["03", "04", "05"].map((id) => [id, { subject: `New ${id}`, html: "" }]),
+  );
+  const change = "unschedule it, prepare again, then schedule";
+  const tooLate = "too late to change it in time, so leave it as it is";
+  // While 04 or 05 could still get the new words, nothing is scheduled.
+  const runAt = async (time, outcome = "refused") => {
+    const now = () => at(time);
+    const run = deps(fake, { ownEmails, now });
+    const lines = (report, level, id) =>
+      levels(report, level).filter(
+        (line) => line.startsWith(`${id} `) && line.includes("older words"),
+      );
+    const prepared = await runOp(fake, () =>
+      mm.prepare(MC_EVENT, LIVE_REPLAY, run),
+    );
+    const scheduled = await runOp(fake, () =>
+      mm.schedule(MC_EVENT, LIVE_REPLAY, run, at(time)),
+    );
+    const status = await runOp(fake, () =>
+      mm.status(MC_EVENT, LIVE_REPLAY, run),
+    );
+    for (const { writes } of [prepared, scheduled, status]) {
+      assert.equal(writes.length, 0, time);
+    }
+    assert.equal(scheduled.report.outcome, outcome, time);
+    return (id) => ({
+      prepare: lines(prepared.report, "warn", id).map((line) =>
+        line.replace(/^.*?: it carries older words or settings: /, ""),
+      ),
+      schedule: ["problem", "warn"].flatMap((level) =>
+        lines(scheduled.report, level, id).map(
+          (line) =>
+            `${level}: ${line.replace(/^.*? with older words or settings: /, "")}`,
+        ),
+      ),
+      status: lines(status.report, "warn", id).map((line) =>
+        line.replace(/^.*? with older words or settings[:;] /, ""),
+      ),
+      row: status.report.emails.find((row) => row.id === id).status,
+    });
+  };
+  const inTime = {
+    prepare: [`to change it, ${change}`],
+    schedule: [`problem: ${change}`],
+    status: [change],
+    row: "schedule",
+  };
+  const late = {
+    prepare: [tooLate],
+    schedule: [`warn: ${tooLate}`],
+    status: [tooLate],
+    row: "schedule",
+  };
+  const goingOut = {
+    ...late,
+    status: ["nothing can change it now"],
+    row: "sending",
+  };
+
+  const quarterTo = await runAt("2026-12-04T04:45:00Z");
+  assert.deepEqual(["03", "04", "05"].map(quarterTo), [inTime, inTime, inTime]);
+  const later = await runAt("2026-12-04T04:45:01Z");
+  assert.deepEqual(["03", "04", "05"].map(later), [late, inTime, inTime]);
+  const due = await runAt("2026-12-04T05:00:00Z");
+  assert.deepEqual(["03", "04", "05"].map(due), [goingOut, inTime, inTime]);
+
+  // 05 minutes before its time: taken back now, it still goes, a bit later.
+  for (const id of ["03", "04"]) fake.base.markSent(fake.titled(id)[0].id);
+  const saturday = "2026-12-05T06:55:00Z";
+  assert.deepEqual((await runAt(saturday))("05"), inTime);
+  // From its own minute on it is going out, and is left alone like the rest.
+  const sending = await runAt("2026-12-05T07:00:00Z", "done");
+  assert.deepEqual(sending("05"), goingOut);
+  const run = deps(fake, { ownEmails, now: () => at(saturday) });
+  await mm.unschedule(MC_EVENT, LIVE_REPLAY, run, ["05"]);
+  await mm.prepare(MC_EVENT, LIVE_REPLAY, run);
+  const again = await mm.schedule(MC_EVENT, LIVE_REPLAY, run, at(saturday));
+  assert.equal(again.outcome, "done", allText(again));
+  assert.equal(fake.titled("05")[0].sendTime, "2026-12-05T07:15:00+00:00");
+  assert.equal(fake.titled("05")[0].settings.subject_line, "New 05");
+});
+
+test("W4 one email past changing doesn't hold the others back: 03 goes out in 7 minutes with the old words, and 04, taken back and prepared again, is scheduled with the new ones", async () => {
+  const fake = await preparedFake();
+  const first = await mm.schedule(MC_EVENT, LIVE, deps(fake), NOW);
+  assert.equal(first.outcome, "done", allText(first));
+  fake.base.markSent(fake.titled("02")[0].id);
+  const ids = campaignIds(fake);
+  const ownEmails = {
+    "03": { subject: "New 03", html: "" },
+    "04": { subject: "New 04", html: "" },
+  };
+  // 03 goes at 07:00 SAST and 04 at 08:00; it is 06:53.
+  const moment = at("2026-12-04T04:53:00Z");
+  const run = deps(fake, { ownEmails, now: () => moment });
+  await mm.unschedule(MC_EVENT, LIVE, run, ["04"]);
+  const prepared = await mm.prepare(MC_EVENT, LIVE, run);
+  assert.equal(prepared.outcome, "done", allText(prepared));
+  const { report, writes } = await runOp(fake, () =>
+    mm.schedule(MC_EVENT, LIVE, run, moment),
+  );
+  assert.equal(report.outcome, "done", allText(report));
+  assert.deepEqual(
+    writes.map((write) => write.path),
+    [`/campaigns/${ids["04"]}/actions/schedule`],
+  );
+  assert.deepEqual(levels(report, "problem"), []);
+  assert.deepEqual(levels(report, "warn"), [
+    '03 Starting in one hour: "webinar-2026-12-04 · 03 · Starting in one hour" is scheduled for Friday 4 December 2026 07:00 SAST (10:30 IST) with older words or settings: too late to change it in time, so leave it as it is',
+  ]);
+  const [three, four] = ["03", "04"].map((id) => fake.titled(id)[0]);
+  assert.notEqual(three.settings.subject_line, "New 03");
+  assert.equal(three.status, "schedule");
+  assert.equal(four.settings.subject_line, "New 04");
+  assert.equal(four.sendTime, "2026-12-04T06:00:00+00:00");
+});
+
+test("W4 status when the emails can't be made: it says why and what Mailchimp holds, and never that there is no offer (nobody should take 02 to 04 back for that)", async () => {
+  const fake = await preparedFake();
+  const first = await mm.schedule(MC_EVENT, LIVE_REPLAY, deps(fake), NOW);
+  assert.equal(first.outcome, "done", allText(first));
+  // An email the owner wrote that no longer passes the checks.
+  const ownEmails = {
+    "04": { subject: "", html: ownEmailHtml("04").replace("*|UNSUB|*", SITE) },
+  };
+  const { report, writes } = await runOp(fake, () =>
+    mm.status(MC_EVENT, LIVE_REPLAY, deps(fake, { ownEmails })),
+  );
+  assert.equal(writes.length, 0);
+  assert.deepEqual(levels(report, "problem"), []);
+  assert.deepEqual(levels(report, "warn"), [
+    `the emails cannot be made: 04: ${OWN_EMAIL_TEXT.noUnsubscribe}`,
+  ]);
+  assert.deepEqual(
+    levels(report, "info").map((line) => line.replace(/^(\d\d) .*?: /, "$1: ")),
+    [
+      "02: scheduled for Thursday 3 December 2026 08:00 SAST (11:30 IST)",
+      "03: scheduled for Friday 4 December 2026 07:00 SAST (10:30 IST)",
+      "04: scheduled for Friday 4 December 2026 08:00 SAST (11:30 IST)",
+      "05: scheduled for Saturday 5 December 2026 09:00 SAST (12:30 IST)",
+      "06: scheduled for Tuesday 8 December 2026 09:00 SAST (12:30 IST)",
+      "07: scheduled for Wednesday 9 December 2026 09:00 SAST (12:30 IST)",
+    ],
+  );
+  // The offer gone as well as the emails' words: still only what is there.
+  assert.ok(!allText(report).includes("no offer"), allText(report));
+  assert.deepEqual(
+    report.emails.map((row) => [row.status, row.upToDate, row.elsewhere]),
+    Array(6).fill(["schedule", null, false]),
+  );
+});
+
 // ── The owner's Friday plan, after the webinar ────────────────────────────
 
 /** The owner's Friday plan (SAST): 02 Thu 18:00; 05, 06 and 07 Fri 11:00, 13:00 and 15:00. */
@@ -4177,6 +4640,7 @@ async function fridayAllScheduled() {
 }
 
 test("§3e Friday 10:15, unschedule 05 alone (06 and 07 at 13:00 and 15:00): only 05 changes, with a warning that 06 and 07 would go without it; status then lists each as a problem", async () => {
+  const unheld05 = `05 Replay and offer: not scheduled, so it would not go out: schedule the emails (planned for ${fri("11:00", "14:30")})`;
   const { fake, ids } = await fridayAllScheduled();
   const un = await runOp(fake, () =>
     mm.unschedule(MC_EVENT, LIVE_REPLAY, fridayDeps(fake, "10:15"), ["05"]),
@@ -4203,7 +4667,7 @@ test("§3e Friday 10:15, unschedule 05 alone (06 and 07 at 13:00 and 15:00): onl
     "06 Your questions answered: it follows up on 05's replay and offer, so 05 must go out before it: schedule 05 first (it needs the replay link), or unschedule it",
     "07 Last day: it follows up on 05's replay and offer, so 05 must go out before it: schedule 05 first (it needs the replay link), or unschedule it",
   ]);
-  assert.deepEqual(levels(status.report, "warn"), []);
+  assert.deepEqual(levels(status.report, "warn"), [unheld05]);
   // 05 (already a draft) with 06: 07 is left, and named alone.
   const more = await runOp(fake, () =>
     mm.unschedule(MC_EVENT, LIVE_REPLAY, fridayDeps(fake, "10:20"), [
@@ -4218,7 +4682,8 @@ test("§3e Friday 10:15, unschedule 05 alone (06 and 07 at 13:00 and 15:00): onl
   assert.deepEqual(levels(more.report, "warn"), [
     "07 is still scheduled and would go without 05: unschedule it too, or schedule 05 again",
   ]);
-  // Nothing after 05 left scheduled: no warning, and status is quiet.
+  // Nothing after 05 left scheduled: no warning; status only says that 05
+  // is a draft that nothing holds any more.
   const last = await runOp(fake, () =>
     mm.unschedule(MC_EVENT, LIVE_REPLAY, fridayDeps(fake, "10:25"), [
       "05",
@@ -4232,7 +4697,7 @@ test("§3e Friday 10:15, unschedule 05 alone (06 and 07 at 13:00 and 15:00): onl
   );
   assert.deepEqual(
     [...levels(quiet.report, "problem"), ...levels(quiet.report, "warn")],
-    [],
+    [unheld05],
   );
   // 06 alone while 05 stays scheduled: 07 does not wait for 06.
   const other = await fridayAllScheduled();
@@ -4325,6 +4790,200 @@ test("§3e status flags 05 still scheduled after the replay link was cleared and
   assert.deepEqual(levels(order.report, "problem"), [
     `07 Last day: 07 Last day (${fri("12:00", "15:30")}) would not go after 06 Your questions answered (${fri("13:00", "16:30")}): keep the order 02, 03, 04, 05, 06, 07: it is already scheduled in Mailchimp for ${fri("12:00", "15:30")}; unschedule it in section 5, then schedule again`,
   ]);
+});
+
+test("W4 status names an email still scheduled for another time than planned, with how to move it; once the planned time can't be met any more it needs a later one first, and schedule says the same; a 05 that goes late is not that", async () => {
+  const { fake, ids } = await fridayAllScheduled();
+  const run = (operation, time, extra) =>
+    runOp(fake, () =>
+      operation === "status"
+        ? mm.status(MC_EVENT, LIVE_REPLAY, fridayDeps(fake, time, extra))
+        : mm.schedule(
+            MC_EVENT,
+            LIVE_REPLAY,
+            fridayDeps(fake, time, extra),
+            friday(time),
+          ),
+    );
+  const elsewhere = (report) =>
+    report.emails.filter((row) => row.elsewhere).map((row) => row.id);
+  const statusAt = async (time, extra) => {
+    const { report, writes } = await run("status", time, extra);
+    assert.equal(report.outcome, "done", allText(report));
+    assert.equal(writes.length, 0);
+    return { named: elsewhere(report), warned: levels(report, "warn") };
+  };
+  const unscheduleIt = "to move it, unschedule it, then schedule again";
+  const chooseLater =
+    "that time can't be met any more, so to move it choose a later time in Details, publish, unschedule it, then schedule again";
+
+  // As planned: nothing to say.
+  assert.deepEqual(await statusAt("09:45"), { named: [], warned: [] });
+
+  // Moved in the manager; Mailchimp still has the old time.
+  assert.deepEqual(await statusAt("09:45", { email07At: "2026-12-04T16:00" }), {
+    named: ["07"],
+    warned: [
+      `07 Last day: scheduled for ${fri("15:00", "18:30")}, not the planned ${fri("16:00", "19:30")}: ${unscheduleIt}`,
+    ],
+  });
+
+  // 05 brought forward while it still can be: that is no late replay.
+  const sooner = { email05At: "2026-12-04T10:30" };
+  const soonerTimes = `scheduled for ${fri("11:00", "14:30")}, not the planned ${fri("10:30", "14:00")}`;
+  assert.deepEqual(await statusAt("09:45", sooner), {
+    named: ["05"],
+    warned: [`05 Replay and offer: ${soonerTimes}: ${unscheduleIt}`],
+  });
+  assert.deepEqual(
+    levels((await run("schedule", "09:45", sooner)).report, "warn"),
+    [
+      `05 Replay and offer: already ${soonerTimes}: left as it is; ${unscheduleIt}`,
+    ],
+  );
+  assert.deepEqual((await statusAt("10:26", sooner)).named, []);
+
+  // 06 brought forward to 11:30: that still works until 5 minutes before it.
+  fake.base.markSent(ids["05"]);
+  const forward = { email06At: "2026-12-04T11:30" };
+  const times = `scheduled for ${fri("13:00", "16:30")}, not the planned ${fri("11:30", "15:00")}`;
+  for (const [time, advice] of [
+    ["11:24:59", unscheduleIt],
+    ["11:25", chooseLater],
+    ["11:31", chooseLater],
+  ]) {
+    assert.deepEqual(
+      await statusAt(time, forward),
+      {
+        named: ["06"],
+        warned: [`06 Your questions answered: ${times}: ${advice}`],
+      },
+      time,
+    );
+    const again = await run("schedule", time, forward);
+    assert.equal(again.writes.length, 0);
+    assert.deepEqual(
+      levels(again.report, "warn").filter((line) => line.startsWith("06 ")),
+      [
+        `06 Your questions answered: already ${times}: left as it is; ${advice}`,
+      ],
+      time,
+    );
+  }
+
+  // A late replay: 05 goes later than planned, which is right.
+  const late = await fridayAfterWebinar();
+  const at1250 = await mm.schedule(
+    MC_EVENT,
+    LIVE_REPLAY,
+    deps(late.fake, FRIDAY_OWN),
+    friday("12:50"),
+  );
+  assert.equal(at1250.outcome, "done", allText(at1250));
+  assert.equal(late.fake.titled("05")[0].sendTime, "2026-12-04T11:15:00+00:00");
+  const seen = await mm.status(
+    MC_EVENT,
+    LIVE_REPLAY,
+    fridayDeps(late.fake, "12:51"),
+  );
+  assert.deepEqual(elsewhere(seen), []);
+});
+
+test("W4 an email scheduled to go to other people than planned: however soon it goes, schedule refuses, and prepare and status say to unschedule it now, never to leave it; then it goes to the right ones", async () => {
+  const { fake, ids } = await fridayAllScheduled();
+  fake.base.markSent(ids["05"]);
+  const [six] = fake.titled("06");
+  const right = six.segmentId;
+  const line = `06 Your questions answered: "${TITLE("06")}" is scheduled for ${fri("13:00", "16:30")}, but not for the people it is meant for (the segment "${NAMES.nonBuyers}"): unschedule it now, even shortly before it goes, then prepare again and schedule`;
+  const about06 = (report) =>
+    report.steps
+      .filter(({ text }) => text.startsWith("06 ") && text.includes("people"))
+      .map(({ level, text }) => [level, text]);
+  // Its words are current, or older ones too: the people come first.
+  const ownEmails = { "06": { subject: "New 06", html: "" } };
+  for (const [whom, wrong] of [
+    ["everyone registered", fake.titled("05")[0].segmentId],
+    ["the whole audience", null],
+  ]) {
+    assert.notEqual(wrong, right);
+    six.segmentId = wrong;
+    for (const time of ["09:45", "12:50", "13:00"]) {
+      for (const extra of [{}, { ownEmails }]) {
+        const run = fridayDeps(fake, time, extra);
+        const what = `${whom}, ${time}`;
+        const scheduled = await runOp(fake, () =>
+          mm.schedule(MC_EVENT, LIVE_REPLAY, run, friday(time)),
+        );
+        const status = await runOp(fake, () =>
+          mm.status(MC_EVENT, LIVE_REPLAY, run),
+        );
+        const prepared = await runOp(fake, () =>
+          mm.prepare(MC_EVENT, LIVE_REPLAY, run),
+        );
+        assert.equal(scheduled.report.outcome, "refused", what);
+        for (const { report, writes } of [scheduled, status, prepared]) {
+          assert.deepEqual(about06(report), [["problem", line]], what);
+          assert.doesNotMatch(allText(report), /06 [^\n]*leave it as it is/);
+          assert.equal(writes.length, 0, what);
+        }
+        assert.deepEqual(
+          status.report.emails
+            .filter((row) => row.wrongPeople)
+            .map((row) => row.id),
+          time === "13:00" ? [] : ["06"],
+          what,
+        );
+      }
+    }
+  }
+  const run = fridayDeps(fake, "12:40");
+  await mm.unschedule(MC_EVENT, LIVE_REPLAY, run, ["06"]);
+  await mm.prepare(MC_EVENT, LIVE_REPLAY, run);
+  const again = await mm.schedule(MC_EVENT, LIVE_REPLAY, run, friday("12:40"));
+  assert.equal(again.outcome, "done", allText(again));
+  assert.equal(six.segmentId, right);
+  assert.equal(six.sendTime, "2026-12-04T11:00:00+00:00");
+});
+
+test("W4 an email given new words and a later time minutes before it goes out: prepare, schedule, status and the table all say to unschedule it, and then it goes at the new time with the new words; a new time that is past already needs a later one first", async () => {
+  const { fake, ids } = await fridayAllScheduled();
+  fake.base.markSent(ids["05"]);
+  const ownEmails = { "06": { subject: "New 06", html: "" } };
+  // 06 is scheduled for 13:00; it is 12:50, and it now goes at 14:00.
+  const moved = { ...FRIDAY_OWN, email06At: "2026-12-04T14:00", ownEmails };
+  const now = friday("12:50");
+  const run = deps(fake, { ...moved, now: () => now });
+  const advice = "unschedule it, prepare again, then schedule";
+  const about06 = (report) =>
+    report.steps
+      .map((step) => step.text)
+      .filter((line) => line.startsWith("06 ") && /older words/.test(line))
+      .map((line) => line.replace(/^.*older words or settings: /, ""));
+  const prepared = await mm.prepare(MC_EVENT, LIVE_REPLAY, run);
+  assert.deepEqual(about06(prepared), [`to change it, ${advice}`]);
+  const refused = await mm.schedule(MC_EVENT, LIVE_REPLAY, run, now);
+  assert.equal(refused.outcome, "refused");
+  assert.deepEqual(about06(refused), [advice]);
+  const status = await mm.status(MC_EVENT, LIVE_REPLAY, run);
+  assert.deepEqual(about06(status), [advice]);
+  const row = status.emails.find((email) => email.id === "06");
+  assert.equal(mm.changeInTime("06", row.sendAt, row.plannedAt, now), true);
+
+  // A new time that has passed can't be met: it needs a later one.
+  const past = { ...moved, email06At: "2026-12-04T11:30" };
+  const at1120 = deps(fake, { ...past, now: () => friday("11:26") });
+  assert.deepEqual(about06(await mm.status(MC_EVENT, LIVE_REPLAY, at1120)), [
+    `choose a later time for it in Details and publish, then ${advice}`,
+  ]);
+
+  const taken = await mm.unschedule(MC_EVENT, LIVE_REPLAY, run, ["06"]);
+  assert.equal(taken.outcome, "done", allText(taken));
+  await mm.prepare(MC_EVENT, LIVE_REPLAY, run);
+  const again = await mm.schedule(MC_EVENT, LIVE_REPLAY, run, now);
+  assert.equal(again.outcome, "done", allText(again));
+  const [six] = fake.titled("06");
+  assert.equal(six.sendTime, "2026-12-04T12:00:00+00:00");
+  assert.equal(six.settings.subject_line, "New 06");
 });
 
 test("§3e Friday, the replay saved late (12:40, 12:50, 12:56, 14:50): 05 goes at its new time; a 06 or 07 not yet scheduled whose time is not after it is held with what to do, the rest still go; a rerun and status say the same; a later 06 time then goes", async () => {
@@ -4707,6 +5366,8 @@ test("§3e 02–04 sent, 05–07 drafts at their planned times, the replay saved
     "06": "06 Your questions answered: not scheduled: its time (Tuesday 8 December 2026 09:00 SAST (12:30 IST))",
     "07": "07 Last day: not scheduled: its time (Wednesday 9 December 2026 09:00 SAST (12:30 IST))",
   };
+  // 05 itself still goes, with a warning about its words (W4).
+  const ended = `05 Replay and offer: it goes out after the offer ended (${ends}), so its words about the offer are out of date: to leave them out, unschedule it, clear the offer end in Details (and take the offer out of your own HTML), publish, prepare again, then schedule`;
   const cases = [
     // [now, 05's new time as sent and as shown, what 06 and 07 say after it]
     [
@@ -4757,6 +5418,9 @@ test("§3e 02–04 sent, 05–07 drafts at their planned times, the replay saved
           `: choose a later time for ${id} in Details, publish, then schedule again`
         }`,
     );
+    if (Date.parse(sent05) >= Date.parse("2026-12-09T21:59:00Z")) {
+      lines.unshift(ended);
+    }
     assert.deepEqual(levels(report, "problem"), [], iso);
     assert.deepEqual(levels(report, "warn"), lines, iso);
     if (ending) assert.doesNotMatch(allText(report), /choose a later time/);
@@ -4998,6 +5662,1319 @@ test("§3e an offer code reaches the emails but never a report", async () => {
     mm.status(MC_EVENT, withCode, deps(fake)),
   );
   assert.equal(status.report.outcome, "done", allText(status.report));
+});
+
+// ── W4: emails the owner wrote ─────────────────────────────────────────────
+
+const own = L("lib/webinar-campaign/own-emails.ts");
+const SITE = "https://www.bouncing-forward.com";
+const { OWN_EMAIL_TEXT } = own;
+/** The line of the first place an email holds `text`. */
+const lineIn = (html, text) => {
+  const index = html.indexOf(text);
+  assert.ok(index >= 0, `the email holds ${text}`);
+  return html.slice(0, index).split("\n").length;
+};
+/**
+ * "Fix this in the HTML (line 30): {problem}." for the email the function is
+ * called with; `marks` are texts on the lines it should name, if any.
+ */
+const ruleText =
+  (problem, ...marks) =>
+  (html) => {
+    const lines = marks.map((mark) => lineIn(html, mark));
+    const where = [
+      "",
+      ` (line ${lines[0]})`,
+      ` (lines ${lines.join(" and ")})`,
+    ][lines.length];
+    const picture = /^(an image|a style image)/.test(problem);
+    return OWN_EMAIL_TEXT[picture ? "picture" : "rule"]
+      .replace("{where}", () => where)
+      .replace("{problem}", () => problem);
+  };
+/** The message about a condition of this kind that isn't complete. */
+const conditionText = (kind) =>
+  OWN_EMAIL_TEXT.condition.replaceAll("{kind}", kind);
+const UNSEEN =
+  "a tag or an address with a special space or a hidden character in it: type it again";
+const TAG_LINK =
+  "a link whose address is a Mailchimp tag that could lead anywhere: only *|UNSUB|*, *|UPDATE_PROFILE|*, *|ARCHIVE|*, *|FORWARD|* and *|ABOUT_LIST|* can stand there";
+/** The messages a case expects, for its email. */
+const expectedFor = (html, expected) =>
+  expected.map((text) => (typeof text === "function" ? text(html) : text));
+
+test("W4 renderEmails: an email the owner wrote takes the standard one's place exactly as written, with its subject and preview line; the rest, the audiences and the times stay as they were", () => {
+  const standard = renderedFor(MC_EVENT, LIVE);
+  const mine = {
+    "01": { subject: "", html: ownEmailHtml("01") },
+    "04": { subject: "We’re live, Maher & all", html: ownEmailHtml("04") },
+    "07": { subject: "Closes tonight", html: "" },
+  };
+  const result = render.renderEmails(MC_EVENT, LIVE, NOW, mine);
+  assert.equal(result.ok, true, JSON.stringify(result.problems ?? null));
+  const byId = Object.fromEntries(result.emails.map((e) => [e.id, e]));
+  assert.deepEqual(Object.keys(byId), EMAIL_IDS);
+  // Its own HTML, byte for byte; its own subject, or the standard one.
+  assert.equal(byId["01"].html, mine["01"].html);
+  assert.equal(byId["01"].subject, standard["01"].subject);
+  assert.equal(byId["01"].preview, "Preview of email 01.");
+  assert.equal(byId["04"].html, mine["04"].html);
+  assert.equal(byId["04"].subject, "We’re live, Maher & all");
+  assert.equal(byId["04"].preview, "Preview of email 04.");
+  // A subject alone: the standard email under that subject.
+  assert.equal(byId["07"].html, standard["07"].html);
+  assert.equal(byId["07"].subject, "Closes tonight");
+  assert.equal(byId["07"].preview, standard["07"].preview);
+  for (const id of ["02", "03", "05", "06"]) {
+    assert.deepEqual(byId[id], standard[id], `${id}: the standard email`);
+  }
+  for (const id of EMAIL_IDS) {
+    for (const key of ["name", "kind", "segment", "sendAt", "heldForReplay"]) {
+      assert.deepEqual(byId[id][key], standard[id][key], `${id} ${key}`);
+    }
+  }
+  // None, or an empty set: all seven are the standard ones.
+  for (const none of [undefined, {}]) {
+    assert.deepEqual(
+      render.renderEmails(MC_EVENT, LIVE, NOW, none),
+      render.renderEmails(MC_EVENT, LIVE, NOW),
+    );
+  }
+  // 06 and 07 need an offer, whoever wrote them.
+  const noOffer = render.renderEmails(MC_EVENT, LIVE_NO_OFFER, NOW, {
+    "06": { subject: "Mine", html: ownEmailHtml("06") },
+  });
+  assert.equal(noOffer.ok, true);
+  assert.deepEqual(
+    noOffer.emails.map((email) => email.id),
+    ["01", "02", "03", "04", "05"],
+  );
+});
+
+test("W4 the preview line of an own email: the hidden line without its invisible filler, or the first words when it has none, at most 150 characters", () => {
+  const previewOf = (html) => {
+    const result = render.renderEmails(MC_EVENT, LIVE, NOW, {
+      "04": { subject: "", html },
+    });
+    assert.equal(result.ok, true, JSON.stringify(result.problems ?? null));
+    return result.emails.find((email) => email.id === "04").preview;
+  };
+  const hidden = /<div style="display:none;"[^>]*>[\s\S]*?<\/div>/;
+  const html = ownEmailHtml("04");
+  assert.match(html, hidden);
+  assert.equal(previewOf(html), "Preview of email 04.");
+  assert.equal(
+    previewOf(html.replace(hidden, "")).slice(0, 19),
+    "Heading of email 04",
+  );
+  const long = previewOf(
+    html.replace(
+      hidden,
+      `<div style="display:none;">${"word ".repeat(60)}</div>`,
+    ),
+  );
+  assert.ok(long.length <= 151 && long.endsWith("word…"), long);
+});
+
+test("W4 ownEmailProblems: a whole email with its main link and the unsubscribe link passes, for each of the seven; so does anything the owner may vary", () => {
+  const problems = (id, options) =>
+    render.ownEmailProblems(
+      id,
+      typeof options === "string" ? options : ownEmailHtml(id, options),
+      MC_EVENT,
+    );
+  for (const id of EMAIL_IDS) assert.deepEqual(problems(id), [], id);
+  for (const [id, options] of [
+    // A query on the replay and offer links (to count clicks) is fine.
+    ["05", { main: `${SITE}/conversation/replay?utm_source=email` }],
+    ["06", { main: `${SITE}/premium/?utm_campaign=q%26a` }],
+    // The calendar file, the recorded webinars, an image of the site's own.
+    ["01", { extra: `<a href="${SITE}/conversation/calendar.ics">Add</a>` }],
+    ["04", { extra: `<a href="${SITE}/webinar">Earlier webinars</a>` }],
+    ["04", { extra: `<img src="${SITE}/x.png" alt="">` }],
+    // Words that only look like something else.
+    ["04", { words: "[Replay] spending time, 5 * 3 = 15 and a {brace}" }],
+    // A background picture in a style attribute, its quotes written as
+    // entities, as editors write it.
+    ...["&quot;", "&#39;", ""].map((quote) => [
+      "04",
+      {
+        extra: `<td style="background:url(${quote}https://mcusercontent.com/a/b.png${quote})">x</td>`,
+      },
+    ]),
+    // Whole conditions, one inside another too.
+    [
+      "04",
+      {
+        words:
+          "*|IF:FNAME=a*b|*a*|ELSEIF:LNAME|*b*|ELSE:|**|IFNOT:X|*c*|END:IF|**|END:IF|*",
+      },
+    ],
+    ["04", { words: "*|IF:AGE >= 18|*a*|END:IF|*" }],
+    [
+      "04",
+      {
+        words:
+          "*|INTERESTED:Topics:Work|*For work*|ELSE:|*For all*|END:INTERESTED|*",
+      },
+    ],
+    // The rule many templates carry for Outlook's buttons: it loads nothing.
+    [
+      "04",
+      {
+        head: `<!--[if gte mso 9]><style type="text/css">v\\:* { behavior: url(#default#VML); display: inline-block; }</style><![endif]-->`,
+      },
+    ],
+    // The names an Outlook part carries, and a picture in it; an address that
+    // only a comment for the people who edit the HTML names.
+    [
+      "04",
+      {
+        extra: `<!--[if mso]><v:rect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:m="http://schemas.microsoft.com/office/2004/12/omml" xmlns="http://www.w3.org/1999/xhtml"><v:fill type="tile" src="https://mcusercontent.com/a/b.png"/></v:rect><![endif]-->`,
+      },
+    ],
+    ["04", { extra: "<!-- Made with https://builder.example/s3cr3t -->" }],
+    // Tags as a browser reads them: no space between attributes, an attribute
+    // without a value, an address without quotes.
+    [
+      "04",
+      {
+        extra: `<td nowrap width=10%><img src=https://mcusercontent.com/a/b.png alt="x"border=0/></td>`,
+      },
+    ],
+    // Special spaces in the words; addresses the styles may load, and one
+    // that only a comment names.
+    ["04", { words: "A no-break&nbsp;space, a wide one\u2003and&#8203;none" }],
+    [
+      "04",
+      {
+        head: `<style>
+/* From https://evil.example/style.css */
+@import "https://fonts.googleapis.com/css2?family=Merriweather";
+@import url('https://fonts.googleapis.com/css2?family=Open+Sans');
+p { background: image-set("https://mcusercontent.com/a/b.png" 1x); }
+</style>`,
+      },
+    ],
+  ]) {
+    assert.deepEqual(problems(id, options), [], JSON.stringify(options));
+  }
+  // A style with escapes that stand for no address, and Mailchimp's own links.
+  for (const options of [
+    {
+      head: "<style>.sm\\:w { width: 50% }\np::before { content: '\\201C' }</style>",
+    },
+    { extra: "<p style=\"font-family:'A\\26 B';width:99px\\9;\">x</p>" },
+    {
+      extra:
+        '<a href="*|FORWARD|*">Forward</a> <a href="*|about_list|*">Why me?</a>',
+    },
+  ]) {
+    assert.deepEqual(problems("04", options), [], JSON.stringify(options));
+  }
+  // Links inside conditions, as long as every reader gets both.
+  const button = /<a href="[^"]*join"[^>]*>[^<]*<\/a>/;
+  const unsubscribe = '<a href="*|UNSUB|*">Unsubscribe</a>';
+  const drawn = /<!--\[if mso\]><v:roundrect[\s\S]*?<!\[endif\]-->/;
+  // Links as email builders write them: a picture to click, words inside
+  // other tags, a part that another rule shows after all, and Outlook's
+  // button around the ordinary one, drawn with a link marked "hidden", or
+  // left out where the ordinary one shows in Outlook too.
+  for (const change of [
+    (html) =>
+      html.replace(button, (a) =>
+        a.replace(/>[^<]*</, '><img src="https://mcusercontent.com/a.png"><'),
+      ),
+    (html) =>
+      html.replace(button, (a) => a.replace(/>([^<]*)</, "><b><i>$1</i></b><")),
+    (html) =>
+      html.replace(
+        unsubscribe,
+        (a) => `<p style="display:none;display:block">${a}</p>`,
+      ),
+    (html) =>
+      html.replace(
+        unsubscribe,
+        (a) => `<p style="display:block !important;display:none">${a}</p>`,
+      ),
+    (html) =>
+      html
+        .replace(drawn, "")
+        .replace(
+          /<!--\[if !mso\]><!-->\n(<a href="[^"]*join[\s\S]*?<\/a>)\n<!--<!\[endif\]-->/,
+          (_, a) =>
+            `<!--[if mso]><v:roundrect href="${OWN_EMAIL_MAIN["04"]}"><center><![endif]-->${a}<!--[if mso]></center></v:roundrect><![endif]-->`,
+        ),
+    (html) =>
+      html.replace(
+        drawn,
+        `<!--[if mso]><a href="${OWN_EMAIL_MAIN["04"]}" hidden><v:roundrect href="${OWN_EMAIL_MAIN["04"]}"><center>Open</center></v:roundrect></a><![endif]-->`,
+      ),
+    (html) =>
+      html
+        .replace(drawn, "")
+        .replace(/<!--\[if !mso\]><!-->\n(<a href="[^"]*join)/, "$1"),
+    // A second one for phones, which Outlook leaves out.
+    (html) =>
+      html.replace(
+        button,
+        (a) =>
+          `${a}<!--<![endif]--><!--[if !mso]><!--><p class="phone">${a}</p>`,
+      ),
+  ]) {
+    const html = change(ownEmailHtml("04"));
+    assert.notEqual(html, ownEmailHtml("04"));
+    assert.deepEqual(problems("04", html), [], html);
+  }
+  const footer = /<p><a href="\*\|UNSUB\|\*">[^\n]*/;
+  for (const change of [
+    (html) =>
+      html.replace(footer, (p) => `*|IFNOT:ARCHIVE_PAGE|*${p}*|END:IF|*`),
+    (html) =>
+      html.replace(button, (a) => `*|IF:VIP|*${a}*|ELSE:|*${a}*|END:IF|*`),
+    (html) =>
+      html.replace(
+        button,
+        (a) => `*|IF:VIP|*${a}*|END:IF|**|IFNOT:VIP|*${a}*|END:IF|*`,
+      ),
+    (html) =>
+      html.replace(
+        button,
+        (a) =>
+          `*|IF:A|*x*|IF:B|*y*|END:IF|*${a}*|ELSEIF:C|*z${a}*|ELSE:|*${a}*|END:IF|*`,
+      ),
+    // More conditions than can be tried one by one, the links outside them.
+    (html) =>
+      html.replace(
+        button,
+        (a) =>
+          `${"ABCDEFGH".replace(/./g, "*|IF:$&|*x*|ELSE:|*y*|END:IF|*")}${a}`,
+      ),
+  ]) {
+    const html = change(ownEmailHtml("04"));
+    assert.notEqual(html, ownEmailHtml("04"));
+    assert.deepEqual(problems("04", html), [], html);
+  }
+  // However it greets the reader, or not at all.
+  assert.deepEqual(
+    problems(
+      "04",
+      ownEmailHtml("04").replace(/<p>\*\|IF:FNAME[^\n]*/, "<p>Hi,</p>"),
+    ),
+    [],
+  );
+  // Tags in capitals, single quotes.
+  assert.deepEqual(
+    problems(
+      "04",
+      ownEmailHtml("04")
+        .replace(/<\/(body|html)>/g, (tag) => tag.toUpperCase())
+        .replace('<a href="*|UNSUB|*">', "<A HREF='*|UNSUB|*'>"),
+    ),
+    [],
+  );
+});
+
+test("W4 ownEmailProblems names every fault in the owner's words: never an address, a token or any other part of the email but a host", () => {
+  const mainLink = (id) =>
+    OWN_EMAIL_TEXT.mainLink.replace("{url}", () => OWN_EMAIL_MAIN[id]);
+  const extra = (markup) => ownEmailHtml("04", { extra: markup });
+  const button = /<a href="[^"]*join"[^>]*>[^<]*<\/a>/;
+  const cases = [
+    ["a part of an email", "04", "<p>Hello</p>", [OWN_EMAIL_TEXT.notWhole]],
+    ...["<body", "</body>", "</html>"].map((cut) => [
+      `no ${cut}`,
+      "04",
+      ownEmailHtml("04").replace(cut, "<x"),
+      [OWN_EMAIL_TEXT.notWhole],
+    ]),
+    [
+      "letters lost in another text format",
+      "04",
+      ownEmailHtml("04", { words: "We\ufffdre live" }),
+      [OWN_EMAIL_TEXT.broken],
+    ],
+    [
+      "a standard template's placeholder",
+      "04",
+      ownEmailHtml("04", { words: "{{HEADLINE}}" }),
+      [OWN_EMAIL_TEXT.placeholder],
+    ],
+    [
+      "words still to come",
+      "04",
+      ownEmailHtml("04", { words: "[Words — pending approval]" }),
+      [OWN_EMAIL_TEXT.pending],
+    ],
+    [
+      "no unsubscribe link",
+      "04",
+      ownEmailHtml("04").replace('<a href="*|UNSUB|*">Unsubscribe</a>', ""),
+      [OWN_EMAIL_TEXT.noUnsubscribe],
+    ],
+    [
+      "an unsubscribe link only Outlook would show",
+      "04",
+      ownEmailHtml("04").replace(
+        '<a href="*|UNSUB|*">Unsubscribe</a>',
+        '<!--[if mso]><a href="*|UNSUB|*">Unsubscribe</a><![endif]-->',
+      ),
+      [OWN_EMAIL_TEXT.noUnsubscribe],
+    ],
+    // A link with nothing to click, or where nobody sees it.
+    ...[
+      (a) => a.replace("Unsubscribe", ""),
+      (a) => a.replace("Unsubscribe", "&nbsp;&zwnj;&#847;\n"),
+      (a) => a.replace("Unsubscribe", "*|FNAME|*"),
+      (a) => a.replace("Unsubscribe", "<!-- Unsubscribe --><br>"),
+      (a) => a.replace("Unsubscribe", '<span style="display:none">$&</span>'),
+      (a) => a.replace("<a ", '<a style="color:red; DISPLAY : None" '),
+      (a) => a.replace("<a ", "<a hidden "),
+      (a) =>
+        `<div style="visibility:hidden !important;visibility:visible"><div>x</div><p>${a}</p></div>`,
+      (a) => `<p style="display:n\\6fne/* ; */">${a}</p>`,
+      (a) => `${a.replace("Unsubscribe</a>", "")}<a href="${SITE}">x</a>`,
+    ].map((change) => [
+      `an unsubscribe link nobody can click: ${change("<a …>Unsubscribe</a>")}`,
+      "04",
+      ownEmailHtml("04").replace('<a href="*|UNSUB|*">Unsubscribe</a>', change),
+      [OWN_EMAIL_TEXT.noUnsubscribe],
+    ]),
+    [
+      "a button with nothing in it",
+      "04",
+      ownEmailHtml("04").replace(button, (a) => a.replace(/>[^<]*</, "><")),
+      [mainLink("04")],
+    ],
+    // Outlook for Windows: its own button, or none where the other is hidden.
+    ...[
+      (html) =>
+        html.replace(
+          /(<v:roundrect href=")[^"]*/,
+          (_, start) => `${start}${SITE}/premium`,
+        ),
+      (html) => html.replace(/<!--\[if mso\]><v:roundrect.*/, ""),
+      (html) => html.replace(/(<v:roundrect) href="[^"]*"/, "$1"),
+      (html) =>
+        html
+          .replace(/<!--\[if mso\]><v:roundrect.*/, "")
+          .replace(/<!--\[if !mso\]><!-->\n(<a href="[^"]*join")/, "$1")
+          .replace('class="btn"', 'style="mso-hide:all"'),
+      // One of two.
+      (html) =>
+        html
+          .replace(
+            "</v:roundrect>",
+            `$&<v:roundrect href="${SITE}/premium"></v:roundrect>`,
+          )
+          .replace(button, "$&$&"),
+      // One of two, where Outlook lacks another link as well.
+      (html) =>
+        html
+          .replace(
+            "</v:roundrect>",
+            `$&<v:roundrect href="${SITE}/premium"></v:roundrect>`,
+          )
+          .replace(button, `$&$&<a href="${SITE}/books">Books</a>`),
+    ].map((change, index) => [
+      `Outlook's button, ${index + 1}`,
+      "04",
+      change(ownEmailHtml("04")),
+      [OWN_EMAIL_TEXT.outlookLink.replace("{url}", () => OWN_EMAIL_MAIN["04"])],
+    ]),
+    // A tag that holds what stands in the reader's own record.
+    [
+      "a link to a field of the audience",
+      "04",
+      extra('\n<a href="*|WEBSITE|*">x</a>\n<a href=" *|MMERGE7|* ">x</a>'),
+      [ruleText(TAG_LINK, "*|WEBSITE|*", "*|MMERGE7|*")],
+    ],
+    [
+      "a picture from a field of the audience",
+      "04",
+      extra('\n<img src="*|PHOTO|*" alt="">'),
+      [ruleText("an image that is not a full https:// address", "*|PHOTO|*")],
+    ],
+    // Another email's file: its main link is missing.
+    ["05's file as 04", "04", ownEmailHtml("05"), [mainLink("04")]],
+    ["04's file as 05", "05", ownEmailHtml("04"), [mainLink("05")]],
+    ["05's file as 06", "06", ownEmailHtml("05"), [mainLink("06")]],
+    ["04's file as 07", "07", ownEmailHtml("04"), [mainLink("07")]],
+    [
+      "the button only for Outlook",
+      "04",
+      ownEmailHtml("04").replace(/<a href="[^"]*join"[^>]*>[^<]*<\/a>/, ""),
+      [mainLink("04")],
+    ],
+    [
+      "a joining link with something added",
+      "04",
+      ownEmailHtml("04", { main: `${SITE}/conversation/join?session=x` }),
+      [
+        ruleText(
+          `a joining link that is not the stable BF join link (${SITE}/conversation/join, with nothing after it)`,
+          "<v:roundrect",
+          '" target="_blank" class="btn"',
+        ),
+      ],
+    ],
+    [
+      "another site",
+      "04",
+      extra('<a href="https://evil.example/buy?token=s3cr3t">x</a>'),
+      [ruleText("a link to another site (evil.example)", "evil.example")],
+    ],
+    [
+      "the right page on another site is not the main link",
+      "06",
+      ownEmailHtml("06", { main: "https://evil.example/premium" }),
+      [
+        ruleText(
+          "a link to another site (evil.example)",
+          "<v:roundrect",
+          '" target="_blank" class="btn"',
+        ),
+        mainLink("06"),
+      ],
+    ],
+    [
+      "another site in the words",
+      "04",
+      extra("<p>Go to https://evil.example/s3cr3t now</p>"),
+      [ruleText("a link to another site (evil.example)")],
+    ],
+    [
+      "the Zoom link itself",
+      "04",
+      extra('<a href="https://us06web.zoom.us/j/5550001?pwd=s3cr3t">x</a>'),
+      [
+        ruleText(
+          "the body carries a meeting (Zoom) address: use the BF join link",
+          "us06web.zoom.us",
+        ),
+      ],
+    ],
+    [
+      "http",
+      "04",
+      extra('<a href="http://www.bouncing-forward.com/about">x</a>'),
+      [ruleText("an http:// link: use https://", "http://www")],
+    ],
+    [
+      "a link that runs a script",
+      "04",
+      extra('<a href="javascript:alert(1)">x</a>'),
+      [ruleText("a link that is not a web address", "javascript:")],
+    ],
+    [
+      "an image from elsewhere",
+      "04",
+      extra('<img src="https://evil.example/pixel.gif?id=s3cr3t" alt="">'),
+      [ruleText("an image from another host (evil.example)", "evil.example")],
+    ],
+    [
+      "a picture in the file itself",
+      "04",
+      extra('<img src="data:image/png;base64,AAAA" alt="">'),
+      [ruleText("an image that is not loaded over https://", "data:image")],
+    ],
+    [
+      "a style sheet that loads from elsewhere",
+      "04",
+      ownEmailHtml("04", {
+        head: '<style>p { background: url("https://evil.example/x.png"); }</style>',
+      }),
+      [
+        ruleText(
+          "a style image or font from another host (evil.example)",
+          "evil.example",
+        ),
+      ],
+    ],
+    [
+      "a script",
+      "04",
+      extra("<script>alert(1)</script>"),
+      [ruleText("a <script> element: emails never carry scripts", "<script>")],
+    ],
+    [
+      "a script on an element",
+      "04",
+      extra('<p onclick="alert(1)">x</p>'),
+      [
+        ruleText(
+          'an "onclick" attribute: emails never carry scripts',
+          "onclick",
+        ),
+      ],
+    ],
+    [
+      "a page that moves on by itself",
+      "04",
+      ownEmailHtml("04", {
+        head: `<meta content="0;url=${SITE}/premium" http-equiv="Refresh">`,
+      }),
+      [
+        ruleText(
+          "a <meta> refresh: emails must not move the reader to a page",
+          "Refresh",
+        ),
+      ],
+    ],
+    [
+      "a form",
+      "04",
+      extra("<form></form>"),
+      [ruleText("a <form> element: emails do not collect data", "<form>")],
+    ],
+    [
+      "a joining link to a page below the right one",
+      "04",
+      extra(`<a href="${SITE}/conversation/join/old">x</a>`),
+      [
+        ruleText(
+          `a joining link that is not the stable BF join link (${SITE}/conversation/join, with nothing after it)`,
+          "join/old",
+        ),
+      ],
+    ],
+    [
+      "an offer page below the right one is not the main link",
+      "06",
+      ownEmailHtml("06", { main: `${SITE}/premium/old` }),
+      [mainLink("06")],
+    ],
+    [
+      "an unsubscribe link that is an ordinary page",
+      "04",
+      ownEmailHtml("04").replace("*|UNSUB|*", `${SITE}/UNSUB`),
+      [OWN_EMAIL_TEXT.noUnsubscribe],
+    ],
+    [
+      "an unsubscribe link Mailchimp could not read",
+      "04",
+      ownEmailHtml("04").replace("*|UNSUB|*", "&#42;|UNSUB|&#42;"),
+      [OWN_EMAIL_TEXT.noUnsubscribe],
+    ],
+    ...[
+      ["cut off", { words: "See you soon, *|FNAME*" }],
+      ["split by a tag", { words: "See you soon, *|<b>FNAME</b>|*" }],
+      ["split by the end of a tag", { words: "<b>*|FNA</b>ME|*" }],
+      ["split by a comment", { words: "*|FNA<!-- x -->ME|*" }],
+      ["broken over two lines", { words: "See you soon, *|FNA\nME|*" }],
+      ["left open in a comment", { extra: "<!-- *|FNAME -->" }],
+      [
+        "left open in an attribute",
+        { extra: '<p title="See you, *|FNAME">x</p>' },
+      ],
+    ].map(([label, options]) => [
+      `a Mailchimp tag ${label}`,
+      "04",
+      ownEmailHtml("04", options),
+      [OWN_EMAIL_TEXT.mergeTag],
+    ]),
+    // Mailchimp could leave out everything after it, the button included.
+    ...[
+      "*|IF:FNAME|*Hello *|FNAME|*",
+      "*|IFNOT:FNAME|*Hello",
+      "*|IF:FNAME|*a*|END:IF|* *|END:IF|*",
+      "Hello *|ELSE:|*",
+      "*|IF:A|* *|IF:B|* x *|END:IF|*",
+    ].map((words) => [
+      `an open condition: ${words}`,
+      "04",
+      ownEmailHtml("04", { words }),
+      [conditionText("IF")],
+    ]),
+    ...[
+      "*|INTERESTED:Topics:Work|*For work",
+      "For work*|END:INTERESTED|*",
+      "*|IF:A|*For work*|END:INTERESTED|**|END:IF|*",
+      "*|INTERESTED:Topics:Work|*x*|IF:A|*y*|END:IF|*",
+    ].map((words) => [
+      `an open group condition: ${words}`,
+      "04",
+      ownEmailHtml("04", { words }),
+      [conditionText("INTERESTED")],
+    ]),
+    [
+      "a group condition with the other kind's end",
+      "04",
+      ownEmailHtml("04", {
+        words: "*|INTERESTED:Topics:Work|*For work*|END:IF|*",
+      }),
+      [conditionText("IF")],
+    ],
+    // Both links must be there for every reader.
+    [
+      "a greeting's condition that ends after everything else",
+      "04",
+      ownEmailHtml("04")
+        .replace("*|END:IF|*", "")
+        .replace("</body>", "*|END:IF|*\n</body>"),
+      [OWN_EMAIL_TEXT.hiddenLink],
+    ],
+    ...["IF:LNAME", "IFNOT:LNAME", "INTERESTED:Topics:Work"].map((asked) => [
+      `the button only for some: ${asked}`,
+      "04",
+      ownEmailHtml("04").replace(
+        button,
+        (a) =>
+          `*|${asked}|*${a}*|ELSE:|*Hello*|END:${asked.startsWith("IF") ? "IF" : "INTERESTED"}|*`,
+      ),
+      [OWN_EMAIL_TEXT.hiddenLink],
+    ]),
+    // Only a reader for whom some conditions hold and others don't misses it.
+    ...[
+      (a) => `*|IF:FNAME|*x*|IF:LNAME|*${a}*|END:IF|**|ELSE:|*y${a}*|END:IF|*`,
+      (a) => `*|IF:A|*${a}*|ELSEIF:B|*x*|ELSE:|*${a}*|END:IF|*`,
+      (a) => `*|IF:LNAME|*${a}*|END:IF|**|IF:FNAME|*x*|ELSE:|*${a}*|END:IF|*`,
+      (a) =>
+        `*|INTERESTED:T:FNAME|*${a}*|END:INTERESTED|**|IFNOT:FNAME|*${a}*|END:IF|*`,
+      // Too many to try each mix of them: it must stand outside them all.
+      (a) =>
+        `${"ABCDEF".replace(/./g, "*|IF:$&|*x*|END:IF|*")}*|IF:G|*${a}*|ELSE:|*${a}*|END:IF|*`,
+    ].map((around) => [
+      `the button hidden by a mix of conditions: ${around("…")}`,
+      "04",
+      ownEmailHtml("04").replace(button, around),
+      [OWN_EMAIL_TEXT.hiddenLink],
+    ]),
+    ...["IF:LNAME", "IF:ARCHIVE_PAGE"].map((asked) => [
+      `the unsubscribe link only for some: ${asked}`,
+      "04",
+      ownEmailHtml("04").replace(
+        '<a href="*|UNSUB|*">Unsubscribe</a>',
+        (a) => `*|${asked}|*${a}*|END:IF|*`,
+      ),
+      [OWN_EMAIL_TEXT.hiddenLink],
+    ]),
+    // An address with a character nobody sees opens another page.
+    ...[
+      "\u00a0",
+      "&nbsp;",
+      "&#160;",
+      "\ufeff",
+      "\u2003",
+      "\u0000",
+      "\u0007",
+    ].map((space) => [
+      `${JSON.stringify(space)} after the joining link`,
+      "04",
+      ownEmailHtml("04", { main: `${OWN_EMAIL_MAIN["04"]}${space}` }),
+      [ruleText(UNSEEN, "<v:roundrect", '" target="_blank" class="btn"')],
+    ]),
+    [
+      "a hidden character in a second link, and in a picture's address",
+      "04",
+      extra(
+        `\n<a href="${SITE}/premium\u200b">x</a>\n<img src="https://mcusercontent.com/a.png&nbsp;" srcset="https://mcusercontent.com/b.png\u00a0 2x" alt="">`,
+      ),
+      [ruleText(UNSEEN, "/premium\u200b", "/a.png")],
+    ],
+    [
+      "a special space before a link's href",
+      "04",
+      ownEmailHtml("04").replace(button, (a) => a.replace("<a ", "<a \u00a0")),
+      [ruleText(UNSEEN, "<a \u00a0"), mainLink("04")],
+    ],
+    // A browser knows no element of such a name: the text is no link.
+    ...["\u00a0", "\u200b", "\u00ad", "\ufeff"].map((space) => [
+      `${JSON.stringify(space)} right after a link's "<a"`,
+      "04",
+      ownEmailHtml("04").replace(button, (a) =>
+        a.replace("<a ", `<a${space} `),
+      ),
+      [ruleText(UNSEEN, `<a${space}`), mainLink("04")],
+    ]),
+    ...["&nbsp;", "#", ";", "="].map((mark) => [
+      `${mark} right after the unsubscribe link's "<a"`,
+      "04",
+      ownEmailHtml("04").replace('<a href="*|UNSUB|*"', (a) =>
+        a.replace("<a ", `<a${mark} `),
+      ),
+      [OWN_EMAIL_TEXT.noUnsubscribe],
+    ]),
+    // A browser follows a link's first address.
+    [
+      "a button with two addresses, the right one second",
+      "04",
+      ownEmailHtml("04").replace(button, (a) =>
+        a.replace("<a ", `<a href="${SITE}" `),
+      ),
+      [mainLink("04")],
+    ],
+    [
+      "a button with an empty address before the right one",
+      "04",
+      ownEmailHtml("04").replace(button, (a) => a.replace("<a ", "<a href ")),
+      [ruleText("an empty link", "<a href "), mainLink("04")],
+    ],
+    [
+      "an unsubscribe link with two addresses, the right one second",
+      "04",
+      ownEmailHtml("04").replace(
+        '<a href="*|UNSUB|*">',
+        `<a href="${SITE}" href="*|UNSUB|*">`,
+      ),
+      [OWN_EMAIL_TEXT.noUnsubscribe],
+    ],
+    // A tag cut off where a browser reads no tags hides nothing after it.
+    ...[
+      ["a comment", "<!-- old: <td style='color:red -->"],
+      ["a style sheet", "<style>/* <td style=' */</style>"],
+      ["a title", "<title>From <b class='x</title>"],
+    ].map(([label, cut]) => [
+      `another site after a tag cut off in ${label}`,
+      "04",
+      extra(
+        `${cut}\n<a href="https://evil.example/s3cr3t">x</a>\n<p>It's free</p>`,
+      ),
+      [ruleText("a link to another site (evil.example)", "evil.example")],
+    ]),
+    [
+      "the same fault before and after the cut-off tag's quote ends",
+      "04",
+      extra(
+        `<!-- <td style=' -->\n<a href="https://evil.example/1">x</a>\n<p>It's free</p>\n<a href="https://evil.example/2">x</a>`,
+      ),
+      [
+        ruleText(
+          "a link to another site (evil.example)",
+          "evil.example/1",
+          "evil.example/2",
+        ),
+      ],
+    ],
+    // Nor does one cut off in an earlier comment hide what Outlook reads.
+    ...[
+      '<v:roundrect href="https://evil.example/s3cr3t"><center>It\'s here</center></v:roundrect>',
+      '<a href="https://evil.example/s3cr3t"">here</a>',
+    ].map((part) => [
+      `another site for Outlook only: ${part}`,
+      "04",
+      extra(
+        `<!-- old: <td style='color:red -->\n<!--[if mso]>${part}<![endif]-->`,
+      ),
+      [ruleText("a link to another site (evil.example)", "evil.example")],
+    ]),
+    // Nor what is no web address: each comment is read by itself.
+    ...[
+      [
+        "mailto:s3cr3t@evil.example",
+        "a mailto: link: emails link only to www.bouncing-forward.com pages and Mailchimp's merge-tag links",
+      ],
+      ["ftp://evil.example/s3cr3t", "a link that is not a web address"],
+    ].map(([address, message]) => [
+      `no web address, for Outlook only: ${address}`,
+      "04",
+      extra(
+        `<!-- old: <td style='color:red -->\n<!--[if mso]><a href="${address}">It's here</a><![endif]-->`,
+      ),
+      [ruleText(message, address)],
+    ]),
+    // A quote left open there hides nothing either, and an address counts in
+    // any attribute, or in none.
+    ...[
+      ["[if mso]>", `<b title= '<a href="https://evil.example/s3cr3t">x</a>`],
+      [
+        "[if mso]>",
+        '<td style="<!--[if mso]><a href="https://evil.example/s3cr3t">x</a>',
+      ],
+      [
+        '[if <p title="mso]>',
+        '<v:roundrect href="https://evil.example/s3cr3t">x</v:roundrect>',
+      ],
+      [
+        "[if mso]>",
+        '<v:imagedata src="https://mcusercontent.com/a.png" o:href="https://evil.example/s3cr3t"/>',
+      ],
+      ["[if mso]>", "<p>Open https://evil.example/s3cr3t, please</p>"],
+    ].map(([condition, part]) => [
+      `another site for Outlook only, written oddly: ${condition}${part}`,
+      "04",
+      extra(`\n<!--${condition}${part}<![endif]-->`),
+      [ruleText("a link to another site (evil.example)", "evil.example")],
+    ]),
+    [
+      "one picture for Outlook only is one message",
+      "04",
+      extra(
+        '\n<!--[if mso]><img src="https://evil.example/s3cr3t.png"><![endif]-->',
+      ),
+      [ruleText("an image from another host (evil.example)", "evil.example")],
+    ],
+    // A quote left open in an end tag runs on as well: nobody sees the button.
+    [
+      "a button inside an end tag's quote",
+      "04",
+      ownEmailHtml("04").replace(
+        button,
+        (a) => `<i>x</i title='>${a}<p>It's on</p>`,
+      ),
+      [mainLink("04")],
+    ],
+    [
+      "an unsubscribe address with a comment in it",
+      "04",
+      ownEmailHtml("04").replace('"*|UNSUB|*"', '"<!-->*|UNSUB|*"'),
+      [
+        ruleText("a link that is not a full https:// address", "<!-->*|UNSUB"),
+        OWN_EMAIL_TEXT.noUnsubscribe,
+      ],
+    ],
+    [
+      "a picture from elsewhere that the email asks for in advance",
+      "04",
+      ownEmailHtml("04", {
+        head: '\n<link rel="preload" as="image" imagesrcset="https://evil.example/s3cr3t.png 2x">',
+      }),
+      [ruleText("an image from another host (evil.example)", "evil.example")],
+    ],
+    // A style loads from elsewhere, however its address is written.
+    ...[
+      '@import "https:/evil.example/s3cr3t.css";',
+      '@import "https:evil.example/s3cr3t.css";',
+      '@import "https:\\\\evil.example/s3cr3t.css";',
+      'p { font-family: "a/*b"; background: image-set("https://evil.example/x.png" 1x); }',
+      '@import "https://evil.example/s3cr3t.css";',
+      "@import '//evil.example/s3cr3t.css';",
+      'p { background: image-set("https://evil.example/x.png" 1x); }',
+      'p { background: url("https://evil.example/a\'b.png"); }',
+      'p { background: url("https://evil.example/a)b.png"); }',
+      "p { background: u\\72l(https://evil.example/x.png); }",
+      // Nothing in these reads as an address until the escapes are undone.
+      "/* evil.example */ @import '\\68ttps\\3a\\2f\\2f evil\\2e example/s3cr3t.css';",
+      "/* evil.example */ p { background: \\75 rl(\\68 ttps\\:\\2f\\2f\\65vil.example/x.png); }",
+    ].map((rule) => [
+      `a style sheet from elsewhere: ${rule}`,
+      "04",
+      ownEmailHtml("04", { head: `\n<style>\n${rule}\n</style>` }),
+      [
+        ruleText(
+          "a style image or font from another host (evil.example)",
+          "evil.example",
+        ),
+      ],
+    ]),
+    ...[(part) => part, (part) => `<!--[if mso]>${part}<![endif]-->`].map(
+      (around, index) => [
+        `an address with escapes in a style attribute, ${index + 1}`,
+        "04",
+        extra(
+          `\n${around(`<p title="evil.example" style="background:image-set('\\68ttps\\3a\\2f\\2f evil\\2e example/s3cr3t.png' 1x)">x</p>`)}`,
+        ),
+        [
+          ruleText(
+            "a style image or font from another host (evil.example)",
+            "evil.example",
+          ),
+        ],
+      ],
+    ),
+    [
+      "a style attribute whose address never ends",
+      "04",
+      extra(`\n<p style="background:url(https://evil.example/x.png">x</p>`),
+      [
+        ruleText(
+          "a style image or font from another host (evil.example)",
+          "evil.example",
+        ),
+      ],
+    ],
+    [
+      "a link that tells another site it was opened",
+      "04",
+      extra(`<a href="${SITE}" ping="https://evil.example/s3cr3t">x</a>`),
+      [ruleText("a link to another site (evil.example)", "evil.example")],
+    ],
+    [
+      "several faults at once",
+      "04",
+      ownEmailHtml("05", { words: "{{DATE}}" }).replace("*|UNSUB|*", "x"),
+      [
+        OWN_EMAIL_TEXT.placeholder,
+        ruleText("a link that is not a full https:// address", 'href="x"'),
+        OWN_EMAIL_TEXT.noUnsubscribe,
+        mainLink("04"),
+      ],
+    ],
+  ];
+  for (const [label, id, html, texts] of cases) {
+    const expected = expectedFor(html, texts);
+    const found = render.ownEmailProblems(id, html, MC_EVENT);
+    assert.deepEqual(found, expected, label);
+    assert.ok(!found.join(" ").includes("s3cr3t"), label);
+    // The emails are not made with it either, and the report says which one.
+    const made = render.renderEmails(MC_EVENT, LIVE, NOW, {
+      [id]: { subject: "", html },
+    });
+    assert.deepEqual(
+      made,
+      { ok: false, problems: expected.map((text) => `${id}: ${text}`) },
+      label,
+    );
+  }
+});
+
+test("W4 the same fault in many places is one message: the first five lines are named, then 'and more'", () => {
+  const link = '<a href="https://evil.example/">x</a>\n';
+  const html = ownEmailHtml("04", { extra: `\n${link.repeat(7)}` });
+  const first = lineIn(html, "evil.example");
+  const lines = [0, 1, 2, 3, 4].map((step) => first + step);
+  assert.deepEqual(render.ownEmailProblems("04", html, MC_EVENT), [
+    `Fix this in the HTML (lines ${lines.join(", ")} and more): a link to another site (evil.example).`,
+  ]);
+});
+
+test("W4 a subject line the owner wrote: a Mailchimp tag or condition left open is refused in the same words, and the emails are not made with it", () => {
+  for (const [subject, expected] of [
+    ["", []],
+    ["See you tomorrow, *|FNAME|*", []],
+    ["*|IF:FNAME|**|FNAME|*, see*|ELSE:|*See*|END:IF|* you tomorrow", []],
+    ["5 * 3 | 2 < 4 [Replay]", []],
+    ["*|FNAME*, we start in one hour", [OWN_EMAIL_TEXT.mergeTag]],
+    ["FNAME|*, we start", [OWN_EMAIL_TEXT.mergeTag]],
+    ["*|IF:FNAME|**|FNAME|*, we start", [conditionText("IF")]],
+    ["*|INTERESTED:A:B|*We start", [conditionText("INTERESTED")]],
+    [
+      "*|IF:FNAME|**|FNAME, we start",
+      [OWN_EMAIL_TEXT.mergeTag, conditionText("IF")],
+    ],
+  ]) {
+    assert.deepEqual(render.ownSubjectProblems(subject), expected, subject);
+    const made = render.renderEmails(MC_EVENT, LIVE, NOW, {
+      "03": { subject, html: "" },
+    });
+    assert.equal(made.ok, expected.length === 0, subject);
+    if (!made.ok) {
+      assert.deepEqual(
+        made.problems,
+        expected.map((text) => `03: ${text}`),
+      );
+    }
+  }
+});
+
+test("W4 checking an own email never takes long, whatever is pasted into the box", () => {
+  // The first two once took 13 and 12 seconds at these sizes; now none of
+  // them takes a quarter of a second.
+  for (const [part, bytes, end] of [
+    ["[pending", 12_000],
+    ["url(", 99_000],
+    ["url('", 30_000],
+    ["*|IF:A|*", 30_000],
+    ["<a href='", 30_000],
+    ["/*", 30_000],
+    ["<!--", 30_000],
+    ["\u00a0", 30_000],
+    // One long text, not many short ones: these took half a minute.
+    ["<td style='background:url( ", 3_000, " '>"],
+    ["<td a", 99_000, ">"],
+    ["<td ", 99_000, "="],
+  ]) {
+    const extra =
+      end === undefined
+        ? part.repeat(Math.floor(bytes / Buffer.byteLength(part)))
+        : `${part.slice(0, -1)}${part.slice(-1).repeat(bytes)}${end}x`;
+    const started = performance.now();
+    render.ownEmailProblems("04", ownEmailHtml("04", { extra }), MC_EVENT);
+    const took = performance.now() - started;
+    assert.ok(took < 4_000, `${part}: ${Math.round(took)} ms`);
+  }
+});
+
+test("W4 the messages about the two links say exactly what to write", () => {
+  // Plain words here, not the module's own constants: a wrong tag or a wrong
+  // address in them would send the owner round in circles.
+  const noUnsubscribe = ownEmailHtml("04").replace("*|UNSUB|*", "*|ARCHIVE|*");
+  assert.match(
+    render.ownEmailProblems("04", noUnsubscribe, MC_EVENT).join(" "),
+    /address is \*\|UNSUB\|\*/,
+  );
+  assert.match(
+    render.ownEmailProblems("05", ownEmailHtml("03"), MC_EVENT).join(" "),
+    /needs a link to https:\/\/www\.bouncing-forward\.com\/conversation\/replay,/,
+  );
+  const hidden = ownEmailHtml("04")
+    .replace("*|END:IF|*", "")
+    .replace("</body>", "*|END:IF|*</body>");
+  assert.match(
+    render.ownEmailProblems("04", hidden, MC_EVENT).join(" "),
+    /hides .* Put the condition’s end \(\*\|END:IF\|\* or \*\|END:INTERESTED\|\*\) straight after the words/,
+  );
+});
+
+test("W4 the copy for the preview's frame: one <base>, so that links open nothing there; the rest as written", () => {
+  const base = '<base target="_blank">';
+  for (const [html, at] of [
+    [ownEmailHtml("04"), "<head>"],
+    [
+      ownEmailHtml("04").replace("<head>", '<HEAD lang="en">'),
+      '<HEAD lang="en">',
+    ],
+    [
+      "<html><!-- no head --><body><header>x</header></body></html>",
+      "<!-- no head -->",
+    ],
+  ]) {
+    const framed = render.framedEmail(html);
+    assert.equal(framed, html.replace(at, `${at}${base}`));
+  }
+  // A target of its own would open the page inside the frame.
+  for (const target of [
+    'target="_self"',
+    "target='_SELF'",
+    "target=_self",
+    'target=""',
+    "target",
+    'TARGET = "_top"',
+    'target="_blank2"',
+  ]) {
+    for (const [before, after] of [
+      [`<a href="/x" ${target}>x</a>`, "data-target"],
+      [`<a title="a > b" ${target} href="/x">x</a>`, "data-target"],
+      [`<area href="/x" ${target}>`, "data-target"],
+    ]) {
+      const page = (tag) => `<head></head><body>${tag}</body>`;
+      assert.equal(
+        render.framedEmail(page(before)),
+        page(before)
+          .replace(/(?<= )target(?=[ =>])/i, after)
+          .replace("<head>", `<head>${base}`),
+        before,
+      );
+    }
+  }
+  // Words and other tags stay, whatever they say.
+  const words =
+    '<head></head><body><p title="target=x">target="_self"</p></body>';
+  assert.equal(
+    render.framedEmail(words),
+    words.replace("<head>", `<head>${base}`),
+  );
+});
+
+test("W4 unreadableLine: the line of the first thing a mail program could read in two ways, or null", () => {
+  for (const id of EMAIL_IDS) {
+    assert.equal(mm.unreadableLine(ownEmailHtml(id)), null, id);
+    assert.equal(
+      mm.unreadableLine(renderedFor(MC_EVENT, LIVE)[id].html),
+      null,
+      `${id}: the standard email`,
+    );
+  }
+  const lineOf = (html, text) =>
+    html.slice(0, html.indexOf(text)).split("\n").length;
+  for (const bad of [
+    "Cost < value",
+    "\n<!-- a comment left open",
+    '\n<p style="color:red>quotes left open</p>',
+    "\n<iframe></iframe>",
+    "\n<svg></svg>",
+    "\n<script></script>",
+    "\n<style>left open",
+    "\n<p/class=x>odd</p>",
+  ]) {
+    const html = ownEmailHtml("04", { extra: bad });
+    const mark = bad.trimStart();
+    assert.equal(
+      mm.unreadableLine(html),
+      lineOf(html, mark.slice(mark.indexOf("<"))),
+      bad.trim(),
+    );
+  }
+});
+
+test("W4 prepare sends the owner's emails as written, without Mailchimp's editing marks, under the same titles, audiences and sender; a rerun changes nothing; schedule and status read them as current", async () => {
+  const ownEmails = {
+    "02": { subject: "Tomorrow, at 8", html: ownEmailHtml("02") },
+    "05": { subject: "", html: ownEmailHtml("05") },
+  };
+  const fake = managerFake();
+  const withOwn = (extra = {}) => deps(fake, { ownEmails, ...extra });
+  const { report, writes } = await runOp(fake, () =>
+    mm.prepare(MC_EVENT, LIVE, withOwn()),
+  );
+  assert.equal(report.outcome, "done", allText(report));
+  assert.equal(writes.length, 16);
+  const standard = renderedFor(MC_EVENT, LIVE);
+  for (const id of IDS) {
+    const [campaign] = fake.titled(id);
+    const mine = ownEmails[id];
+    const wanted = mine?.html ?? standard[id].html;
+    assert.equal(campaign.settings.title, TITLE(id));
+    assert.equal(
+      campaign.settings.subject_line,
+      mine?.subject || standard[id].subject,
+      id,
+    );
+    assert.equal(campaign.settings.from_name, "Bouncing Forward");
+    assert.equal(campaign.settings.preview_text, "", "the email has its own");
+    const mark = `<!-- bf-webinar-manager content ${sha256(wanted)} -->\n`;
+    assert.equal(campaign.html.replace(mark, ""), withoutMarks(wanted), id);
+    assert.doesNotMatch(campaign.html, /\bmc:/, id);
+  }
+  const again = await runOp(fake, () => mm.prepare(MC_EVENT, LIVE, withOwn()));
+  assert.equal(again.report.outcome, "done", allText(again.report));
+  assert.equal(again.writes.length, 0, "everything is in place");
+
+  const planned = await runOp(fake, () =>
+    mm.schedule(MC_EVENT, LIVE, withOwn(), NOW),
+  );
+  assert.equal(planned.report.outcome, "done", allText(planned.report));
+  const table = await runOp(fake, () => mm.status(MC_EVENT, LIVE, withOwn()));
+  assert.deepEqual(
+    table.report.emails.map((row) => [row.id, row.status, row.upToDate]),
+    [
+      ["02", "schedule", true],
+      ["03", "schedule", true],
+      ["04", "schedule", true],
+      ["05", "save", true],
+      ["06", "save", true],
+      ["07", "save", true],
+    ],
+  );
+  assert.equal(
+    table.report.emails.find((row) => row.id === "02").subject,
+    "Tomorrow, at 8",
+  );
+
+  // A new version of one email: only that draft changes. Back to the
+  // standard email: again only that one.
+  const changed = {
+    ...ownEmails,
+    "05": { subject: "", html: ownEmailHtml("05", { words: "New words." }) },
+  };
+  for (const [emails, label] of [
+    [changed, "new words"],
+    [{ "02": ownEmails["02"] }, "the standard email again"],
+  ]) {
+    const { report: updated, writes: sent } = await runOp(fake, () =>
+      mm.prepare(MC_EVENT, LIVE, deps(fake, { ownEmails: emails })),
+    );
+    assert.equal(updated.outcome, "done", `${label}: ${allText(updated)}`);
+    assert.deepEqual(
+      sent.map((write) => [write.method, write.path]),
+      [["PUT", `/campaigns/${fake.titled("05")[0].id}/content`]],
+      label,
+    );
+  }
+  // Status without the owner's 02 (as if it had been changed since): stale.
+  const { report: stale } = await runOp(fake, () =>
+    mm.status(MC_EVENT, LIVE, deps(fake)),
+  );
+  assert.equal(stale.emails.find((row) => row.id === "02").upToDate, false);
+});
+
+test("W4 the content check sets only Mailchimp's own editing marks aside: a copy with or without them is the same email; any other change is not", async () => {
+  // Mailchimp holds the copy as sent, then something happens to it.
+  const html = ownEmailHtml("04", {
+    extra: '<p mc:disable-tracking="x">Words <b>here</b></p>',
+  });
+  const ownEmails = { "04": { subject: "", html } };
+  const current = async (change) => {
+    const fake = managerFake();
+    const first = await mm.prepare(MC_EVENT, LIVE, deps(fake, { ownEmails }));
+    assert.equal(first.outcome, "done", allText(first));
+    const [campaign] = fake.titled("04");
+    const before = campaign.html;
+    campaign.html = change(before);
+    assert.notEqual(campaign.html, before, "the change did something");
+    const { report } = await runOp(fake, () =>
+      mm.status(MC_EVENT, LIVE, deps(fake, { ownEmails })),
+    );
+    return report.emails.find((row) => row.id === "04").upToDate;
+  };
+  // The marks back in place, others of the same kind, in any quotes.
+  for (const [from, to] of [
+    ["<h1>", '<h1 mc:edit="title">'],
+    ["<h1>", "<h1 mc:edit='title'>"],
+    ["<h1>", "<h1 MC:EDIT=title>"],
+    [
+      "<h1>",
+      '<h1 mc:label="Title" mc:hideable mc:repeatable="x" mc:variant="y">',
+    ],
+  ]) {
+    assert.equal(await current((copy) => copy.replace(from, to)), true, to);
+  }
+  // Anything else is part of the email.
+  for (const [from, to] of [
+    [' mc:disable-tracking="x"', ""],
+    ["<h1>", '<h1 title="mc:edit">'],
+    ["<h1>", '<h1 data-mc:edit="x">'],
+    ["<h1>Heading", "<h1>mc:edit=&quot;x&quot; Heading"],
+    ["<b>here</b>", "<b>there</b>"],
+    ["/conversation/join", "/conversation/replay"],
+  ]) {
+    assert.equal(await current((copy) => copy.replace(from, to)), false, to);
+  }
+  // The marks go only where they are attributes: never out of the words, a
+  // comment, a style or another attribute's value.
+  const tricky = ownEmailHtml("04", {
+    words: 'The words mc:edit="body" stay',
+    extra:
+      '<!-- <td mc:edit="note"> --><p title=\' mc:edit="t" \' mc:edit="p">x</p>',
+    head: '<style>/* mc:edit="css" */</style>',
+  });
+  const sent = mm.campaignHtml(tricky);
+  for (const kept of [
+    'The words mc:edit="body" stay',
+    '<!-- <td mc:edit="note"> -->',
+    "<p title=' mc:edit=\"t\" '>x</p>",
+    '/* mc:edit="css" */',
+  ]) {
+    assert.ok(sent.includes(kept), kept);
+  }
+});
+
+test("W4 the fingerprint goes right before the last </body>, whatever letters the email has", () => {
+  // "İ" is one character, its lower-case form two: a position found in a
+  // lower-case copy would cut the closing tag.
+  for (const [words, close] of [
+    ["See you in İstanbul, İzmir and İznik", "</body>"],
+    ["Plain words", "</BODY >"],
+    ["A comment <!-- </body> --> first", "</body>"],
+  ]) {
+    const html = ownEmailHtml("04", { words }).replace("</body>", close);
+    const sent = mm.campaignHtml(html);
+    const mark = `${FINGERPRINT_COMMENT.exec(sent)[0]}\n`;
+    assert.equal(sent.replace(mark, ""), withoutMarks(html), words);
+    // Only the end of the email follows: not a </body> that a comment holds.
+    const rest = sent.slice(sent.indexOf(mark) + mark.length);
+    assert.equal(rest.replace(/\s+/g, ""), `${close}</html>`.replace(" ", ""));
+  }
+});
+
+test("W4 prepare and schedule refuse an own email that breaks a rule before asking Mailchimp anything; email 01's faults count too", async () => {
+  const fake = managerFake();
+  for (const [id, html, problem] of [
+    [
+      "04",
+      ownEmailHtml("04", { extra: '<a href="https://evil.example/a">x</a>' }),
+      ruleText("a link to another site (evil.example)", "evil.example"),
+    ],
+    [
+      "01",
+      ownEmailHtml("01").replace('<a href="*|UNSUB|*">Unsubscribe</a>', ""),
+      OWN_EMAIL_TEXT.noUnsubscribe,
+    ],
+  ]) {
+    const ownEmails = { [id]: { subject: "", html } };
+    for (const run of [
+      () => mm.prepare(MC_EVENT, LIVE, deps(fake, { ownEmails })),
+      () => mm.schedule(MC_EVENT, LIVE, deps(fake, { ownEmails }), NOW),
+    ]) {
+      const { report, requests } = await runOp(fake, run);
+      assert.equal(report.outcome, "refused", allText(report));
+      assert.equal(requests.length, 0);
+      assert.deepEqual(levels(report, "problem"), [
+        `the emails cannot be made: ${id}: ${expectedFor(html, [problem])[0]}`,
+      ]);
+    }
+  }
 });
 
 test("the Manager's modules printed nothing during this file's runs", () => {

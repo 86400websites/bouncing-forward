@@ -4,7 +4,9 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import { compileFunction } from "node:vm";
+import { brotliCompressSync, brotliDecompressSync } from "node:zlib";
 import ts from "typescript";
+import { ownEmailHtml } from "./own-email-fixture.mjs";
 
 // W3 Webinar Manager — unit tests for SPEC-W3 §4: the 004 SQL (static
 // shape), manager-store.ts (requests, strict answers, failures, stored
@@ -327,7 +329,6 @@ const WORDS = {
       "One small step for the week ahead.",
     ],
     formHeading: "Save your free seat",
-    formHelper: "It takes 20 seconds. We’ll email your joining link.",
     submit: "Save my free seat",
     closingHeading: "Ready when you are.",
     closingBody: "One hour. Camera off if you like. Bring a pen.",
@@ -916,11 +917,39 @@ function fakeMailchimpModule(order) {
               id: "02",
               status: "schedule",
               sendAt: new Date("2099-01-06T06:00:00Z"),
+              plannedAt: new Date("2099-01-06T06:00:00Z"),
               upToDate: true,
+              elsewhere: false,
             },
-            { id: "03", status: "save", sendAt: null, upToDate: false },
-            { id: "04", status: "missing", sendAt: null, upToDate: null },
-            { id: "05", status: "weird<script>", sendAt: null, upToDate: null },
+            ...[
+              ["03", "save", false],
+              ["04", "missing", null],
+              ["05", "weird<script>", null],
+            ].map(([id, status, upToDate]) => ({
+              id,
+              status,
+              sendAt: null,
+              plannedAt: null,
+              upToDate,
+              elsewhere: false,
+            })),
+            {
+              id: "06",
+              status: "schedule",
+              sendAt: new Date("2099-01-11T07:00:00Z"),
+              plannedAt: new Date("2099-01-11T10:00:00Z"),
+              upToDate: true,
+              elsewhere: true,
+            },
+            // Older words, 10 minutes before it goes; its new time is later.
+            {
+              id: "07",
+              status: "schedule",
+              sendAt: new Date(NOW.getTime() + 10 * 60_000),
+              plannedAt: new Date("2099-01-12T07:00:00Z"),
+              upToDate: false,
+              elsewhere: true,
+            },
           ],
         });
       },
@@ -1503,11 +1532,12 @@ const PAGE_WORD_KEYS = [
   "getHeading",
   "coverHeading",
   "formHeading",
-  "formHelper",
   "submit",
   "closingHeading",
   "closingBody",
 ];
+/** W4: the only page words a webinar needs; any other may be empty. */
+const NEEDED_PAGE_WORDS = ["headline", "host", "formHeading", "submit"];
 
 test("W3 §3a constants: version 1, one session 'main', the offer at /premium; the spec's word limits; the form fields in form order", () => {
   assert.equal(model.MANAGER_VERSION, 1);
@@ -1528,7 +1558,8 @@ test("W3 §3a constants: version 1, one session 'main', the offer at /premium; t
     }
   }
   assert.equal(listItem, 160);
-  assert.deepEqual({ ...listItems }, { min: 1, max: 6 });
+  assert.deepEqual({ ...listItems }, { max: 6 });
+  assert.deepEqual([...model.REQUIRED_PAGE_WORDS], NEEDED_PAGE_WORDS);
   assert.deepEqual({ ...offer }, { heading: 200, body: 400, cta: 200 });
   assert.deepEqual(
     [...model.DRAFT_FIELDS],
@@ -1556,7 +1587,6 @@ test("W3 §3a constants: version 1, one session 'main', the offer at /premium; t
         "coverHeading",
         "cover",
         "formHeading",
-        "formHelper",
         "submit",
         "closingHeading",
         "closingBody",
@@ -1564,6 +1594,11 @@ test("W3 §3a constants: version 1, one session 'main', the offer at /premium; t
       "words.offer.heading",
       "words.offer.body",
       "words.offer.cta",
+      // W4: the owner's own emails, a subject and the HTML for each.
+      ...["01", "02", "03", "04", "05", "06", "07"].flatMap((id) => [
+        `emails.${id}.subject`,
+        `emails.${id}.html`,
+      ]),
     ],
   );
 });
@@ -1840,9 +1875,10 @@ test("W3 §3a every shape rule names its field, with the model's own words", () 
     [withDraft((d) => (d.offerEndsDate = "2099-13-01")), "offerEndsDate"],
     [withDraft((d) => (d.offerEndsDate = "13/01/2099")), "offerEndsDate"],
     [withDraft((d) => (d.offerEndsDate = "1999-01-01")), "offerEndsDate"],
-    [withDraft((d) => (d.offerCode = "ab")), "offerCode"],
-    [withDraft((d) => (d.offerCode = "x".repeat(31))), "offerCode"],
-    [withDraft((d) => (d.offerCode = "CODE-77")), "offerCode"],
+    [withDraft((d) => (d.offerCode = "--")), "offerCode"],
+    [withDraft((d) => (d.offerCode = "x".repeat(51))), "offerCode"],
+    [withDraft((d) => (d.offerCode = "CODE_77")), "offerCode"],
+    [withDraft((d) => (d.offerCode = "CODE–77")), "offerCode"],
     [withDraft((d) => (d.offerCode = "with space")), "offerCode"],
     [withDraft((d) => (d.offerCode = "ÇODE77")), "offerCode"],
     [offered((d) => (d.offerCode = "CODE77")), "offerCode"],
@@ -1867,15 +1903,22 @@ test("W3 §3a every shape rule names its field, with the model's own words", () 
       "words.page.eyebrow",
     ],
     [withDraft((d) => (d.words.page.host = "")), "words.page.host"],
-    [withDraft((d) => delete d.words.page.hostLine), "words.page.hostLine"],
+    [withDraft((d) => delete d.words.page.host), "words.page.host"],
+    [withDraft((d) => (d.words.page.hostLine = 7)), "words.page.hostLine"],
+    [withDraft((d) => (d.words.page.headline = " ")), "words.page.headline"],
+    [
+      withDraft((d) => (d.words.page.formHeading = "")),
+      "words.page.formHeading",
+    ],
+    [withDraft((d) => (d.words.page.submit = "")), "words.page.submit"],
     [withDraft((d) => (d.words.page.submit = 7)), "words.page.submit"],
     [
       withDraft((d) => (d.words.page.closingBody = "line\nbreak")),
       "words.page.closingBody",
     ],
     [
-      withDraft((d) => (d.words.page.formHelper = "evil‮override")),
-      "words.page.formHelper",
+      withDraft((d) => (d.words.page.formHeading = "evil‮override")),
+      "words.page.formHeading",
     ],
     [
       withDraft(
@@ -1887,9 +1930,7 @@ test("W3 §3a every shape rule names its field, with the model's own words", () 
       withDraft((d) => (d.words.page.closingHeading = "Join us […] tonight")),
       "words.page.closingHeading",
     ],
-    [withDraft((d) => (d.words.page.get = [])), "words.page.get"],
-    [withDraft((d) => (d.words.page.get = ["", "  "])), "words.page.get"],
-    [withDraft((d) => delete d.words.page.get), "words.page.get"],
+    [withDraft((d) => (d.words.page.get = null)), "words.page.get"],
     [withDraft((d) => (d.words.page.get = "one item")), "words.page.get"],
     [
       withDraft(
@@ -2010,7 +2051,7 @@ test("W3 §3a every shape rule names its field, with the model's own words", () 
   );
 });
 
-test("W3 §3a limits: at the limit accepted, one over refused with the counts; lists of 1–6 with 20 inputs at most; lengths in UTF-16 units", () => {
+test("W3 §3a limits: at the limit accepted, one over refused with the counts; lists of up to 6 with 20 inputs at most; lengths in UTF-16 units", () => {
   for (const key of PAGE_WORD_KEYS) {
     const max = model.WORD_LIMITS.page[key];
     assert.deepEqual(
@@ -2093,10 +2134,6 @@ test("W3 §3a limits: at the limit accepted, one over refused with the counts; l
     ["words.page.cover"],
     "more than 20 inputs are refused outright",
   );
-  assert.deepEqual(
-    problemsOf(withDraft((d) => (d.words.page.get = ["", " "]))),
-    [{ field: "words.page.get", message: TEXT.listEmpty }],
-  );
   assert.deepEqual(problemsOf(withDraft((d) => (d.words.page.get = "one"))), [
     { field: "words.page.get", message: TEXT.listNotList },
   ]);
@@ -2109,6 +2146,78 @@ test("W3 §3a limits: at the limit accepted, one over refused with the counts; l
       },
     ],
   );
+});
+
+test("W4 only the headline, the host, the form's heading and its button are needed: every other page word and both lists may be empty or absent, and the webinar still runs", () => {
+  const optional = PAGE_WORD_KEYS.filter(
+    (key) => !NEEDED_PAGE_WORDS.includes(key),
+  );
+  assert.equal(optional.length, PAGE_WORD_KEYS.length - 4);
+  // Empty, blank or absent: accepted, and stored as "".
+  for (const key of optional) {
+    for (const change of [
+      (page) => (page[key] = ""),
+      (page) => (page[key] = "   "),
+      (page) => delete page[key],
+    ]) {
+      const checked = model.validateDraft(
+        withDraft((d) => change(d.words.page)),
+        NOW,
+      );
+      assert.equal(checked.ok, true, `${key}: ${JSON.stringify(checked)}`);
+      assert.equal(checked.draft.words.page[key], "", key);
+    }
+  }
+  for (const list of ["get", "cover"]) {
+    for (const change of [
+      (page) => (page[list] = []),
+      (page) => (page[list] = ["", "  "]),
+      (page) => delete page[list],
+    ]) {
+      const checked = model.validateDraft(
+        withDraft((d) => change(d.words.page)),
+        NOW,
+      );
+      assert.equal(checked.ok, true, list);
+      assert.deepEqual(checked.draft.words.page[list], [], list);
+    }
+  }
+  // A needed word left empty is named, whatever else is empty.
+  const bare = withDraft((d) => {
+    for (const key of PAGE_WORD_KEYS) d.words.page[key] = "";
+    d.words.page.get = [];
+    d.words.page.cover = [];
+  });
+  assert.deepEqual(
+    problemsOf(bare),
+    NEEDED_PAGE_WORDS.map((key) => ({
+      field: `words.page.${key}`,
+      message: TEXT.required,
+    })),
+  );
+  // Only those four: W1 reads the webinar as ready, and it reads back.
+  const least = withDraft((d) => {
+    for (const key of optional) d.words.page[key] = "";
+    d.words.page.get = [];
+    d.words.page.cover = [];
+  });
+  const checked = model.validateDraft(least, NOW);
+  assert.equal(checked.ok, true, JSON.stringify(checked));
+  assert.deepEqual(model.validateDraft(checked.draft, NOW), checked);
+  const event = model.toWebinarEvent(checked.draft);
+  assert.equal(
+    config.readCampaignConfig(
+      model.toSettings(checked.draft),
+      campaignFor(event),
+    ).kind,
+    "ready",
+  );
+  // A draft saved before W4 still holds the line under the form heading: it
+  // is dropped, and the draft stays valid.
+  const older = withDraft((d) => (d.words.page.formHelper = "20 seconds."));
+  const read = model.validateDraft(older, NOW);
+  assert.equal(read.ok, true);
+  assert.ok(!("formHelper" in read.draft.words.page));
 });
 
 test("W3 §3a accepted values: lengths, times, dates, links (normalised) and codes on the right side of every rule", () => {
@@ -2147,7 +2256,7 @@ test("W3 §3a accepted values: lengths, times, dates, links (normalised) and cod
   ]) {
     assert.equal(accepted((d) => (d.replayUrl = url), url).replayUrl, url);
   }
-  for (const code of ["ABC", "x".repeat(30), "Code2099"]) {
+  for (const code of ["BF-Webinar", "A", "ab", "x".repeat(50), "Code2099"]) {
     assert.equal(accepted((d) => (d.offerCode = code), code).offerCode, code);
   }
   assert.equal(
@@ -2295,9 +2404,13 @@ test("W3 §3a offer pairs and the code: both end values or neither; a code needs
     ),
     [{ field: "offerCode", message: TEXT.codeNeedsOffer }],
   );
-  assert.deepEqual(problemsOf(withDraft((d) => (d.offerCode = "ab"))), [
+  assert.deepEqual(problemsOf(withDraft((d) => (d.offerCode = "BF Webinar"))), [
     { field: "offerCode", message: TEXT.codePattern },
   ]);
+  assert.equal(
+    TEXT.codePattern,
+    "Use letters, digits and dashes only, with no spaces, up to 50 characters. For example: BF-Webinar.",
+  );
   assert.deepEqual(
     problemsOf(withDraft((d) => (d.email02At = "2099-01-06T18:10"))),
     [{ field: "email02At", message: TEXT.email02Quarter }],
@@ -2345,7 +2458,7 @@ test("W3 §3a emails 05, 06 and 07 at the owner's own times (empty = planned): q
   const noOffer = (times) =>
     set({ offerEndsDate: "", offerEndsTime: "", ...times });
   const only = (field, message) => [{ field, message }];
-  const OFFER_END = "Tue 13 Jan at 23:59";
+  const OFFER_END = "Tue 13 Jan at 23:59 SAST";
   const FIELDS = [
     ["email05At", "05"],
     ["email06At", "06"],
@@ -2411,7 +2524,7 @@ test("W3 §3a emails 05, 06 and 07 at the owner's own times (empty = planned): q
       problemsOf(set({ email05At: at })),
       only(
         "email05At",
-        fill(TEXT.email05AfterEnd, { end: "Wed 7 Jan at 09:00" }),
+        fill(TEXT.email05AfterEnd, { end: "Wed 7 Jan at 09:00 SAST" }),
       ),
       at,
     );
@@ -2454,7 +2567,7 @@ test("W3 §3a emails 05, 06 and 07 at the owner's own times (empty = planned): q
       fill(TEXT.sendAfterPlanned, {
         email: "06",
         previous: "05",
-        when: "Thu 8 Jan at 09:00",
+        when: "Thu 8 Jan at 09:00 SAST",
       }),
     ),
   );
@@ -2482,7 +2595,7 @@ test("W3 §3a emails 05, 06 and 07 at the owner's own times (empty = planned): q
       fill(TEXT.sendAfterPlanned, {
         email: "07",
         previous: "06",
-        when: "Sun 11 Jan at 09:00",
+        when: "Sun 11 Jan at 09:00 SAST",
       }),
     ),
   );
@@ -2503,7 +2616,7 @@ test("W3 §3a emails 05, 06 and 07 at the owner's own times (empty = planned): q
       fill(TEXT.sendBeforePlanned, {
         email: "05",
         next: "06",
-        when: "Sun 11 Jan at 09:00",
+        when: "Sun 11 Jan at 09:00 SAST",
       }),
     ),
   );
@@ -2514,7 +2627,7 @@ test("W3 §3a emails 05, 06 and 07 at the owner's own times (empty = planned): q
       fill(TEXT.sendBeforePlanned, {
         email: "06",
         next: "07",
-        when: "Tue 13 Jan at 09:00",
+        when: "Tue 13 Jan at 09:00 SAST",
       }),
     ),
   );
@@ -2524,25 +2637,34 @@ test("W3 §3a emails 05, 06 and 07 at the owner's own times (empty = planned): q
     ),
     [],
   );
-  // 07's planned day is the offer's last open day: a deadline at midnight
-  // counts the day before.
-  assert.deepEqual(
-    problemsOf(
-      set({
-        offerEndsDate: "2099-01-14",
-        offerEndsTime: "00:00",
-        email06At: "2099-01-13T09:00",
-      }),
-    ),
-    only(
-      "email06At",
-      fill(TEXT.sendBeforePlanned, {
-        email: "06",
-        next: "07",
-        when: "Tue 13 Jan at 09:00",
-      }),
-    ),
-  );
+  // 07 is planned at the last 09:00 before the offer ends: a deadline at
+  // midnight, in the early hours or at 09:00 counts the day before.
+  for (const offerEndsTime of ["00:00", "01:59", "09:00"]) {
+    assert.deepEqual(
+      problemsOf(
+        set({
+          offerEndsDate: "2099-01-14",
+          offerEndsTime,
+          email06At: "2099-01-13T09:00",
+        }),
+      ),
+      only(
+        "email06At",
+        fill(TEXT.sendBeforePlanned, {
+          email: "06",
+          next: "07",
+          when: "Tue 13 Jan at 09:00 SAST",
+        }),
+      ),
+      offerEndsTime,
+    );
+    // 07 left empty fits such a deadline by itself.
+    assert.deepEqual(
+      problemsOf(set({ offerEndsDate: "2099-01-14", offerEndsTime })),
+      [],
+      offerEndsTime,
+    );
+  }
 
   // Several at once, each against its own field, in form order.
   const several = problemsOf(
@@ -2585,8 +2707,8 @@ test("W3 §3a emails 05, 06 and 07 at the owner's own times (empty = planned): q
         field: "email06At",
         message: fill(TEXT.plannedAfterOfferEnd, {
           email: "06",
-          when: "Sun 11 Jan at 09:00",
-          end: "Fri 9 Jan at 23:59",
+          when: "Sun 11 Jan at 09:00 SAST",
+          end: "Fri 9 Jan at 23:59 SAST",
         }),
       },
     ],
@@ -2611,41 +2733,32 @@ test("W3 §3a emails 05, 06 and 07 at the owner's own times (empty = planned): q
         field: "email07At",
         message: fill(TEXT.plannedNotAfterPrevious, {
           email: "07",
-          when: "Sun 11 Jan at 09:00",
+          when: "Sun 11 Jan at 09:00 SAST",
           previous: "06",
-          previousWhen: "Sun 11 Jan at 09:00",
+          previousWhen: "Sun 11 Jan at 09:00 SAST",
         }),
       },
     ],
   );
-  // A morning deadline: 07's planned 09:00 on the last open day is too late.
-  assert.deepEqual(
-    problemsOf(set({ offerEndsDate: "2099-01-12", offerEndsTime: "08:00" })),
-    [
-      {
-        field: "email07At",
-        message: fill(TEXT.plannedAfterOfferEnd, {
-          email: "07",
-          when: "Mon 12 Jan at 09:00",
-          end: "Mon 12 Jan at 08:00",
-        }),
-      },
-    ],
-  );
-  // Exactly at the deadline is not before it (verification, 2 Dec 2026).
-  assert.deepEqual(
-    problemsOf(set({ offerEndsDate: "2099-01-12", offerEndsTime: "09:00" })),
-    [
-      {
-        field: "email07At",
-        message: fill(TEXT.plannedAfterOfferEnd, {
-          email: "07",
-          when: "Mon 12 Jan at 09:00",
-          end: "Mon 12 Jan at 09:00",
-        }),
-      },
-    ],
-  );
+  // A morning deadline plans 07 for the day before (W4), here 06's own day.
+  // Exactly 09:00 is not before the deadline (verification, 2 Dec 2026).
+  for (const offerEndsTime of ["08:00", "09:00"]) {
+    assert.deepEqual(
+      problemsOf(set({ offerEndsDate: "2099-01-12", offerEndsTime })),
+      [
+        {
+          field: "email07At",
+          message: fill(TEXT.plannedNotAfterPrevious, {
+            email: "07",
+            when: "Sun 11 Jan at 09:00 SAST",
+            previous: "06",
+            previousWhen: "Sun 11 Jan at 09:00 SAST",
+          }),
+        },
+      ],
+      offerEndsTime,
+    );
+  }
   // An offer ending the next evening: 06's planned Sunday is past it, and
   // 07's planned 09:00 on Thursday is not after 05's planned 09:00 on
   // Thursday. Both are named in the same save (verification, 2 Dec 2026: 07
@@ -2657,17 +2770,17 @@ test("W3 §3a emails 05, 06 and 07 at the owner's own times (empty = planned): q
         field: "email06At",
         message: fill(TEXT.plannedAfterOfferEnd, {
           email: "06",
-          when: "Sun 11 Jan at 09:00",
-          end: "Thu 8 Jan at 23:59",
+          when: "Sun 11 Jan at 09:00 SAST",
+          end: "Thu 8 Jan at 23:59 SAST",
         }),
       },
       {
         field: "email07At",
         message: fill(TEXT.plannedNotAfterPrevious, {
           email: "07",
-          when: "Thu 8 Jan at 09:00",
+          when: "Thu 8 Jan at 09:00 SAST",
           previous: "05",
-          previousWhen: "Thu 8 Jan at 09:00",
+          previousWhen: "Thu 8 Jan at 09:00 SAST",
         }),
       },
     ],
@@ -2687,15 +2800,15 @@ test("W3 §3a emails 05, 06 and 07 at the owner's own times (empty = planned): q
         field: "email06At",
         message: fill(TEXT.plannedAfterOfferEnd, {
           email: "06",
-          when: "Sun 11 Jan at 09:00",
-          end: "Thu 8 Jan at 23:59",
+          when: "Sun 11 Jan at 09:00 SAST",
+          end: "Thu 8 Jan at 23:59 SAST",
         }),
       },
       {
         field: "email07At",
         message: fill(TEXT.plannedNotAfterChosen, {
           email: "07",
-          when: "Thu 8 Jan at 09:00",
+          when: "Thu 8 Jan at 09:00 SAST",
           previous: "05",
         }),
       },
@@ -2731,8 +2844,8 @@ test("W3 §3a emails 05, 06 and 07 at the owner's own times (empty = planned): q
         field: "email05At",
         message: fill(TEXT.plannedAfterOfferEnd, {
           email: "05",
-          when: "Thu 8 Jan at 09:00",
-          end: "Wed 7 Jan at 23:59",
+          when: "Thu 8 Jan at 09:00 SAST",
+          end: "Wed 7 Jan at 23:59 SAST",
         }),
       },
       {
@@ -2740,7 +2853,7 @@ test("W3 §3a emails 05, 06 and 07 at the owner's own times (empty = planned): q
         message: fill(TEXT.sendBeforePlanned, {
           email: "06",
           next: "07",
-          when: "Wed 7 Jan at 09:00",
+          when: "Wed 7 Jan at 09:00 SAST",
         }),
       },
     ],
@@ -2907,7 +3020,9 @@ test("W3 §3a every W1 problem maps to the closest field with the model's words;
       [{ field: "offerCode", message: TEXT.codeNeedsOffer }],
     ],
     [
-      invalid("BF_WEBINAR_OFFER_CODE: must be 3–30 letters or digits"),
+      invalid(
+        "BF_WEBINAR_OFFER_CODE: must be letters, digits or dashes, at most 50",
+      ),
       [{ field: "offerCode", message: TEXT.codePattern }],
     ],
     [
@@ -4459,8 +4574,6 @@ const SEAT_BODY = {
   intent: "seat",
   email: EMAIL,
   first_name: "Ann",
-  last_name: "",
-  country: "",
   session: "",
   bf_trap: "",
 };
@@ -4735,6 +4848,44 @@ test("W3 §3c wiring, manager mode: /conversation, /conversation/replay and thei
   }
   assert.deepEqual(seen, [["unavailable"], ["unavailable"]]);
   w.store.state.down = false;
+});
+
+test("W4 the replay page shows the owner's promo code exactly as typed, and no empty line when the webinar has no line above its title", async () => {
+  // Not <div>: the two buttons are stand-ins here, so their boxes are empty.
+  const EMPTY = /<(p|h1|h2|span)\b[^>]*><\/\1>/;
+  const replayHtml = async (change) => {
+    const w = routeWorld({ mocks: pageMocks([]) });
+    w.store.seed(
+      withDraft((d) => {
+        d.replayUrl = "https://youtu.be/abc";
+        change(d);
+      }),
+    );
+    const replay = w.L("app/conversation/replay/page.tsx");
+    const html = renderToStaticMarkup(await w.request(() => replay.default()));
+    OUTPUTS.push(html);
+    return html;
+  };
+  const html = await replayHtml((d) => {
+    d.offerCode = "BF-Webinar";
+    d.words.page.eyebrow = "";
+  });
+  assert.ok(html.includes(COPY.replay.readyHeading));
+  assert.ok(!html.includes(WORDS.page.eyebrow));
+  const code = /<span class="([^"]*)">BF-Webinar<\/span>/.exec(html);
+  assert.ok(code, "the code in a box of its own");
+  assert.match(code[1], /\bselect-all\b/, "one click selects all of it");
+  assert.doesNotMatch(code[1], /\b(?:upper|lower|capital)/, "never re-cased");
+  assert.ok(textOf(html).includes(COPY.replay.offerCodeHint));
+  assert.doesNotMatch(html, EMPTY, "nothing empty");
+
+  // No code: the offer without the code's two lines; the eyebrow is back.
+  const plain = await replayHtml(() => {});
+  assert.ok(plain.includes(WORDS.page.eyebrow));
+  assert.ok(plain.includes(WORDS.offer.heading));
+  assert.ok(!plain.includes(COPY.replay.offerCodeLabel));
+  assert.ok(!textOf(plain).includes(COPY.replay.offerCodeHint));
+  assert.doesNotMatch(plain, EMPTY, "nothing empty");
 });
 
 test("W3 §3c wiring, manager mode: /report and /report/start-again read the published webinar's numbers; sign-in limits and the reset are keyed to it; sign-out reads nothing", async () => {
@@ -5495,6 +5646,10 @@ function formFields(model, overrides = {}) {
   };
   model.details.forEach(add);
   for (const group of model.words) group.fields.forEach(add);
+  for (const email of model.emails.emails) {
+    add(email.subject);
+    add(email.html);
+  }
   return { ...fields, ...overrides };
 }
 
@@ -5714,6 +5869,7 @@ test("W3 §3f the view of a webinar: its form (date shown, never edited; the sta
   const form = working.draftForm;
   assert.equal(form.eventId, DRAFT_ID);
   assert.equal(form.revision, 1);
+  assert.equal(form.date, "2099-01-07");
   assert.equal(form.dateText, "Wednesday 7 January 2099");
   assert.equal(form.timeLocked, null);
   assert.equal(form.intro, fill(M.details.intro, { id: DRAFT_ID }));
@@ -5756,13 +5912,18 @@ test("W3 §3f the view of a webinar: its form (date shown, never edited; the sta
     others.every((field) => field.ist === false),
     "IST only for the start",
   );
+  assert.deepEqual(
+    form.details.filter((field) => field.gmt).map((field) => field.name),
+    ["offerEndsTime"],
+    "GMT only for the offer's end",
+  );
   // The saved Zoom link is never sent to the page: an empty box, a note.
   const zoomField = form.details.find((f) => f.name === "zoomUrl");
   assert.deepEqual(
     [zoomField.value, zoomField.hint],
     ["", M.details.zoomSavedHint],
   );
-  assert.equal(form.details.find((f) => f.name === "offerCode").max, 30);
+  assert.equal(form.details.find((f) => f.name === "offerCode").max, 50);
   const words = form.words.flatMap((group) => group.fields);
   assert.deepEqual(
     words.map((field) => field.name),
@@ -5770,6 +5931,19 @@ test("W3 §3f the view of a webinar: its form (date shown, never edited; the sta
   );
   const byName = (name) => words.find((field) => field.name === name);
   assert.equal(byName("words.page.headline").max, 90);
+  // Emptying the heading over a list doesn't take it away: the hint says so.
+  assert.deepEqual(
+    words.filter((field) => field.hint).map(({ name, hint }) => [name, hint]),
+    [
+      ["words.page.getHeading", "What you’ll get"],
+      ["words.page.get", null],
+      ["words.page.coverHeading", "What we’ll cover"],
+      ["words.page.cover", null],
+    ].map(([name, heading]) => [
+      name,
+      heading ? fill(M.words.headingHint, { heading }) : M.words.listHint,
+    ]),
+  );
   assert.equal(byName("words.page.subheadline").kind, "textarea");
   assert.equal(byName("words.offer.body").max, 400);
   const get = byName("words.page.get");
@@ -5781,19 +5955,36 @@ test("W3 §3f the view of a webinar: its form (date shown, never edited; the sta
     "six inputs, the rest empty",
   );
   // The start time's IST equivalent (India keeps no daylight saving).
-  const { istText } = w.L("app/report/webinar/action-form.tsx");
-  assert.equal(istText("08:00"), fill(M.details.timeIst, { time: "11:30" }));
-  assert.equal(istText("20:15"), fill(M.details.timeIst, { time: "23:45" }));
-  assert.equal(
-    istText("20:30"),
-    fill(M.details.timeIstNextDay, { time: "00:00" }),
-  );
-  assert.equal(
-    istText("23:45"),
-    fill(M.details.timeIstNextDay, { time: "03:15" }),
-  );
-  for (const junk of ["8:00", "", "24:00", "08:00 "])
-    assert.equal(istText(junk), null);
+  const { istText, gmtText } = w.L("app/report/webinar/action-form.tsx");
+  for (const [sast, ist] of [
+    ["08:00", "That’s 11:30 IST."],
+    ["20:15", "That’s 23:45 IST."],
+    ["20:30", "That’s 00:00 IST on Thursday 8 January 2099."],
+    ["23:45", "That’s 03:15 IST on Thursday 8 January 2099."],
+  ]) {
+    assert.equal(istText("2099-01-07", sast), ist);
+  }
+  // The offer's end, as the owner's emails give it: the 20 January 2027
+  // webinar's closes on 25 January at 23:59 GMT, two hours behind SAST.
+  for (const [date, time, gmt] of [
+    ["2027-01-26", "01:59", "That’s Monday 25 January 2027, 23:59 GMT."],
+    ["2027-01-25", "23:59", "That’s Monday 25 January 2027, 21:59 GMT."],
+    ["2027-07-01", "00:00", "That’s Wednesday 30 June 2027, 22:00 GMT."],
+  ]) {
+    assert.equal(gmtText(date, time), gmt);
+  }
+  for (const [date, time] of [
+    ["2099-01-07", "8:00"],
+    ["2099-01-07", ""],
+    ["2099-01-07", "24:00"],
+    ["2099-01-07", "08:00 "],
+    ["", "08:00"],
+    ["2099-13-07", "08:00"],
+    ["7 January 2099", "08:00"],
+  ]) {
+    assert.equal(istText(date, time), null, `${date} ${time}`);
+    assert.equal(gmtText(date, time), null, `${date} ${time}`);
+  }
   const istClock = new Intl.DateTimeFormat("en-GB", {
     timeZone: "Asia/Kolkata",
     hour: "2-digit",
@@ -5802,7 +5993,10 @@ test("W3 §3f the view of a webinar: its form (date shown, never edited; the sta
   });
   for (const sast of ["00:00", "08:00", "19:15", "20:30", "23:45"]) {
     const instant = new Date(`2099-01-07T${sast}:00+02:00`);
-    assert.ok(istText(sast).includes(istClock.format(instant)), sast);
+    assert.ok(
+      istText("2099-01-07", sast).includes(istClock.format(instant)),
+      sast,
+    );
   }
   // Publish state, Mailchimp and email 01 before the first publish.
   assert.deepEqual(working.publish, {
@@ -5811,6 +6005,8 @@ test("W3 §3f the view of a webinar: its form (date shown, never edited; the sta
     state: "never",
     stateText: M.publish.never,
     replaces: null,
+    // Nobody who registers before email 01's flow is on ever gets it.
+    reminder: M.publish.flowReminder,
     previewHref: `/report/webinar/preview?event=${DRAFT_ID}`,
   });
   assert.equal(working.mailchimp.unavailable, null, "production");
@@ -5865,6 +6061,7 @@ test("W3 §3f the view of a webinar: its form (date shown, never edited; the sta
     classic.view.working.mailchimp.unavailable,
     M.mailchimp.notAvailable,
   );
+  assert.equal(classic.view.working.publish.reminder, null);
 });
 
 test("W3 §3f save draft: problems next to their fields and nothing written; the date never changes in place; a stale revision (another tab) is refused; a valid save bumps the revision", async () => {
@@ -5951,6 +6148,28 @@ test("W3 §3f save draft: problems next to their fields and nothing written; the
   );
   assert.deepEqual(tabB, refusedWith(M.save.stale));
   assert.equal(w.store.events.get(DRAFT_ID).draft.words.page.host, "Tab A");
+  // W4: the same save again. Its first answer was lost on the way, so the
+  // page still names the old revision: nothing was saved somewhere else.
+  const again = await w.run(
+    "saveDraftAction",
+    formFields(form, { revision: "2", "words.page.host": " Tab A " }),
+  );
+  assert.deepEqual(again, {
+    ok: true,
+    tone: "success",
+    message: M.save.saved,
+    revision: 3,
+    eventId: DRAFT_ID,
+  });
+  assert.equal(w.store.events.get(DRAFT_ID).revision, 3, "nothing written");
+  // A page that names a revision the store never had is not such a page.
+  assert.deepEqual(
+    await w.run(
+      "saveDraftAction",
+      formFields(form, { revision: "4", "words.page.host": "Tab A" }),
+    ),
+    refusedWith(M.save.stale),
+  );
   // A webinar that does not exist, and forms that cannot be read.
   assert.deepEqual(
     await w.run("saveDraftAction", formFields(form, { event: NEXT_ID })),
@@ -6095,6 +6314,7 @@ test("W3 §3f publish: the tick and the shown revision; then it is the live webi
   );
   const after = await w.view();
   assert.equal(after.working.publish.state, "up-to-date");
+  assert.equal(after.working.publish.reminder, null, "it is live");
   assert.match(
     after.working.publish.stateText,
     /^Published .+ SAST\. Your saved draft matches it\.$/,
@@ -6109,7 +6329,15 @@ test("W3 §3f publish: the tick and the shown revision; then it is the live webi
     mailchimp.caption,
     fill(M.mailchimp.tableCaption, { id: DRAFT_ID }),
   );
-  assert.deepEqual(mailchimp.campaignIds, ["02", "03", "04", "05", "06", "07"]);
+  assert.deepEqual(mailchimp.unschedule, [
+    { id: "02", label: "02 · See you tomorrow" },
+    { id: "03", label: "03 · Starting in one hour" },
+    { id: "04", label: "04 · We’re live" },
+    { id: "05", label: "05 · Replay and offer" },
+    { id: "06", label: "06 · Your questions answered" },
+    { id: "07", label: "07 · Last day" },
+  ]);
+  assert.match(mailchimp.publishedAt, /^\d{4}-\d{2}-\d{2}T/);
   assert.deepEqual(
     mailchimp.rows.map((row) => row.id),
     ["01", "02", "03", "04", "05", "06", "07"],
@@ -6598,6 +6826,10 @@ test("W3 §3f unschedule and status: ids checked; each email's state in plain wo
     "03": M.mailchimp.statusDraftOld,
     "04": M.mailchimp.statusMissing,
     "05": M.mailchimp.statusUnknown,
+    "06": fill(M.mailchimp.statusScheduledElsewhere, {
+      when: "Sunday 11 January 2099 · 09:00 SAST",
+    }),
+    "07": M.mailchimp.statusScheduledOld,
   });
   assert.ok(
     !JSON.stringify(status).includes("weird"),
@@ -6608,6 +6840,65 @@ test("W3 §3f unschedule and status: ids checked; each email's state in plain wo
   assert.equal(words("save", null, null), M.mailchimp.statusDraft);
   assert.equal(words("save", null, false), M.mailchimp.statusDraftOld);
   assert.equal(words("schedule", null), M.mailchimp.statusScheduled);
+  // Mailchimp would send the old words: the table says what to do.
+  const soon = new Date("2099-01-06T06:00:00Z");
+  for (const at of [null, soon]) {
+    assert.equal(words("schedule", at, false), M.mailchimp.statusScheduledOld);
+  }
+  // Too late for that: taken back now, nobody would get it.
+  assert.equal(
+    words("schedule", soon, false, false),
+    fill(M.mailchimp.statusScheduledLate, {
+      when: "Tuesday 6 January 2099 · 08:00 SAST",
+    }),
+  );
+  assert.equal(
+    words("schedule", soon, true, false),
+    fill(M.mailchimp.statusScheduledAt, {
+      when: "Tuesday 6 January 2099 · 08:00 SAST",
+    }),
+    "with the current words it is simply scheduled",
+  );
+  // Older words come first: putting them right mends the time too.
+  assert.equal(
+    words("schedule", soon, false, true, true),
+    M.mailchimp.statusScheduledOld,
+  );
+  // Its new time has passed: taken back now, nobody would get it either.
+  for (const at of [null, soon]) {
+    assert.equal(
+      words("schedule", at, false, true, true, "time"),
+      M.mailchimp.statusScheduledMissed,
+    );
+  }
+  assert.equal(
+    words("schedule", soon, false, false, true, "time"),
+    fill(M.mailchimp.statusScheduledLate, {
+      when: "Tuesday 6 January 2099 · 08:00 SAST",
+    }),
+  );
+  assert.equal(
+    words("schedule", soon, true, true, true, "time"),
+    fill(M.mailchimp.statusScheduledElsewhere, {
+      when: "Tuesday 6 January 2099 · 08:00 SAST",
+    }),
+  );
+  // To the wrong people: never left as it is, however soon it goes.
+  for (const inTime of [true, false]) {
+    for (const current of [true, false, null]) {
+      assert.equal(
+        words("schedule", soon, current, inTime, true, "people"),
+        M.mailchimp.statusScheduledWrong,
+      );
+    }
+  }
+  assert.equal(
+    words("sent", soon, false, false, false, "people"),
+    M.mailchimp.statusSent,
+  );
+  assert.equal(words("schedule", null, true, true, true), "Scheduled");
+  assert.equal(words("sent", soon, true, true, true), M.mailchimp.statusSent);
+  assert.equal(words("sent", null, false), M.mailchimp.statusSent);
   assert.equal(words("sending", null), M.mailchimp.statusSending);
   assert.equal(words("sent", null), M.mailchimp.statusSent);
   assert.equal(words("paused", null), M.mailchimp.statusPaused);
@@ -7719,6 +8010,55 @@ test("W3 §3f /report/webinar renders every section for a signed-in owner (the I
   OUTPUTS.push(out.html, off.html, down.html);
 });
 
+test("W4 one failed read never puts the error screen in the editor's place: the page is read a second time, and only once more", async () => {
+  const store = fakeStore();
+  store.seed(DRAFT);
+  const open = async (isBroken) => {
+    let asked = 0;
+    let failed = 0;
+    const { html } = await renderManagerPage("app/report/webinar/page.tsx", {
+      store: {
+        handle(url, init) {
+          const name = new URL(String(url)).pathname.split("/").at(-1);
+          if (name === "webinar_manager_live") asked += 1;
+          if (!isBroken(name, failed)) return store.handle(url, init);
+          failed += 1;
+          return Promise.resolve(new Response("", { status: 503 }));
+        },
+      },
+      cookie: liveCookie(),
+      event: DRAFT_ID,
+    });
+    PRIVATE.push(html);
+    return {
+      shown: textOf(html).includes(M.details.heading),
+      error: textOf(html).includes(M.failed.heading),
+      asked,
+    };
+  };
+  assert.deepEqual(await open(() => false), {
+    shown: true,
+    error: false,
+    asked: 1,
+  });
+  for (const read of [
+    "webinar_manager_live",
+    "webinar_manager_list",
+    "webinar_manager_get",
+  ]) {
+    assert.deepEqual(
+      await open((name, failed) => name === read && failed === 0),
+      { shown: true, error: false, asked: 2 },
+      `${read} fails once`,
+    );
+    assert.deepEqual(
+      await open((name) => name === read),
+      { shown: false, error: true, asked: 2 },
+      `${read} fails every time`,
+    );
+  }
+});
+
 test("W3 §3f /report/webinar/preview: the landing body from the saved draft under a PREVIEW banner, its submit disabled with a note, the seven emails in sandboxed frames; no counter; signed out → /report", async () => {
   const store = fakeStore();
   store.seed(DRAFT);
@@ -7827,6 +8167,1838 @@ test("W3 §3f landing body: /conversation's open state is LandingBody itself (th
     previewSource,
     /previewNote=\{MANAGER_COPY\.preview\.formNote\}/,
   );
+});
+
+// ── W4 the owner's own emails ───────────────────────────────────────────────
+
+const own = L0("lib/webinar-campaign/own-emails.ts");
+const { EMAIL_NAMES } = L0("lib/webinar-campaign/timing.ts");
+const emailRender = L0("lib/webinar-campaign/email-render.ts");
+const OWN_TEXT = own.OWN_EMAIL_TEXT;
+const OWN_IDS = ["01", "02", "03", "04", "05", "06", "07"];
+const htmlField = (id) => own.ownEmailField(id, "html");
+const subjectField = (id) => own.ownEmailField(id, "subject");
+/** All seven emails, each with its own subject and HTML. */
+const SEVEN = deepFreeze(
+  Object.fromEntries(
+    OWN_IDS.map((id) => [
+      id,
+      { subject: `Subject ${id}`, html: ownEmailHtml(id) },
+    ]),
+  ),
+);
+const withOwn = (emails) => withDraft((d) => (d.emails = clone(emails)));
+/** The form's fields for these own emails, as the page posts them. */
+const ownFields = (emails) =>
+  Object.fromEntries(
+    Object.entries(emails).flatMap(([id, { subject, html }]) => [
+      [subjectField(id), subject],
+      [htmlField(id), html],
+    ]),
+  );
+/** The own emails in the saved draft, unpacked as the site reads them. */
+const storedOwn = async (store, id = DRAFT_ID) => {
+  const read = await storeLib.readEvent(storeDeps(store), id);
+  assert.equal(read.kind, "ok");
+  return read.row.draft.emails;
+};
+const boxOf = (form, id) => form.emails.emails.find((e) => e.id === id);
+
+/** The packed form, made and read here without the store's own code. */
+const packed = (text) =>
+  `br1:${brotliCompressSync(Buffer.from(text)).toString("base64")}`;
+const unpacked = (value) =>
+  JSON.parse(
+    brotliDecompressSync(Buffer.from(value.slice(4), "base64")).toString(),
+  );
+
+/** Always the same text, and hardly smaller once compressed. */
+function noise(length, seed) {
+  const letters =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  let x = seed;
+  let text = "";
+  while (text.length < length) {
+    x = (Math.imul(x, 1_664_525) + 1_013_904_223) >>> 0;
+    text += letters[x >>> 26];
+  }
+  return text;
+}
+
+test("W4 own-emails.ts: seven emails with a subject and an HTML field each; the stored form of the HTML, its size, and the characters no email can hold", () => {
+  assert.deepEqual([...own.OWN_EMAIL_IDS], OWN_IDS);
+  assert.deepEqual(
+    [...own.OWN_EMAIL_FIELDS],
+    OWN_IDS.flatMap((id) => [`emails.${id}.subject`, `emails.${id}.html`]),
+  );
+  assert.deepEqual(model.DRAFT_FIELDS.slice(-14), [...own.OWN_EMAIL_FIELDS]);
+  assert.equal(own.OWN_SUBJECT_MAX, 150);
+  assert.equal(own.OWN_HTML_MAX_BYTES, 100_000);
+  assert.equal(
+    own.normaliseOwnHtml("﻿ \r\n<p>a\rb\r\nc\n\nd</p>\r\n\t"),
+    "<p>a\nb\nc\n\nd</p>",
+  );
+  assert.equal(own.normaliseOwnHtml(" \r\n\t"), "");
+  for (const [text, bytes] of [
+    ["", 0],
+    ["abc", 3],
+    ["é", 2],
+    ["’", 3],
+    ["😀", 4],
+  ]) {
+    assert.equal(own.utf8Bytes(text), bytes, text);
+  }
+  for (const [bytes, kb] of [
+    [0, 0],
+    [1, 1],
+    [1000, 1],
+    [1001, 2],
+    [100_000, 100],
+    [100_001, 101],
+  ]) {
+    assert.equal(own.kilobytes(bytes), kb, String(bytes));
+  }
+  for (const fine of ["", "a\tb\nc", " ­͏‌ ﻿", "😀 é ’", "�"]) {
+    assert.equal(own.hasHiddenCharacter(fine), false, JSON.stringify(fine));
+  }
+  for (const bad of [
+    "\u0000",
+    "a\u0007",
+    "\u001b[0m",
+    "\r",
+    "\u007f",
+    "\u0085",
+    "\u009f",
+    "\ud83d",
+    "\ude00",
+    "\ud83dx",
+    "a\ude00\ud83d",
+  ]) {
+    assert.equal(own.hasHiddenCharacter(bad), true, JSON.stringify(bad));
+  }
+});
+
+test("W4 own emails in a draft: absent while there are none; only the ones the owner changed, tidied, in email order; unknown ids and parts dropped; idempotent; the webinar itself unchanged", () => {
+  for (const none of [
+    undefined,
+    {},
+    { "02": {} },
+    { "02": { subject: "", html: "" } },
+    { "02": { subject: "  ", html: " \r\n\t" }, "07": { subject: "" } },
+    { "00": { subject: "x" }, "08": { html: "y" }, 2: { subject: "x" } },
+  ]) {
+    const checked = model.validateDraft(
+      withDraft((d) => {
+        if (none !== undefined) d.emails = none;
+      }),
+      NOW,
+    );
+    assert.equal(checked.ok, true, JSON.stringify(checked));
+    assert.ok(!("emails" in checked.draft), JSON.stringify(none));
+    assert.deepEqual(checked.draft, clone(DRAFT));
+  }
+  const html = ownEmailHtml("02");
+  const replay = {
+    subject: "[Replay] Thank you for coming",
+    html: ownEmailHtml("05"),
+  };
+  const checked = model.validateDraft(
+    withOwn({
+      "07": { subject: " Closes tonight ", html: "", note: "dropped" },
+      "05": replay,
+      "02": { html: `﻿${html.replace(/\n/g, "\r\n")}\r\n\r\n` },
+      "09": { subject: "x", html: "x" },
+    }),
+    NOW,
+  );
+  assert.equal(checked.ok, true, JSON.stringify(checked));
+  assert.deepEqual(checked.draft, {
+    ...clone(DRAFT),
+    emails: {
+      "02": { subject: "", html },
+      "05": replay,
+      "07": { subject: "Closes tonight", html: "" },
+    },
+  });
+  assert.deepEqual(Object.keys(checked.draft.emails), ["02", "05", "07"]);
+  assert.deepEqual(
+    model.validateDraft(checked.draft, NOW),
+    checked,
+    "idempotent",
+  );
+  // What W1 reads of the webinar never depends on them.
+  assert.deepEqual(
+    model.toWebinarEvent(checked.draft),
+    model.toWebinarEvent(DRAFT),
+  );
+  assert.deepEqual(model.toSettings(checked.draft), model.toSettings(DRAFT));
+});
+
+test("W4 own emails, before sending: the page answers an email over 100 KB itself, in the server's words, and lets everything else through", () => {
+  const form = new FormData();
+  assert.deepEqual(own.tooBigEmails(form), [], "no boxes, no problems");
+  for (const id of own.OWN_EMAIL_IDS) {
+    form.set(htmlField(id), "x".repeat(100_000));
+    form.set(subjectField(id), "s".repeat(200_000));
+  }
+  assert.deepEqual(own.tooBigEmails(form), [], "100 KB each is allowed");
+  // Line ends and the space around the HTML count as they are stored.
+  form.set(htmlField("03"), `  ${"\r\n".repeat(9)}${"x\r\n".repeat(50_000)}`);
+  assert.deepEqual(own.tooBigEmails(form), []);
+
+  const big = { "02": "x".repeat(100_001), "06": "’".repeat(50_000) };
+  for (const [id, html] of Object.entries(big)) form.set(htmlField(id), html);
+  const answer = own.tooBigEmails(form);
+  assert.deepEqual(answer, [
+    {
+      field: "emails.02.html",
+      message: fill(OWN_TEXT.tooBig, { max: "100", count: "101" }),
+    },
+    {
+      field: "emails.06.html",
+      message: fill(OWN_TEXT.tooBig, { max: "100", count: "150" }),
+    },
+  ]);
+  const checked = model.validateDraft(
+    withDraft((d) => {
+      d.emails = Object.fromEntries(
+        Object.entries(big).map(([id, html]) => [id, { subject: "", html }]),
+      );
+    }),
+    NOW,
+  );
+  assert.equal(checked.ok, false);
+  assert.deepEqual(checked.problems, answer, "the server says the same");
+});
+
+test("W4 own emails in a draft: the rules for a subject and for the HTML's size and characters, each at its own box; what an email says never makes a stored draft invalid", () => {
+  const found = (id, part, value) =>
+    problemsOf(withDraft((d) => (d.emails = { [id]: { [part]: value } })));
+  for (const subject of [
+    "x".repeat(150),
+    "😀".repeat(75),
+    "[Replay] Watch it again",
+    "50% off <today> & more",
+    "Don’t miss it…",
+  ]) {
+    assert.deepEqual(found("03", "subject", subject), [], subject);
+  }
+  for (const [subject, message] of [
+    ["x".repeat(151), fill(TEXT.tooLong, { max: "150", count: "151" })],
+    ["two\nlines", TEXT.control],
+    ["a\u0000b", TEXT.control],
+    ["{{SESSION_DATE}} is here", TEXT.placeholder],
+    ["[Subject — pending approval]", TEXT.placeholder],
+    ["Soon […]", TEXT.placeholder],
+    [5, TEXT.notText],
+    [null, TEXT.notText],
+    [["x"], TEXT.notText],
+  ]) {
+    assert.deepEqual(
+      found("03", "subject", subject),
+      [{ field: subjectField("03"), message }],
+      JSON.stringify(subject),
+    );
+  }
+  for (const html of ["x".repeat(100_000), "’".repeat(33_333)]) {
+    assert.deepEqual(found("06", "html", html), [], String(html.length));
+  }
+  for (const [html, message] of [
+    ["x".repeat(100_001), fill(OWN_TEXT.tooBig, { max: "100", count: "101" })],
+    ["’".repeat(50_000), fill(OWN_TEXT.tooBig, { max: "100", count: "150" })],
+    ["<p>a\u0000b</p>", OWN_TEXT.characters],
+    ["<p>\ud83d</p>", OWN_TEXT.characters],
+    [5, TEXT.notText],
+    [null, TEXT.notText],
+    [{}, TEXT.notText],
+  ]) {
+    assert.deepEqual(
+      found("06", "html", html),
+      [{ field: htmlField("06"), message }],
+      JSON.stringify(html)?.slice(0, 40),
+    );
+  }
+  for (const email of ["x", 5, null, []]) {
+    assert.deepEqual(
+      problemsOf(withDraft((d) => (d.emails = { "04": email }))),
+      [{ field: htmlField("04"), message: TEXT.notText }],
+    );
+  }
+  for (const emails of ["br1:AAAA", 5, null, []]) {
+    assert.deepEqual(problemsOf(withDraft((d) => (d.emails = emails))), [
+      { field: "form", message: TEXT.form },
+    ]);
+  }
+  assert.deepEqual(
+    fieldsOf(
+      withOwn({
+        "05": { subject: "x".repeat(151) },
+        "02": { subject: "{{X}}", html: "x".repeat(100_001) },
+      }),
+    ),
+    [subjectField("02"), htmlField("02"), subjectField("05")],
+    "all of them, in email order",
+  );
+  // Links, placeholders and the rest are checked when the owner saves and
+  // when the emails are made, never here: a rule added later must not make a
+  // stored webinar (and its joining link) unreadable.
+  const wrong =
+    '<p>{{JOIN_URL}} <a href="https://elsewhere.example">x</a> [words — pending approval] �';
+  const read = model.validateDraft(
+    withOwn({ "02": { subject: "", html: wrong } }),
+    NOW,
+  );
+  assert.equal(read.ok, true, JSON.stringify(read));
+  assert.equal(read.draft.emails["02"].html, wrong);
+});
+
+test("W4 the store: own emails are kept packed in one text value that fits the column and come back whole; the public pages' read leaves them out; a webinar without any is stored as before", async () => {
+  const { S, log } = storeModule();
+  const db = fakeStore();
+  const d = storeDeps(db);
+  const draft = withOwn(SEVEN);
+  assert.equal(await S.createEvent(d, DRAFT_ID, draft), "created");
+  const sent = db.calls.at(-1).body.p_draft;
+  const { emails, ...rest } = sent;
+  assert.deepEqual(rest, clone(DRAFT), "everything else as it always was");
+  assert.match(emails, /^br1:[A-Za-z0-9+/]+={0,2}$/);
+  assert.deepEqual(unpacked(emails), clone(SEVEN));
+  assert.ok(emails.length < 44_000, String(emails.length));
+  assert.ok(
+    Buffer.byteLength(JSON.stringify(sent)) < 65_536,
+    "under the table's limit",
+  );
+  assert.deepEqual((await S.readEvent(d, DRAFT_ID)).row.draft, draft);
+  // Saved again, then published: both copies come back whole.
+  const edited = withOwn({
+    "05": { subject: "", html: ownEmailHtml("05", { words: "Other words." }) },
+  });
+  assert.deepEqual(await S.saveDraft(d, DRAFT_ID, edited, 1), {
+    kind: "saved",
+    revision: 2,
+  });
+  assert.match(db.calls.at(-1).body.p_draft.emails, /^br1:/);
+  assert.equal(await S.publishEvent(d, DRAFT_ID, 2), "published");
+  const { row } = await S.readEvent(d, DRAFT_ID);
+  assert.deepEqual([row.draft, row.published], [edited, edited]);
+  const live = await S.readLive(d);
+  assert.equal(live.live.eventId, DRAFT_ID);
+  assert.deepEqual(live.live.published, clone(DRAFT), "without the emails");
+  // None: no key at all, exactly as before W4.
+  assert.deepEqual(await S.saveDraft(d, DRAFT_ID, DRAFT, 2), {
+    kind: "saved",
+    revision: 3,
+  });
+  assert.deepEqual(db.calls.at(-1).body.p_draft, clone(DRAFT));
+  assert.deepEqual(log.lines, []);
+});
+
+test("W4 the store: own emails that can't be read fail the webinar's read (never dropped unnoticed) but never take the live webinar down; too many to keep are refused before any request", async () => {
+  const { S, log } = storeModule();
+  const at = "2099-01-04T06:00:01.000456+00:00";
+  const answering = (body) => ({
+    store: STORE,
+    fetch: async () => Response.json(body),
+  });
+  const rowWith = (draft, published) => ({
+    event_id: DRAFT_ID,
+    draft,
+    published,
+    revision: 3,
+    prepared_at: null,
+    published_at: published === null ? null : at,
+    created_at: at,
+    updated_at: at,
+  });
+  const good = packed(JSON.stringify(SEVEN));
+  const holding = (emails) => ({ ...clone(DRAFT), emails });
+  const fine = await S.readEvent(
+    answering(rowWith(holding(good), holding(good))),
+    DRAFT_ID,
+  );
+  assert.deepEqual(fine.row.draft, withOwn(SEVEN));
+  assert.deepEqual(fine.row.published, withOwn(SEVEN));
+  for (const bad of [
+    "",
+    "br1:",
+    "br1:!!!!",
+    `br2:${good.slice(4)}`,
+    good.slice(4),
+    good.slice(0, -12),
+    "<html>",
+    5,
+    null,
+    true,
+    [],
+    clone(SEVEN),
+    packed("not json"),
+    packed("null"),
+    packed("5"),
+    packed("[]"),
+    packed(JSON.stringify({ "02": { subject: 5, html: "" } })),
+    packed(JSON.stringify({ "02": { html: "x".repeat(100_001) } })),
+    packed(JSON.stringify({ "09": "x".repeat(2_000_001) })),
+  ]) {
+    const label = String(JSON.stringify(bad)).slice(0, 60);
+    assert.deepEqual(
+      await S.readEvent(
+        answering(rowWith(holding(bad), clone(DRAFT))),
+        DRAFT_ID,
+      ),
+      FAILED,
+      label,
+    );
+    assert.deepEqual(
+      await S.readEvent(
+        answering(rowWith(clone(DRAFT), holding(bad))),
+        DRAFT_ID,
+      ),
+      FAILED,
+      `published: ${label}`,
+    );
+    const live = await S.readLive(
+      answering({
+        event_id: DRAFT_ID,
+        published: holding(bad),
+        published_at: at,
+      }),
+    );
+    assert.equal(live.kind, "ok", label);
+    assert.deepEqual(live.live.published, clone(DRAFT), label);
+  }
+  for (const line of log.lines) {
+    assert.equal(
+      line,
+      "[manager] read event failed: invalid stored draft",
+      "never a word of an email",
+    );
+  }
+  // Too big once packed: refused before any request.
+  const huge = { "02": { subject: "", html: noise(90_000, 1) } };
+  assert.equal(S.ownEmailsFit(undefined), true);
+  assert.equal(S.ownEmailsFit(SEVEN), true);
+  assert.equal(S.ownEmailsFit(huge), false);
+  const db = fakeStore();
+  assert.equal(
+    await S.createEvent(storeDeps(db), DRAFT_ID, withOwn(huge)),
+    "failed",
+  );
+  assert.deepEqual(
+    await S.saveDraft(storeDeps(db), DRAFT_ID, withOwn(huge), 1),
+    FAILED,
+  );
+  assert.equal(db.calls.length, 0);
+  // The fullest draft that is accepted still fits the column's 65,535 bytes.
+  const full = withDraft((d) => {
+    for (const [key, max] of Object.entries(model.WORD_LIMITS.page)) {
+      d.words.page[key] = "’".repeat(max);
+    }
+    for (const [n, list] of ["get", "cover"].entries()) {
+      d.words.page[list] = Array.from(
+        { length: model.WORD_LIMITS.listItems.max },
+        (_, i) => "’".repeat(model.WORD_LIMITS.listItem - 2) + `${n}${i}`,
+      );
+    }
+    for (const [key, max] of Object.entries(model.WORD_LIMITS.offer)) {
+      d.words.offer[key] = "’".repeat(max);
+    }
+    let length = 30_000;
+    const emails = () => ({ "02": { subject: "", html: noise(length, 7) } });
+    while (S.ownEmailsFit(emails())) length += 500;
+    length -= 500;
+    d.emails = emails();
+  });
+  assert.equal(S.ownEmailsFit(full.emails), true);
+  assert.equal(await S.createEvent(storeDeps(db), DRAFT_ID, full), "created");
+  const stored = db.calls.at(-1).body.p_draft;
+  assert.ok(stored.emails.length > 43_000, String(stored.emails.length));
+  assert.ok(
+    Buffer.byteLength(JSON.stringify(stored)) < 65_536,
+    String(Buffer.byteLength(JSON.stringify(stored))),
+  );
+});
+
+test("W4 the view: seven email boxes, each with its one line about links, the standard subject and what else it needs", async () => {
+  const { w, view } = await seeded(FULL_ENV);
+  const { emails } = view.working.draftForm;
+  assert.deepEqual(
+    [emails.id, emails.heading, emails.intro, emails.maxKb],
+    ["manager-emails", M.emails.heading, M.emails.intro, 100],
+  );
+  assert.deepEqual(
+    emails.emails.map((email) => [email.id, email.title]),
+    OWN_IDS.map((id) => [
+      id,
+      fill(M.preview.emailTitle, { id, name: EMAIL_NAMES[id] }),
+    ]),
+  );
+  const join = `${SITE}/conversation/join`;
+  const calendar = `${SITE}/conversation/calendar.ics`;
+  const replay = `${SITE}/conversation/replay`;
+  const offer = `${SITE}/premium`;
+  assert.deepEqual(
+    emails.emails.map((email) => email.links),
+    [
+      fill(M.emails.linksJoinCalendar, { join, calendar }),
+      fill(M.emails.linksJoinCalendar, { join, calendar }),
+      fill(M.emails.linksJoin, { join }),
+      fill(M.emails.linksJoin, { join }),
+      fill(M.emails.linksReplayOffer, { replay, offer }),
+      fill(M.emails.linksOfferReplay, { offer, replay }),
+      fill(M.emails.linksOfferReplay, { offer, replay }),
+    ],
+  );
+  for (const { id, links } of emails.emails) {
+    assert.match(links, /^Don’t add different links\. /, id);
+    assert.doesNotMatch(links, /[{}]/, id);
+  }
+  assert.deepEqual(
+    emails.emails.map((email) => email.note),
+    [M.emails.byHand, null, null, null, null, null, null],
+  );
+  const standard = emailRender.renderEmails(
+    model.toWebinarEvent(DRAFT),
+    model.toSettings(DRAFT),
+    NOW,
+  );
+  assert.equal(standard.ok, true);
+  for (const { id, subject, html } of emails.emails) {
+    const usual = standard.emails.find((email) => email.id === id).subject;
+    assert.deepEqual(
+      subject,
+      {
+        kind: "text",
+        name: `emails.${id}.subject`,
+        id: `manager-emails-${id}-subject`,
+        label: M.emails.subject,
+        hint: fill(M.emails.subjectHint, { subject: usual }),
+        value: "",
+        max: 150,
+        ist: false,
+        gmt: false,
+      },
+      id,
+    );
+    assert.deepEqual(
+      html,
+      {
+        kind: "textarea",
+        name: `emails.${id}.html`,
+        id: `manager-emails-${id}-html`,
+        label: M.emails.html,
+        hint: M.emails.htmlHint,
+        value: "",
+        max: null,
+        ist: false,
+        gmt: false,
+      },
+      id,
+    );
+  }
+  // Without an offer, 06 and 07 don't go out: their rows say so.
+  const saved = await w.run(
+    "saveDraftAction",
+    formFields(view.working.draftForm, {
+      offerEndsDate: "",
+      offerEndsTime: "",
+    }),
+  );
+  assert.equal(saved.ok, true, JSON.stringify(saved));
+  const without = (await w.view()).working.draftForm.emails.emails;
+  assert.deepEqual(
+    without.map((email) => email.note),
+    [
+      M.emails.byHand,
+      null,
+      null,
+      null,
+      null,
+      M.emails.offerOnly,
+      M.emails.offerOnly,
+    ],
+  );
+  assert.deepEqual(
+    without.map((email) => email.subject.hint === M.emails.subjectHintPlain),
+    [false, false, false, false, false, true, true],
+  );
+});
+
+test("W4 save: the owner's emails are kept with the draft and shown again; an emptied box goes back to the standard email; a page opened before the boxes existed keeps what was saved", async () => {
+  const { w, view } = await seeded(FULL_ENV);
+  const html = ownEmailHtml("02");
+  const saved = await w.run(
+    "saveDraftAction",
+    formFields(view.working.draftForm, {
+      // As a browser posts a textarea: every line ends in CRLF.
+      [htmlField("02")]: `${html.replace(/\n/g, "\r\n")}\r\n`,
+      [subjectField("05")]: " Thank you for coming ",
+    }),
+  );
+  assert.deepEqual(saved, {
+    ok: true,
+    tone: "success",
+    message: M.save.saved,
+    revision: 2,
+    eventId: DRAFT_ID,
+  });
+  const kept = {
+    "02": { subject: "", html },
+    "05": { subject: "Thank you for coming", html: "" },
+  };
+  assert.deepEqual(await storedOwn(w.store), kept);
+  const again = (await w.view()).working.draftForm;
+  assert.equal(boxOf(again, "02").html.value, html);
+  assert.equal(boxOf(again, "05").subject.value, "Thank you for coming");
+  assert.equal(
+    boxOf(again, "05").subject.hint,
+    boxOf(view.working.draftForm, "05").subject.hint,
+    "the hint still gives the standard subject",
+  );
+  // A page opened before this version has none of the boxes.
+  const old = formFields(again, { "words.page.host": "Someone else" });
+  for (const name of own.OWN_EMAIL_FIELDS) delete old[name];
+  assert.equal((await w.run("saveDraftAction", old)).ok, true);
+  assert.deepEqual(await storedOwn(w.store), kept, "kept");
+  assert.equal(
+    w.store.events.get(DRAFT_ID).draft.words.page.host,
+    "Someone else",
+  );
+  // Emptied boxes: the standard emails again, and nothing left behind.
+  const latest = (await w.view()).working.draftForm;
+  const cleared = await w.run(
+    "saveDraftAction",
+    formFields(latest, {
+      [htmlField("02")]: "",
+      [subjectField("05")]: "  ",
+    }),
+  );
+  assert.equal(cleared.ok, true, JSON.stringify(cleared));
+  assert.ok(!("emails" in w.store.events.get(DRAFT_ID).draft));
+});
+
+test("W4 save refused: what is wrong with an email is said at its own box, with every other problem, and nothing is saved", async () => {
+  const { w, view } = await seeded(FULL_ENV);
+  const form = view.working.draftForm;
+  const refusal = async (overrides) => {
+    const result = await w.run("saveDraftAction", formFields(form, overrides));
+    assert.equal(result.ok, false);
+    assert.equal(result.message, M.save.invalid);
+    return result.problems;
+  };
+  const at = (id, message) => [{ field: htmlField(id), message }];
+  // A link to another site: its host is named, never its address.
+  const [away, ...none] = await refusal({
+    [htmlField("03")]: ownEmailHtml("03", {
+      extra: '<p><a href="https://www.instagram.com/someone">Follow</a></p>',
+    }),
+  });
+  assert.deepEqual(none, []);
+  assert.equal(away.field, htmlField("03"));
+  assert.match(
+    away.message,
+    /^Fix this in the HTML \(line \d+\): .*www\.instagram\.com/,
+  );
+  assert.ok(!away.message.includes("someone"));
+  // The wrong email's file; no unsubscribe link; not a whole email.
+  assert.deepEqual(
+    await refusal({ [htmlField("05")]: ownEmailHtml("02") }),
+    at("05", fill(OWN_TEXT.mainLink, { url: `${SITE}/conversation/replay` })),
+  );
+  assert.deepEqual(
+    await refusal({
+      [htmlField("04")]: ownEmailHtml("04").replace("*|UNSUB|*", SITE),
+    }),
+    at("04", OWN_TEXT.noUnsubscribe),
+  );
+  assert.deepEqual(
+    await refusal({ [htmlField("01")]: "<p>Hello *|FNAME|*</p>" }),
+    at("01", OWN_TEXT.notWhole),
+  );
+  // The same file twice: named once, at the second.
+  assert.deepEqual(
+    await refusal({
+      [htmlField("02")]: ownEmailHtml("02"),
+      [htmlField("03")]: ownEmailHtml("02"),
+    }),
+    at("03", fill(OWN_TEXT.twin, { email: "02" })),
+  );
+  // Markup the copy read back from Mailchimp could not be checked against.
+  const stray = ownEmailHtml("02", { extra: "\n<p>5 < 6</p>" });
+  const line = stray.slice(0, stray.indexOf("5 < 6")).split("\n").length;
+  assert.deepEqual(
+    await refusal({ [htmlField("02")]: stray }),
+    at("02", fill(OWN_TEXT.unreadable, { line: String(line) })),
+  );
+  // Problems of every kind together; a box validateDraft already reported is
+  // not reported twice.
+  const several = await refusal({
+    "words.page.headline": "",
+    [subjectField("02")]: "x".repeat(151),
+    [htmlField("04")]: "x".repeat(100_001),
+    [htmlField("07")]: ownEmailHtml("05"),
+  });
+  assert.deepEqual(several, [
+    { field: "words.page.headline", message: TEXT.required },
+    {
+      field: subjectField("02"),
+      message: fill(TEXT.tooLong, { max: "150", count: "151" }),
+    },
+    {
+      field: htmlField("04"),
+      message: fill(OWN_TEXT.tooBig, { max: "100", count: "101" }),
+    },
+    {
+      field: htmlField("07"),
+      message: fill(OWN_TEXT.mainLink, { url: `${SITE}/premium` }),
+    },
+  ]);
+  // A subject's open tag is named at the subject, with or without own HTML.
+  for (const html of ["", ownEmailHtml("03")]) {
+    assert.deepEqual(
+      await refusal({
+        [subjectField("03")]: "*|FNAME*, we start in one hour",
+        [htmlField("03")]: html,
+      }),
+      [{ field: subjectField("03"), message: OWN_TEXT.mergeTag }],
+    );
+  }
+  // Each one fine, but too much to keep together: the largest is named.
+  assert.deepEqual(
+    await refusal({
+      [htmlField("02")]: ownEmailHtml("02", { words: noise(40_000, 2) }),
+      [htmlField("05")]: ownEmailHtml("05", { words: noise(60_000, 3) }),
+      [htmlField("06")]: ownEmailHtml("06"),
+    }),
+    at("05", OWN_TEXT.together),
+  );
+  assert.equal(w.store.count("webinar_manager_save"), 0, "nothing written");
+  assert.equal(w.store.events.get(DRAFT_ID).revision, 1);
+  // An email with every allowed kind of link is saved.
+  const fine = await w.run(
+    "saveDraftAction",
+    formFields(form, {
+      [htmlField("06")]: ownEmailHtml("06", {
+        extra: `<p><a href="${SITE}/conversation/replay">Replay</a> <a href="${SITE}/webinar">Earlier ones</a></p>`,
+      }),
+    }),
+  );
+  assert.equal(fine.ok, true, JSON.stringify(fine));
+});
+
+test("W4 published: the owner's emails reach Mailchimp with every action, and are email 01's file and the preview's emails; saved ones wait for publishing", async () => {
+  const w = await published(FULL_ENV);
+  const mine = {
+    "01": { subject: "You are in", html: ownEmailHtml("01") },
+    "02": { subject: "", html: ownEmailHtml("02") },
+    "06": { subject: "Last answers", html: "" },
+  };
+  const form = (await w.view()).working.draftForm;
+  const saved = await w.run(
+    "saveDraftAction",
+    formFields(form, ownFields(mine)),
+  );
+  assert.equal(saved.ok, true, JSON.stringify(saved));
+  // Email 01's box and the preview show the saved draft.
+  const { email01 } = (await w.view()).working;
+  assert.equal(email01.kind, "ready");
+  assert.equal(email01.fromDraft, true);
+  assert.equal(email01.subject, "You are in");
+  assert.equal(email01.html, mine["01"].html);
+  assert.equal(
+    decodeURIComponent(email01.downloadHref.split(",").slice(1).join(",")),
+    mine["01"].html,
+  );
+  const preview = await w.manager.loadPreview(w.deps, { siteUrl: SITE });
+  PRIVATE.push(JSON.stringify(preview));
+  assert.deepEqual(preview.emailProblems, []);
+  const shown = (id) => preview.emails.find((email) => email.id === id);
+  assert.deepEqual(
+    preview.emails.map((email) => email.source === M.preview.sourceOwn),
+    [true, true, false, false, false, false, false],
+  );
+  assert.ok(
+    preview.emails.every(
+      ({ source }) =>
+        source === M.preview.sourceOwn || source === M.preview.sourceStandard,
+    ),
+  );
+  assert.equal(shown("02").html, mine["02"].html);
+  assert.equal(
+    shown("02").preview,
+    fill(M.preview.previewLine, { preview: "Preview of email 02." }),
+  );
+  assert.equal(
+    shown("06").subject,
+    fill(M.preview.subject, { subject: "Last answers" }),
+  );
+  assert.ok(!shown("06").html.includes("Last answers"));
+  // Not published yet: Mailchimp waits, and the emails stay as they were.
+  const early = await w.run("prepareMailchimpAction", { event: DRAFT_ID });
+  assert.equal(early.ok, false);
+  assert.deepEqual(w.mc.calls, []);
+  const result = await w.run("publishAction", {
+    event: DRAFT_ID,
+    revision: "2",
+    confirm: "yes",
+  });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  for (const [action, extra] of [
+    ["prepareMailchimpAction", {}],
+    ["scheduleMailchimpAction", {}],
+    ["mailchimpStatusAction", {}],
+    ["unscheduleMailchimpAction", { emails: "02" }],
+  ]) {
+    const done = await w.run(action, { event: DRAFT_ID, ...extra });
+    assert.equal(done.ok, true, `${action} ${JSON.stringify(done)}`);
+  }
+  assert.deepEqual(
+    w.mc.calls.map((call) => [call.op, call.deps.ownEmails]),
+    ["prepare", "schedule", "status", "unschedule"].map((op) => [op, mine]),
+  );
+  const after = (await w.view()).working;
+  assert.equal(after.email01.fromDraft, false);
+  assert.deepEqual(after.mailchimp.problems, []);
+  const subjectOf = (id) =>
+    after.mailchimp.rows.find((row) => row.id === id).subject;
+  assert.equal(subjectOf("01"), "You are in");
+  assert.equal(subjectOf("06"), "Last answers");
+  // The public site reads the webinar without them.
+  assert.ok(!JSON.stringify(await w.site()).includes("Email 02"));
+});
+
+test("W4 an own email that breaks a rule added after it was saved: the webinar, its page and its joining link keep working; the manager names the problem and nothing is sent to Mailchimp", async () => {
+  // Stored as an older version might have left it: a link to another site.
+  const store = fakeStore();
+  const old = withOwn({
+    "04": {
+      subject: "",
+      html: ownEmailHtml("04", {
+        extra: '<p><a href="https://elsewhere.example/x">More</a></p>',
+      }),
+    },
+  });
+  const d = storeDeps(store);
+  assert.equal(await storeLib.createEvent(d, DRAFT_ID, old), "created");
+  assert.equal(await storeLib.publishEvent(d, DRAFT_ID, 1), "published");
+  // With the real Mailchimp module, so its own check of the emails runs.
+  const w = managerWorld(FULL_ENV, {
+    store,
+    realMailchimpModule: true,
+    mailchimpFetch: async () => {
+      throw new Error("nothing may be asked of Mailchimp");
+    },
+  });
+  const site = await w.site();
+  assert.equal(site.event.id, DRAFT_ID);
+  assert.equal(site.config.kind, "ready", JSON.stringify(site.config.kind));
+  const { working } = await w.view();
+  assert.deepEqual(working.mailchimp.rows, []);
+  assert.equal(working.mailchimp.problems.length, 1);
+  assert.match(
+    working.mailchimp.problems[0],
+    /^04: .*elsewhere\.example/,
+    "named, with the site it leads to",
+  );
+  assert.deepEqual(working.email01, {
+    kind: "problems",
+    problems: working.mailchimp.problems,
+  });
+  const preview = await w.manager.loadPreview(w.deps, { siteUrl: SITE });
+  PRIVATE.push(JSON.stringify(preview));
+  assert.equal(preview.landing.kind, "open", "the page is still previewed");
+  assert.deepEqual(preview.emailProblems, working.mailchimp.problems);
+  assert.deepEqual(preview.emails, []);
+  for (const action of ["prepareMailchimpAction", "scheduleMailchimpAction"]) {
+    const refused = await w.run(action, { event: DRAFT_ID });
+    assert.equal(refused.ok, false, action);
+  }
+  assert.deepEqual(w.asked, [], "no request at all");
+  // Any save asks for that email to be put right first.
+  const result = await w.run(
+    "saveDraftAction",
+    formFields(working.draftForm, { "words.page.host": "Someone else" }),
+  );
+  assert.equal(result.ok, false);
+  assert.deepEqual(
+    result.problems.map((problem) => problem.field),
+    [htmlField("04")],
+  );
+});
+
+test("W4 a new webinar starts with the standard emails: the owner's never carry over with last time's words and dates", async () => {
+  const w = await published(FULL_ENV);
+  const form = (await w.view()).working.draftForm;
+  const mine = { "04": { subject: "We are live", html: ownEmailHtml("04") } };
+  assert.equal(
+    (await w.run("saveDraftAction", formFields(form, ownFields(mine)))).ok,
+    true,
+  );
+  const created = await w.run("startNewWebinarAction", {
+    source: DRAFT_ID,
+    date: "2099-02-03",
+    time: "08:00",
+    zoomUrl: "",
+  });
+  assert.equal(created.ok, true, JSON.stringify(created));
+  assert.ok(!("emails" in w.store.events.get(NEXT_ID).draft));
+  const view = await w.view();
+  assert.equal(view.working.eventId, NEXT_ID);
+  for (const email of view.working.draftForm.emails.emails) {
+    assert.deepEqual([email.subject.value, email.html.value], ["", ""]);
+  }
+  assert.deepEqual(await storedOwn(w.store), mine, "the old one keeps its own");
+});
+
+test("W4 the manager's page: one closed row per email with its links line, a subject box, a file chooser that sends nothing itself and a box for the HTML; a row with a problem opens", async () => {
+  const store = fakeStore();
+  const html02 = ownEmailHtml("02");
+  const draft = withOwn({
+    "02": { subject: "", html: html02 },
+    "05": { subject: "Thank you for coming", html: "" },
+  });
+  assert.equal(
+    await storeLib.createEvent(storeDeps(store), DRAFT_ID, draft),
+    "created",
+  );
+  const { html } = await renderManagerPage("app/report/webinar/page.tsx", {
+    store,
+    cookie: liveCookie(),
+    event: DRAFT_ID,
+  });
+  PRIVATE.push(html);
+  const from = html.indexOf('<fieldset id="manager-emails"');
+  assert.ok(from > 0);
+  const section = html.slice(from, html.indexOf("</fieldset>", from));
+  const isOpen = (tag) => /\sopen(?:=|\s|>)/.test(tag);
+  const rows = section.match(/<details[^>]*>/g);
+  assert.equal(rows.length, 7);
+  assert.ok(!rows.some(isOpen), "every row is closed");
+  const files = section.match(/<input[^>]*type="file"[^>]*>/g);
+  assert.equal(files.length, 7);
+  for (const input of files) {
+    assert.doesNotMatch(input, /\sname=/, "the file itself is never sent");
+  }
+  for (const name of own.OWN_EMAIL_FIELDS) {
+    assert.equal(section.split(`name="${name}"`).length - 1, 1, name);
+  }
+  const text = textOf(section);
+  for (const { links } of (await managerWorld(FULL_ENV, { store }).view())
+    .working.draftForm.emails.emails) {
+    assert.ok(text.includes(links), links);
+  }
+  assert.deepEqual(
+    section
+      .split("<details")
+      .slice(1)
+      .map((row) =>
+        [M.emails.stateOwn, M.emails.stateSubject, M.emails.stateStandard].find(
+          (state) => row.includes(`>${state}<`),
+        ),
+      ),
+    [
+      M.emails.stateStandard,
+      M.emails.stateOwn,
+      M.emails.stateStandard,
+      M.emails.stateStandard,
+      M.emails.stateSubject,
+      M.emails.stateStandard,
+      M.emails.stateStandard,
+    ],
+  );
+  // The owner's HTML is text in its box, never part of the page.
+  assert.ok(section.includes("&lt;h1&gt;Heading of email 02&lt;/h1&gt;"));
+  assert.ok(!html.includes("<h1>Heading of email 02</h1>"));
+
+  // Each row's boxes form a group named after its email: the three labels
+  // are the same in all seven.
+  const groups = [
+    ...section.matchAll(/<div role="group" aria-labelledby="([^"]+)"/g),
+  ].map(([, id]) =>
+    textOf(section.slice(section.indexOf(`id="${id}"`)).split("</span>")[0]),
+  );
+  assert.equal(groups.length, 7);
+  OWN_IDS.forEach((id, index) => {
+    assert.ok(groups[index].includes(`Email ${id}: ${EMAIL_NAMES[id]}`), id);
+  });
+  for (const input of files) {
+    // After "Back" a browser would show a file that is not in the box.
+    assert.match(input, /autoComplete="off"/i);
+  }
+  // Nothing is waiting to be saved, and nothing holds publishing back.
+  for (const words of [M.save.unsaved, M.publish.unsaved, M.mailchimp.unsaved])
+    assert.ok(!textOf(html).includes(words), words);
+  assert.ok(!text.includes("not saved yet"));
+});
+
+test("W4 until the page's script has loaded nothing can be typed, chosen or sent: every box is locked, every action's button is off, and only signing out works", async () => {
+  // What the server sends is how the page stands until its script runs: words
+  // typed then would be lost, and a button would send the form by itself.
+  const used = fakeStore();
+  used.seed(DRAFT);
+  for (const { store, event, ids, files, actions } of [
+    {
+      store: used,
+      event: DRAFT_ID,
+      ids: [
+        "manager-time",
+        "manager-offerCode",
+        "manager-words-page-headline",
+        "manager-words-page-cover-1",
+        "manager-words-page-closingBody",
+        "manager-emails-05-subject",
+        "manager-emails-05-html",
+        "manager-new-date",
+      ],
+      files: 7,
+      actions: [M.save.submit, M.publish.submit, M.newWebinar.submit],
+    },
+    // Before the first webinar: "Get started".
+    {
+      store: fakeStore(),
+      event: undefined,
+      ids: ["manager-bring-in-zoomUrl", "manager-new-date"],
+      files: 0,
+      actions: [M.start.submit, M.newWebinar.submit],
+    },
+  ]) {
+    const { html } = await renderManagerPage("app/report/webinar/page.tsx", {
+      store,
+      cookie: liveCookie(),
+      event,
+    });
+    PRIVATE.push(html);
+    const tags = (names) =>
+      html.match(new RegExp(`<(?:${names})\\b[^>]*>`, "g")) ?? [];
+    const typeOf = (tag) => /\stype="([^"]*)"/.exec(tag)?.[1] ?? "";
+    const isOff = (tag) => /\sdisabled=""/.test(tag);
+
+    const boxes = tags("input|textarea|select").filter(
+      (tag) => !["hidden", "checkbox"].includes(typeOf(tag)),
+    );
+    for (const id of ids) {
+      assert.ok(
+        boxes.some((tag) => tag.includes(` id="${id}"`)),
+        id,
+      );
+    }
+    assert.equal(
+      boxes.filter((tag) => typeOf(tag) === "file").length,
+      files,
+      "file choosers",
+    );
+    for (const tag of boxes) {
+      // A file chooser knows no readonly.
+      const locked =
+        typeOf(tag) === "file" ? isOff(tag) : /\sreadonly=""/i.test(tag);
+      assert.ok(locked, tag);
+    }
+
+    const buttons = [
+      ...html.matchAll(/(<button\b[^>]*>)([\s\S]*?)<\/button>/g),
+    ];
+    assert.deepEqual(
+      buttons.filter(([, tag]) => !isOff(tag)).map(([, , words]) => words),
+      [M.page.signOut],
+    );
+    const off = buttons.map(([, , words]) => textOf(words).trim());
+    for (const label of actions) assert.ok(off.includes(label), label);
+  }
+});
+
+test("W4 the seven rows on their own: a closed row says what is in it, whether it is saved and whether it needs fixing; problems of an email changed since are only a list; advice never looks like a problem", async () => {
+  const { OwnEmailBoxes } = loader()("app/report/webinar/own-email-boxes.tsx");
+  const { emails } = (await seeded(FULL_ENV)).view.working.draftForm;
+  const box = (id, part) => `manager-emails-${id}-${part}`;
+  const render = ({
+    values = {},
+    saved = {},
+    problems,
+    earlier,
+    code = "",
+    reading = {},
+    ready = true,
+  }) =>
+    renderToStaticMarkup(
+      React.createElement(OwnEmailBoxes, {
+        model: emails,
+        values,
+        saved,
+        offerCode: code,
+        reading,
+        ready,
+        onChange() {},
+        onReading() {},
+        problems: new Map(problems),
+        earlier: new Map(earlier),
+        textBox: (field) => React.createElement("i", null, field.name),
+      }),
+    )
+      .split(/(?=<details)/)
+      .slice(1);
+  const chips = (row) =>
+    [
+      ...row
+        .slice(0, row.indexOf("</summary>"))
+        .matchAll(/rounded-full[^>]*>([^<]*)</g),
+    ].map((match) => match[1]);
+  const { needsFixing, stateOwn, stateStandard, stateSubject } = M.emails;
+  const unsaved = (state) => fill(M.emails.stateUnsaved, { state });
+
+  const plain = render({});
+  assert.equal(plain.length, 7);
+  for (const row of plain) assert.deepEqual(chips(row), [stateStandard]);
+
+  const html = ownEmailHtml("03");
+  const held = render({
+    values: {
+      [box("02", "html")]: html,
+      [box("03", "html")]: html,
+      [box("04", "subject")]: "Now",
+      [box("05", "html")]: "",
+    },
+    saved: { [box("03", "html")]: html, [box("05", "html")]: html },
+  });
+  assert.deepEqual(held.map(chips), [
+    [stateStandard],
+    [unsaved(stateOwn)],
+    [stateOwn],
+    [unsaved(stateSubject)],
+    [unsaved(stateStandard)],
+    [stateStandard],
+    [stateStandard],
+  ]);
+
+  const problems = [[htmlField("03"), ["Problem one.", "Problem two."]]];
+  const refused = render({ problems });
+  assert.deepEqual(chips(refused[2]), [needsFixing, stateStandard]);
+  assert.ok(refused[2].includes(">Problem one.</li>"));
+  assert.ok(refused[2].includes(">Problem two.</li>"));
+  assert.ok(!refused[2].includes(M.emails.foundBefore));
+  const area = refused[2].match(/<textarea[^>]*>/)[0];
+  assert.match(area, /aria-invalid="true"/);
+  const describedBy = area.match(/aria-describedby="([^"]+)"/)[1].split(" ");
+  for (const id of describedBy) {
+    assert.ok(refused[2].includes(`id="${id}"`), id);
+  }
+  assert.equal(describedBy.length, 3, "the links line, the hint, the problems");
+  refused.forEach((row, index) => {
+    if (index !== 2) assert.deepEqual(chips(row), [stateStandard]);
+  });
+  assert.deepEqual(
+    chips(render({ problems: [[subjectField("06"), ["Too long."]]] })[5]),
+    [needsFixing, stateStandard],
+    "a subject's problem marks its row too",
+  );
+
+  // Changed since the refusal: the list stays, but nothing is marked wrong.
+  const edited = render({ earlier: problems });
+  assert.deepEqual(chips(edited[2]), [stateStandard]);
+  assert.ok(edited[2].includes(M.emails.foundBefore));
+  assert.ok(edited[2].includes(">Problem one.</li>"));
+  assert.ok(!edited[2].includes("aria-invalid"));
+  assert.ok(!/text-destructive[^"]*"[^>]*>(?:<ul|<p>Found)/.test(edited[2]));
+
+  // Advice: the code and the recording, in the email's own row.
+  const withCode = render({
+    code: "BF-Webinar",
+    values: {
+      [box("01", "html")]: ownEmailHtml("01"),
+      [box("05", "html")]: ownEmailHtml("05"),
+      [box("06", "html")]: ownEmailHtml("06", { words: "Use bf-webinar" }),
+    },
+  });
+  const advice = [
+    M.emails.noteRecording,
+    fill(M.emails.noteCode, { code: "BF-Webinar" }),
+  ];
+  assert.deepEqual(
+    withCode.map((row) => advice.map((words) => textOf(row).includes(words))),
+    [
+      [true, false],
+      [false, false],
+      [false, false],
+      [false, false],
+      [false, true],
+      [false, false],
+      [false, false],
+    ],
+  );
+  assert.ok(withCode.every((row) => !row.includes("aria-invalid")));
+
+  // A file still being read isn't saved, and its row says what is going on.
+  const name = "{name} & <b>2</b>.html";
+  const reading = render({ reading: { [box("02", "html")]: name } });
+  const line = `role="status"[^>]*>([^<]*)</p>`;
+  assert.deepEqual(
+    reading.map((row) => row.match(new RegExp(line))[1]),
+    ["", "Reading {name} &amp; &lt;b&gt;2&lt;/b&gt;.html…", "", "", "", "", ""],
+  );
+  assert.deepEqual(chips(reading[1]), [unsaved(stateStandard)]);
+  assert.deepEqual(chips(reading[2]), [stateStandard]);
+  // Its box waits for the file, so nothing typed there can push it aside.
+  assert.deepEqual(
+    reading.map((row) => /\sreadonly/i.test(row.match(/<textarea[^>]*>/)[0])),
+    [false, true, false, false, false, false, false],
+  );
+
+  // Until the page's script has loaded, nothing typed or chosen would stay.
+  for (const ready of [true, false]) {
+    for (const row of render({ ready })) {
+      const file = row.match(/<input[^>]*type="file"[^>]*>/)[0];
+      assert.equal(/\sdisabled/.test(file), !ready);
+      const area = row.match(/<textarea[^>]*>/)[0];
+      assert.equal(/\sreadonly/i.test(area), !ready);
+    }
+  }
+});
+
+test("W4 what the form knows about its boxes: every box on it counts as unsaved until a save holds exactly that; problems leave a box once it changes; which answer still stands", async () => {
+  const s = loader()("app/report/webinar/draft-state.ts");
+  const form = (await seeded(FULL_ENV)).view.working.draftForm;
+  const opened = s.initialValues(form);
+  const boxes = Object.keys(opened);
+  // 11 details, 11 page words, two lists of 6, 3 offer words, 7 × 2 emails.
+  assert.equal(boxes.length, 11 + 11 + 12 + 3 + 14);
+  assert.equal(opened["manager-time"], "08:00");
+  assert.equal(opened["manager-words-page-get-1"], WORDS.page.get[0]);
+  assert.equal(s.hasUnsaved(form, opened, { ...opened }), false);
+  for (const id of boxes) {
+    const typed = { ...opened, [id]: `${opened[id]}x` };
+    assert.equal(s.hasUnsaved(form, opened, typed), true, id);
+    assert.equal(s.hasUnsaved(form, typed, typed), false, id);
+  }
+  // Once Mailchimp is prepared the start time's box is gone from the form.
+  const locked = {
+    ...form,
+    details: form.details.filter((field) => field.name !== "time"),
+  };
+  const moved = { ...opened, "manager-time": "09:00" };
+  assert.equal(s.hasUnsaved(form, opened, moved), true);
+  assert.equal(s.hasUnsaved(locked, opened, moved), false);
+  assert.equal(s.hasUnsaved(form, opened, opened, ["manager-time"]), true);
+  assert.equal(s.hasUnsaved(locked, opened, opened, ["manager-time"]), false);
+
+  // A date without its time is not an empty box.
+  assert.equal(s.isHalfTyped({ validity: { badInput: true } }), true);
+  assert.equal(s.isHalfTyped({ validity: { badInput: false } }), false);
+  assert.equal(s.isHalfTyped({}), false);
+
+  // The boxes the focus goes to exist: one each, a list's first.
+  for (const field of s.allFields(form)) {
+    assert.ok(boxes.includes(s.firstBox(field)), field.name);
+  }
+
+  const refusal = {
+    ok: false,
+    tone: "error",
+    message: M.save.invalid,
+    problems: [
+      { field: "words.page.headline", message: "Headline." },
+      { field: "words.page.headline", message: "Headline." },
+      { field: "words.page.get[2]", message: "Point 3." },
+      { field: "words.page.getHeading", message: "Heading." },
+      { field: htmlField("05"), message: "Email 5." },
+      { field: "date", message: "Date." },
+    ],
+  };
+  const placed = (typed) => {
+    const found = s.placeProblems(form, refusal, opened, typed);
+    return {
+      marked: Object.fromEntries(found.marked),
+      earlier: Object.fromEntries(found.earlier),
+      unplaced: found.unplaced,
+      stands: s.answerStands(refusal, true, found),
+    };
+  };
+  const all = {
+    "words.page.headline": ["Headline."],
+    "words.page.get": ["Point 3."],
+    "words.page.getHeading": ["Heading."],
+    [htmlField("05")]: ["Email 5."],
+  };
+  assert.deepEqual(placed(opened), {
+    marked: all,
+    earlier: {},
+    unplaced: ["Date."],
+    stands: true,
+  });
+  // The right file chosen for email 05, and any point of the list changed.
+  const { [htmlField("05")]: five, "words.page.get": points, ...left } = all;
+  assert.deepEqual(
+    placed({
+      ...opened,
+      "manager-emails-05-html": "<html>",
+      "manager-words-page-get-6": "One more",
+    }),
+    {
+      marked: left,
+      earlier: { [htmlField("05")]: five, "words.page.get": points },
+      unplaced: ["Date."],
+      stands: true,
+    },
+  );
+
+  const answer = (result, unsaved, typed = opened) =>
+    s.answerStands(
+      result,
+      unsaved,
+      s.placeProblems(form, result, opened, typed),
+    );
+  const saved = { ok: true, tone: "success", message: M.save.saved };
+  assert.equal(answer(saved, false), true);
+  assert.equal(answer(saved, true), false, "something changed since");
+  const one = { ...refusal, problems: [refusal.problems[0]] };
+  assert.equal(answer(one, true), true);
+  assert.equal(
+    answer(one, true, { ...opened, "manager-words-page-headline": "New" }),
+    false,
+    "nothing is marked any more",
+  );
+  // A refusal about no box (saved elsewhere, no connection) waits for the next.
+  assert.equal(answer(refusedWith(M.save.stale), true), true);
+});
+
+test("W4 choosing a file: only a readable HTML file that fits fills the box, in the form it is stored; anything else says why and changes nothing", async () => {
+  const { readChosenFile } = loader()("lib/webinar-campaign/own-email-help.ts");
+  const e = M.emails;
+  const choose = (name, ...parts) => readChosenFile(new File(parts, name));
+  const refused = (text, values) => ({
+    kind: "refused",
+    message: fill(text, values),
+  });
+  const html = ownEmailHtml("02");
+  for (const name of ["email 2.html", "EMAIL.HTM", "a.b.Html"]) {
+    assert.deepEqual(await choose(name, html), { kind: "html", html }, name);
+  }
+  assert.deepEqual(
+    await choose("a.html", `\ufeff\r\n${html.replace(/\n/g, "\r\n")}\r\n\r\n`),
+    { kind: "html", html },
+  );
+  for (const name of [
+    "Email 2.docx",
+    "Email 2.html.zip",
+    "logo.png",
+    "notes.txt",
+    "html",
+    "",
+  ]) {
+    assert.deepEqual(
+      await choose(name, html),
+      refused(e.fileNotHtml, { name }),
+      name,
+    );
+  }
+  for (const empty of ["", "\ufeff", " \r\n\n\t "]) {
+    assert.deepEqual(
+      await choose("empty.html", empty),
+      refused(e.fileEmpty, { name: "empty.html" }),
+    );
+  }
+  assert.equal(
+    (await choose("fits.html", "x".repeat(100_000))).kind,
+    "html",
+    "exactly the limit",
+  );
+  assert.deepEqual(
+    await choose("big {max}.html", "é".repeat(50_001)),
+    refused(e.fileTooBig, { name: "big {max}.html", count: "101", max: "100" }),
+    "its bytes count; a name is never read as words to fill in",
+  );
+  // Far too big: refused without reading it.
+  assert.deepEqual(
+    await readChosenFile({
+      name: "film.html",
+      size: 5_000_001,
+      text: () => assert.fail("never read"),
+    }),
+    refused(e.fileTooBig, { name: "film.html", count: "5001", max: "100" }),
+  );
+  assert.deepEqual(
+    await readChosenFile({
+      name: "gone.html",
+      size: 10,
+      text: async () => {
+        throw new DOMException("x", "NotReadableError");
+      },
+    }),
+    refused(e.fileFailed, { name: "gone.html" }),
+  );
+  // Saved in another text format: Windows-1252, then UTF-16.
+  assert.deepEqual(
+    await choose("latin.html", "<p>caf", new Uint8Array([0xe9]), "</p>"),
+    refused(OWN_TEXT.broken, {}),
+  );
+  assert.deepEqual(
+    await choose("utf16.html", new Uint8Array([0x3c, 0x00, 0x70, 0x00])),
+    refused(OWN_TEXT.characters, {}),
+  );
+});
+
+test("W4 advice beside the owner's own emails: email 01 without a word about the recording, 05 to 07 without the promo code; only what a reader sees counts; nothing for an empty box", () => {
+  const { ownEmailNotes } = loader()("lib/webinar-campaign/own-email-help.ts");
+  const recording = [M.emails.noteRecording];
+  const noCode = [fill(M.emails.noteCode, { code: "BF-Webinar" })];
+  for (const [id, words, code, expected] of [
+    ["01", "See you there", "BF-Webinar", recording],
+    ["01", "The session is RECORDED for the replay.", "", []],
+    ["01", "<!-- record --><style>.record{}</style>See you", "", recording],
+    ["01", '<title>Record</title><a class="record">x</a>', "", recording],
+    ["02", "See you there", "BF-Webinar", []],
+    ["05", "Yours for $9.99", "", []],
+    ["05", "Yours for $9.99", "  ", []],
+    ["05", "Yours for $9.99", "BF-Webinar", noCode],
+    ["06", "Use bf-webinar at checkout", "BF-Webinar", []],
+    ["06", "Use BF-<b>Webinar</b> at checkout", " BF-Webinar ", []],
+    ["07", "<!-- BF-Webinar -->Last day", "BF-Webinar", noCode],
+    [
+      "07",
+      '<a href="https://x.example/?c=BF-Webinar">x</a>',
+      "BF-Webinar",
+      noCode,
+    ],
+  ]) {
+    assert.deepEqual(
+      ownEmailNotes(id, words, code),
+      expected,
+      `${id} ${words}`,
+    );
+  }
+  for (const id of OWN_IDS) {
+    for (const empty of ["", " \n "])
+      assert.deepEqual(ownEmailNotes(id, empty, "BF-Webinar"), []);
+  }
+  // Work stays in proportion to the size, whatever is pasted.
+  const started = performance.now();
+  for (const part of ["<!--", "<style", "<title ", "<", "<a <"]) {
+    ownEmailNotes("01", part.repeat(Math.ceil(100_000 / part.length)), "x");
+  }
+  assert.ok(performance.now() - started < 2_000);
+});
+
+test("W4 publishing again: the answer names email 01 and its trigger tag when they changed; after Prepare also the emails whose old words Mailchimp still holds, the ones that went with the offer and the replay link that needs Schedule again, and it always ends with Check Mailchimp", async () => {
+  const { w } = await seeded(FULL_ENV);
+  const p = M.publish;
+  let isPrepared = false;
+  const publish = async (overrides = null) => {
+    if (overrides !== null) {
+      const { draftForm } = (await w.view()).working;
+      const saved = await w.run(
+        "saveDraftAction",
+        formFields(draftForm, overrides),
+      );
+      assert.equal(saved.ok, true, JSON.stringify(saved));
+    }
+    const { working } = await w.view();
+    const done = await w.run("publishAction", {
+      event: DRAFT_ID,
+      revision: String(working.draftForm.revision),
+      confirm: "yes",
+    });
+    assert.equal(done.message, p.done, JSON.stringify(done));
+    const lines = done.lines ?? [];
+    const todo = isPrepared ? lines.slice(0, -1) : lines;
+    // This answer can't know what an earlier one left undone: Mailchimp can.
+    if (isPrepared) {
+      assert.deepEqual(lines.at(-1), { tone: "info", text: p.checkMailchimp });
+    } else {
+      assert.equal("lines" in done, lines.length > 0);
+    }
+    return todo.map((line) => {
+      assert.equal(line.tone, "warn");
+      return line.text;
+    });
+  };
+  const changed = (emails) => fill(p.emailsChanged, { emails });
+  const newTag = (time) =>
+    fill(p.emailOneTag, { tag: `${DRAFT_ID}-${time.replace(":", "")}` });
+
+  // A first publish replaces nothing, whatever the draft holds.
+  assert.deepEqual(await publish({ [subjectField("01")]: "You are in" }), []);
+  // Before Prepare, Mailchimp holds email 01's flow alone.
+  assert.deepEqual(await publish(), []);
+  assert.deepEqual(await publish({ [subjectField("03")]: "Nearly" }), []);
+  assert.deepEqual(await publish({ [subjectField("01")]: "" }), [
+    p.emailOneChanged,
+  ]);
+  assert.deepEqual(await publish({ time: "09:00" }), [
+    p.emailOneChanged,
+    newTag("09:00"),
+  ]);
+  // An own email 01 stays as it is, but its flow still needs the new tag.
+  const one = ownEmailHtml("01");
+  assert.deepEqual(
+    await publish({ [htmlField("01")]: one, [subjectField("01")]: "Hello" }),
+    [p.emailOneChanged],
+  );
+  assert.deepEqual(await publish({ time: "10:15" }), [newTag("10:15")]);
+  assert.deepEqual(
+    await publish({
+      time: "08:00",
+      [htmlField("01")]: "",
+      [subjectField("01")]: "",
+    }),
+    [p.emailOneChanged, newTag("08:00")],
+  );
+
+  const prepared = await w.run("prepareMailchimpAction", { event: DRAFT_ID });
+  assert.equal(prepared.ok, true, JSON.stringify(prepared));
+  isPrepared = true;
+  const before = (await w.view()).working.mailchimp.publishedAt;
+
+  // Published again as it is, or with words that are in no email.
+  assert.deepEqual(await publish(), []);
+  assert.notEqual(
+    (await w.view()).working.mailchimp.publishedAt,
+    before,
+    "section 5 starts afresh after every publish",
+  );
+  assert.deepEqual(
+    await publish({ "words.page.formHeading": "Another heading" }),
+    [],
+  );
+
+  // One email's subject, another's HTML, a third one's time; email 01.
+  assert.deepEqual(
+    await publish({
+      [subjectField("03")]: "Nearly there",
+      [htmlField("02")]: ownEmailHtml("02"),
+      email05At: "2099-01-08T10:00",
+    }),
+    [changed("02, 03 and 05")],
+  );
+  assert.deepEqual(await publish({ [htmlField("01")]: ownEmailHtml("01") }), [
+    p.emailOneChanged,
+  ]);
+
+  // The offer taken away: 06 and 07 would still go out if they are scheduled.
+  const [first, second, ...others] = await publish({
+    offerEndsDate: "",
+    offerEndsTime: "",
+    offerCode: "",
+  });
+  assert.equal(first, changed("05"), "the standard 05 shows the offer");
+  assert.equal(second, fill(p.emailsGone, { emails: "06 and 07" }));
+  assert.deepEqual(others, []);
+
+  // The replay link alone changes no email, but holds 05 (and 06 and 07).
+  const replayUrl = "https://vimeo.com/76979871";
+  assert.deepEqual(await publish({ replayUrl }), [
+    fill(p.replayAdded, { emails: "05" }),
+  ]);
+  // Taken away again: 05, scheduled already, would promise a replay that the
+  // page doesn't have.
+  assert.deepEqual(await publish({ replayUrl: "" }), [
+    fill(p.replayRemoved, { emails: "05" }),
+  ]);
+  assert.deepEqual(
+    await publish({
+      offerEndsDate: "2099-01-13",
+      offerEndsTime: "20:00",
+      replayUrl,
+    }),
+    [
+      changed("05, 06 and 07"),
+      fill(p.replayAdded, { emails: "05, 06 and 07" }),
+    ],
+  );
+  // Another link is no such thing.
+  assert.deepEqual(
+    await publish({ replayUrl: "https://vimeo.com/76979872" }),
+    [],
+  );
+  assert.deepEqual(await publish({ replayUrl: "" }), [
+    fill(p.replayRemoved, { emails: "05, 06 and 07" }),
+  ]);
+
+  // Emails that can't be made are section 5's to explain, not this answer's;
+  // what Mailchimp still holds of them can be seen there too.
+  const store = fakeStore();
+  store.seed(DRAFT, { prepared: true });
+  const broken = withOwn({
+    "03": { subject: "", html: ownEmailHtml("03").replace("*|UNSUB|*", SITE) },
+  });
+  assert.deepEqual(
+    await storeLib.saveDraft(storeDeps(store), DRAFT_ID, broken, 1),
+    { kind: "saved", revision: 2 },
+  );
+  const stored = managerWorld(FULL_ENV, { store });
+  const answer = await stored.run("publishAction", {
+    event: DRAFT_ID,
+    revision: "2",
+    confirm: "yes",
+  });
+  assert.equal(answer.ok, true, JSON.stringify(answer));
+  assert.deepEqual(answer.lines, [{ tone: "info", text: p.checkMailchimp }]);
+  assert.equal((await stored.view()).working.mailchimp.problems.length, 1);
+  // Before Prepare, Mailchimp holds none of them.
+  const early = fakeStore();
+  early.seed(DRAFT);
+  await storeLib.saveDraft(storeDeps(early), DRAFT_ID, broken, 1);
+  const unprepared = await managerWorld(FULL_ENV, { store: early }).run(
+    "publishAction",
+    { event: DRAFT_ID, revision: "2", confirm: "yes" },
+  );
+  assert.equal(unprepared.ok, true, JSON.stringify(unprepared));
+  assert.equal(unprepared.lines, undefined);
+  // Email 01's flow needs its new tag whatever is wrong with the words.
+  const moved = fakeStore();
+  moved.seed(DRAFT);
+  await storeLib.saveDraft(
+    storeDeps(moved),
+    DRAFT_ID,
+    { ...broken, time: "09:00" },
+    1,
+  );
+  const movedToo = await managerWorld(FULL_ENV, { store: moved }).run(
+    "publishAction",
+    { event: DRAFT_ID, revision: "2", confirm: "yes" },
+  );
+  assert.deepEqual(movedToo.lines, [{ tone: "warn", text: newTag("09:00") }]);
+
+  // In the backup mode nothing here reaches visitors or Mailchimp.
+  const classic = fakeStore();
+  classic.seed(DRAFT, { prepared: true });
+  const backup = managerWorld(
+    { ...FULL_ENV, BF_WEBINAR_MANAGER: "" },
+    { store: classic },
+  );
+  assert.deepEqual(
+    await backup.run("publishAction", {
+      event: DRAFT_ID,
+      revision: "1",
+      confirm: "yes",
+    }),
+    {
+      ok: true,
+      tone: "success",
+      message: p.doneClassic,
+      eventId: DRAFT_ID,
+    },
+  );
+});
+
+test("W4 publishing again close to an email's time: one that goes out within 15 minutes, or has gone, is never named for unscheduling; email 05 still is, since it goes after its time too", async () => {
+  // The webinar is on Wednesday 7 January 2099 at 08:00 SAST: 03 goes at
+  // 07:00, 04 at 08:00, and 05 on Thursday at 09:00.
+  for (const [moment, emails] of [
+    ["2099-01-07T04:44:59Z", "03, 04 and 05"],
+    ["2099-01-07T04:45:00Z", "03, 04 and 05"],
+    ["2099-01-07T04:45:01Z", "04 and 05"],
+    ["2099-01-07T05:45:01Z", "05"],
+    ["2099-01-08T06:59:00Z", "05"],
+    ["2099-01-08T08:00:00Z", "05"],
+  ]) {
+    const store = fakeStore();
+    store.seed(DRAFT, { prepared: true });
+    const w = managerWorld(FULL_ENV, { store });
+    w.tick(Date.parse(moment) - NOW.getTime());
+    const { draftForm } = (await w.view()).working;
+    const saved = await w.run(
+      "saveDraftAction",
+      formFields(draftForm, {
+        [subjectField("03")]: "Three",
+        [subjectField("04")]: "Four",
+        [subjectField("05")]: "Five",
+      }),
+    );
+    assert.equal(saved.ok, true, JSON.stringify(saved));
+    const done = await w.run("publishAction", {
+      event: DRAFT_ID,
+      revision: String(saved.revision),
+      confirm: "yes",
+    });
+    assert.deepEqual(
+      done.lines,
+      [
+        { tone: "warn", text: fill(M.publish.emailsChanged, { emails }) },
+        { tone: "info", text: M.publish.checkMailchimp },
+      ],
+      moment,
+    );
+  }
+});
+
+test("W4 publishing two emails at once, one with a new time that has passed: each gets its own line", async () => {
+  // Sunday 11 January 2099, 14:47 SAST; 07 goes on Tuesday.
+  const store = fakeStore();
+  store.seed({ ...DRAFT, email06At: "2099-01-11T18:00" }, { prepared: true });
+  const w = managerWorld(FULL_ENV, { store });
+  w.tick(Date.parse("2099-01-11T12:47:00Z") - NOW.getTime());
+  const { draftForm } = (await w.view()).working;
+  const saved = await w.run(
+    "saveDraftAction",
+    formFields(draftForm, {
+      email06At: "2099-01-11T14:30",
+      [subjectField("07")]: "Seven",
+    }),
+  );
+  assert.equal(saved.ok, true, JSON.stringify(saved));
+  const done = await w.run("publishAction", {
+    event: DRAFT_ID,
+    revision: String(saved.revision),
+    confirm: "yes",
+  });
+  assert.deepEqual(done.lines, [
+    { tone: "warn", text: fill(M.publish.emailsChanged, { emails: "07" }) },
+    { tone: "warn", text: fill(M.publish.emailsTooLate, { emails: "06" }) },
+    { tone: "info", text: M.publish.checkMailchimp },
+  ]);
+});
+
+test("W4 publishing a new time for an email: it is named while either its old or its new time is at least 15 minutes away; with a new time that can't be met any more, the owner is told to choose a later one before taking it back", async () => {
+  // Sunday 11 January 2099, 14:47 SAST.
+  const moment = Date.parse("2099-01-11T12:47:00Z");
+  for (const [from, to, named] of [
+    ["18:00", "15:00", M.publish.emailsChanged],
+    ["15:00", "18:00", M.publish.emailsChanged],
+    ["15:00", "15:15", M.publish.emailsChanged],
+    // Taken back now, it would miss its new time: nobody would get it.
+    ["18:00", "14:45", M.publish.emailsTooLate],
+    ["15:15", "14:30", M.publish.emailsTooLate],
+    ["15:00", "14:45", null],
+    ["14:00", "14:30", null],
+  ]) {
+    const store = fakeStore();
+    store.seed(
+      { ...DRAFT, email06At: `2099-01-11T${from}` },
+      { prepared: true },
+    );
+    const w = managerWorld(FULL_ENV, { store });
+    w.tick(moment - NOW.getTime());
+    const { draftForm } = (await w.view()).working;
+    const saved = await w.run(
+      "saveDraftAction",
+      formFields(draftForm, { email06At: `2099-01-11T${to}` }),
+    );
+    assert.equal(saved.ok, true, JSON.stringify(saved));
+    const done = await w.run("publishAction", {
+      event: DRAFT_ID,
+      revision: String(saved.revision),
+      confirm: "yes",
+    });
+    assert.deepEqual(
+      done.lines,
+      [
+        ...(named
+          ? [{ tone: "warn", text: fill(named, { emails: "06" }) }]
+          : []),
+        { tone: "info", text: M.publish.checkMailchimp },
+      ],
+      `${from} to ${to}`,
+    );
+  }
+});
+
+test("W4 what the page says around a live webinar: its start time's hint warns once it is published, and email 01's steps start with keeping the flow there is", async () => {
+  const hintOf = async (w) =>
+    (await w.view()).working.draftForm.details.find(
+      ({ name }) => name === "time",
+    ).hint;
+  const { w } = await seeded(FULL_ENV);
+  assert.equal(await hintOf(w), M.details.timeHint);
+  assert.equal(
+    await hintOf(await published(FULL_ENV)),
+    M.details.timeHintPublished,
+  );
+  assert.ok(M.details.timeHintPublished.startsWith(M.details.timeHint));
+
+  const store = fakeStore();
+  store.seed(DRAFT);
+  const { html } = await renderManagerPage("app/report/webinar/page.tsx", {
+    store,
+    cookie: liveCookie(),
+    event: DRAFT_ID,
+  });
+  PRIVATE.push(html);
+  const text = textOf(html);
+  const at = [M.journey.stepsHeading, M.journey.keepFlow, M.journey.stepCreate];
+  const places = at.map((words) => text.indexOf(words));
+  assert.ok(
+    places.every((place) => place > 0),
+    String(places),
+  );
+  assert.deepEqual(
+    [...places].sort((a, b) => a - b),
+    places,
+  );
+  assert.ok(text.includes(M.details.timeHintPublished));
+});
+
+test("W4 the manager's address always names the webinar it shows: without one, or with one that isn't listed, it goes to the newest; an empty manager stays where it is", async () => {
+  const store = fakeStore();
+  store.seed(DRAFT);
+  store.seed(
+    withDraft((d) => {
+      d.date = "2099-02-03";
+      d.offerEndsDate = d.offerEndsTime = d.offerCode = "";
+    }),
+    { publish: false },
+  );
+  const open = (event) =>
+    renderManagerPage("app/report/webinar/page.tsx", {
+      store,
+      cookie: liveCookie(),
+      event,
+    });
+  for (const event of [undefined, "webinar-2099-12-31", "x", ["a", "b"], ""]) {
+    const { redirect } = await open(event);
+    assert.equal(redirect, `/report/webinar?event=${NEXT_ID}`, String(event));
+  }
+  for (const event of [DRAFT_ID, NEXT_ID]) {
+    const { redirect, html } = await open(event);
+    assert.equal(redirect, null);
+    assert.ok(textOf(html).includes(fill(M.page.working, { id: event })));
+    PRIVATE.push(html);
+  }
+  const empty = await renderManagerPage("app/report/webinar/page.tsx", {
+    store: fakeStore(),
+    cookie: liveCookie(),
+  });
+  assert.equal(empty.redirect, null);
+  assert.ok(textOf(empty.html).includes(M.start.heading));
+});
+
+test("W4 the preview: links in the frames open nothing, the email itself is left as it is, and the advice about the owner's own HTML stands with it", async () => {
+  const store = fakeStore();
+  const draft = withOwn({
+    "01": { subject: "", html: ownEmailHtml("01") },
+    "06": { subject: "", html: ownEmailHtml("06") },
+  });
+  draft.offerCode = "BF-Webinar";
+  assert.equal(
+    await storeLib.createEvent(storeDeps(store), DRAFT_ID, draft),
+    "created",
+  );
+  const w = managerWorld(FULL_ENV, { store });
+  const view = await w.manager.loadPreview(w.deps, {
+    eventId: DRAFT_ID,
+    siteUrl: SITE,
+  });
+  assert.equal(view.kind, "ready");
+  const advice = {
+    "01": [M.emails.noteRecording],
+    "06": [fill(M.emails.noteCode, { code: "BF-Webinar" })],
+  };
+  for (const email of view.emails) {
+    assert.deepEqual(email.notes, advice[email.id] ?? [], email.id);
+    assert.equal(email.frame.split('<base target="_blank">').length, 2);
+    assert.equal(email.frame.replace('<base target="_blank">', ""), email.html);
+  }
+  const { html } = await renderManagerPage(
+    "app/report/webinar/preview/page.tsx",
+    { store, cookie: liveCookie(), event: DRAFT_ID },
+  );
+  OUTPUTS.push(html);
+  assert.ok(
+    textOf(html).includes("Tags such as *|FNAME|* show as they are here:"),
+  );
+  assert.equal(
+    html.split("&lt;base target=&quot;_blank&quot;&gt;").length - 1,
+    7,
+  );
+  for (const [words] of Object.values(advice)) {
+    assert.equal(textOf(html).split(words).length, 2, words);
+  }
 });
 
 // ── §3f the copy mirror ─────────────────────────────────────────────────────

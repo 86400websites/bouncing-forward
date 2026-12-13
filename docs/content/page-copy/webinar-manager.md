@@ -1,6 +1,8 @@
-# Webinar manager copy — `/report/webinar` (W3)
+# Webinar manager copy — `/report/webinar` (W3, updated in W4)
 
-**STATUS: PROPOSED — 2 December 2026.** These are the private Webinar
+**STATUS: PROPOSED — 2 December 2026, updated 12 December 2026 (W4: the
+owner’s own emails, the optional page words, promo codes with dashes).** These
+are the private Webinar
 Manager’s own words: its labels, hints, buttons and answers. They are not the
 webinar’s words: those the owner types into the manager, and publishing them
 is the owner’s approval. The owner reviews these words in the guide; until
@@ -18,18 +20,28 @@ first, then in the code.
 Words in braces are filled in by the site: `{id}` (a webinar’s id, such as
 `webinar-2026-12-04`), `{live}` (the id of the webinar that is live now),
 `{date}` and `{time}` (in SAST, South Africa’s time, or — where the string
-says IST — India Standard Time, UTC+05:30), `{n}` (a point’s number),
+says so — in IST, India Standard Time, UTC+05:30, or in GMT), `{n}` (a
+point’s number), `{heading}` (the page’s standard heading for a list),
 `{count}` and `{max}` (the characters typed, and the limit), `{tag}` (the
 Mailchimp tag that starts email 01, such as `webinar-2026-12-04-0800`),
-`{name}` (an email’s or a flow’s name), `{subject}`, `{preview}`,
+`{name}` (an email’s or a flow’s name, or the name of a file the owner
+chose), `{subject}`, `{preview}`,
 `{audience}` and `{when}` (an email’s subject, preview line, audience and
 send time), and `{visits}` and `{registrations}` (“12 visits”, “1
 registration”, built from the report’s approved `counts` strings in
-`webinar-report.md`).
+`webinar-report.md`). In the group `emails`, `{join}`, `{calendar}`,
+`{replay}` and `{offer}` are the site’s own addresses, such as
+`https://www.bouncing-forward.com/conversation/join`, `{count}` and `{max}`
+are sizes in KB, `{state}` is one of the group’s own “state” strings, and
+`{code}` is the promo code. In the group `publish`, `{emails}` lists emails
+by number, such as “02, 03 and 05”. In `preview.emailsIntro`, `{nameTag}` is
+Mailchimp’s tag for the first name, `*|FNAME|*`.
 
 Two kinds of words the manager shows come from elsewhere: the problems with
-what the owner typed (a missing Zoom link, a headline that is too long, …)
-from `src/lib/webinar-campaign/manager-model.ts` (`DRAFT_PROBLEM_TEXT`), and
+what the owner typed (a missing Zoom link, a headline that is too long, an
+email without its unsubscribe link, …) from
+`src/lib/webinar-campaign/manager-model.ts` (`DRAFT_PROBLEM_TEXT`) and
+`src/lib/webinar-campaign/own-emails.ts` (`OWN_EMAIL_TEXT`), and
 Mailchimp’s step-by-step lines from
 `src/lib/webinar-campaign/mailchimp-manager.ts`.
 
@@ -57,7 +69,7 @@ Mailchimp’s step-by-step lines from
 
 #### page.intro
 
-> Set up each webinar here: its date and time, links, offer and words. Save your changes, check the preview, then publish. Nothing on the site changes until you publish.
+> Set up each webinar here: its date and time, links, offer, words and emails. Save your changes, check the preview, then publish. Nothing on the site changes until you publish.
 
 #### page.modeManager
 
@@ -253,17 +265,21 @@ Mailchimp’s step-by-step lines from
 
 > In quarter hours, like 08:00 or 19:15.
 
+#### details.timeHintPublished
+
+> In quarter hours, like 08:00 or 19:15. Don’t change it once people have registered: they would get none of the later emails, and their email 01 gives the old time.
+
 #### details.timeIst
 
 > That’s {time} IST.
 
-#### details.timeIstNextDay
+#### details.timeIstOtherDay
 
-> That’s {time} IST, the next day.
+> That’s {time} IST on {date}.
 
 #### details.timeLocked
 
-> Locked at {time} SAST because Mailchimp has been prepared. To move the webinar, start a new one in section 6.
+> Locked at {time} SAST because Mailchimp has been prepared. To move the webinar to another date, start a new one in section 6. Another time on the same day isn’t possible from this page: get help first.
 
 #### details.duration
 
@@ -291,7 +307,7 @@ Mailchimp’s step-by-step lines from
 
 #### details.replayHint
 
-> YouTube, Vimeo or Zoom. Leave it empty until the recording is ready; email 05 waits for it.
+> YouTube, Vimeo or Zoom. Leave it empty until the recording is ready. Once it’s here: save, publish, then press “Schedule the emails” again. Emails 05, 06 and 07 go out only after that.
 
 #### details.offerEndsDate
 
@@ -300,6 +316,10 @@ Mailchimp’s step-by-step lines from
 #### details.offerEndsTime
 
 > Offer ends: time (SAST)
+
+#### details.offerEndsGmt
+
+> That’s {date}, {time} GMT.
 
 #### details.offerHint
 
@@ -311,7 +331,7 @@ Mailchimp’s step-by-step lines from
 
 #### details.offerCodeHint
 
-> 3 to 30 letters or digits, shown with the offer. It needs an offer end.
+> Letters, digits and dashes, like BF-Webinar. It needs an offer end, and shows on the replay page and in the standard emails 05 to 07. Create the same code in Stripe: for the Book Package only, ending when the offer ends, and never 100% off.
 
 #### details.emailTwo
 
@@ -343,17 +363,17 @@ Mailchimp’s step-by-step lines from
 
 #### details.emailSevenHint
 
-> Only with an offer. Leave it empty to send “One last note” at 09:00 on the offer’s last day. If you choose a time, pick one after email 06 and before the offer ends, in quarter hours.
+> Only with an offer. Leave it empty to send “One last note” at the last 09:00 before the offer ends. If you choose a time, pick one after email 06 and before the offer ends, in quarter hours.
 
 ### words
 
 #### words.heading
 
-> 3. Words
+> 3. Words and emails
 
 #### words.intro
 
-> Every word on the webinar page and in the offer. The counter under each box shows how many characters you’ve used.
+> The words on the webinar page and in the offer, then the emails. Boxes marked “(optional)” can stay empty: that line or section is then left off the page. The counter under a box shows how many characters you’ve used.
 
 #### words.pageHeading
 
@@ -365,11 +385,11 @@ Mailchimp’s step-by-step lines from
 
 #### words.offerIntro
 
-> Shown on the replay page and in emails 05 to 07 while the offer is open. The button always goes to the Book Package page.
+> Shown on the replay page, and in the standard emails 05 to 07, while the offer is open. The button always goes to the Book Package page.
 
 #### words.eyebrow
 
-> Small label above the headline
+> Small label above the headline (optional)
 
 #### words.headline
 
@@ -377,7 +397,7 @@ Mailchimp’s step-by-step lines from
 
 #### words.subheadline
 
-> Subheadline
+> Subheadline (optional)
 
 #### words.host
 
@@ -385,15 +405,15 @@ Mailchimp’s step-by-step lines from
 
 #### words.hostLine
 
-> Host line
+> Host line (optional)
 
 #### words.getHeading
 
-> Heading for “what you’ll get”
+> Heading for “what you’ll get” (optional)
 
 #### words.getList
 
-> What you’ll get: the points
+> What you’ll get: the points (optional)
 
 #### words.getItem
 
@@ -401,11 +421,11 @@ Mailchimp’s step-by-step lines from
 
 #### words.coverHeading
 
-> Heading for “what we’ll cover”
+> Heading for “what we’ll cover” (optional)
 
 #### words.coverList
 
-> What we’ll cover: the points
+> What we’ll cover: the points (optional)
 
 #### words.coverItem
 
@@ -413,15 +433,15 @@ Mailchimp’s step-by-step lines from
 
 #### words.listHint
 
-> Fill in 1 to 6 points. Leave the rest empty.
+> Fill in up to 6 points. Leave them all empty to leave this section off the page.
+
+#### words.headingHint
+
+> Leave it empty to use the standard heading: “{heading}”.
 
 #### words.formHeading
 
 > Form heading
-
-#### words.formHelper
-
-> Line under the form heading
 
 #### words.submit
 
@@ -429,11 +449,11 @@ Mailchimp’s step-by-step lines from
 
 #### words.closingHeading
 
-> Closing heading
+> Closing heading (optional)
 
 #### words.closingBody
 
-> Closing line
+> Closing line (optional)
 
 #### words.offerTitle
 
@@ -455,6 +475,136 @@ Mailchimp’s step-by-step lines from
 
 > Up to {max} characters.
 
+### emails
+
+#### emails.heading
+
+> The emails
+
+#### emails.intro
+
+> Leave an email’s boxes empty to send the standard email, filled in with this webinar’s facts. To send your own, choose its HTML file or paste the HTML. Yours goes out exactly as written, so check its date and times. A new webinar starts with the standard emails again.
+
+#### emails.stateStandard
+
+> Standard email
+
+#### emails.stateSubject
+
+> Standard email, your subject
+
+#### emails.stateOwn
+
+> Your HTML
+
+#### emails.stateUnsaved
+
+> {state}, not saved yet
+
+#### emails.needsFixing
+
+> Needs fixing
+
+#### emails.byHand
+
+> You set this email up by hand in Mailchimp: section 5 has the steps and its finished HTML.
+
+#### emails.offerOnly
+
+> This email goes out only while an offer end is set in Details.
+
+#### emails.linksJoinCalendar
+
+> Don’t add different links. This email links to {join} (the joining button) and {calendar} (the calendar button).
+
+#### emails.linksJoin
+
+> Don’t add different links. This email links to {join} (the joining button).
+
+#### emails.linksReplayOffer
+
+> Don’t add different links. This email links to {replay} (the replay button) and {offer} (the offer button).
+
+#### emails.linksOfferReplay
+
+> Don’t add different links. This email links to {offer} (the offer button) and {replay} (the replay page).
+
+#### emails.subject
+
+> Subject line (optional)
+
+#### emails.subjectHint
+
+> Leave it empty to use the standard one: “{subject}”.
+
+#### emails.subjectHintPlain
+
+> Leave it empty to use the standard one.
+
+#### emails.file
+
+> Choose an HTML file
+
+#### emails.fileReading
+
+> Reading {name}…
+
+#### emails.fileAdded
+
+> Added {name}. Save the draft to keep it.
+
+#### emails.fileSame
+
+> {name} is the same as the HTML you saved.
+
+#### emails.fileTooBig
+
+> {name} is too big ({count} KB). An email can have up to {max} KB.
+
+#### emails.fileNotHtml
+
+> {name} isn’t an HTML file, so nothing changed. Choose the file whose name ends in .html.
+
+#### emails.fileEmpty
+
+> {name} is empty, so nothing changed.
+
+#### emails.fileFailed
+
+> {name} couldn’t be read. Try again, or paste the HTML instead.
+
+#### emails.html
+
+> Your HTML (optional)
+
+#### emails.htmlHint
+
+> Choose the file above, or paste the whole HTML here. Keep the unsubscribe link in it, and host its pictures in Mailchimp.
+
+#### emails.size
+
+> {count} KB of {max} KB
+
+#### emails.foundBefore
+
+> Found before you changed this email. Save again to check it:
+
+#### emails.noteRecording
+
+> This email doesn’t say that the session is recorded. If you record it, add a line such as “The session is recorded for the replay.”
+
+#### emails.noteCode
+
+> Your promo code {code} isn’t in this email. Add it to the HTML if people should use it.
+
+#### emails.reset
+
+> Use the standard email instead
+
+#### emails.resetDone
+
+> Your subject and HTML are cleared. Save the draft to send the standard email.
+
 ### save
 
 #### save.heading
@@ -469,13 +619,17 @@ Mailchimp’s step-by-step lines from
 
 > Saving…
 
+#### save.unsaved
+
+> You have changes that aren’t saved yet.
+
 #### save.saved
 
 > Saved. Check the preview, then publish when you’re happy.
 
 #### save.invalid
 
-> Some details need fixing. Each one is marked below.
+> Some details need fixing. Each one is marked in red above.
 
 #### save.dateFixed
 
@@ -483,7 +637,7 @@ Mailchimp’s step-by-step lines from
 
 #### save.timeLocked
 
-> The start time is locked because Mailchimp has been prepared. To move the webinar, start a new one.
+> The start time is locked because Mailchimp has been prepared. To move the webinar to another date, start a new one. Another time on the same day isn’t possible from this page: get help first.
 
 #### save.stale
 
@@ -537,7 +691,7 @@ Mailchimp’s step-by-step lines from
 
 #### preview.emailsIntro
 
-> Built from the same saved draft, the way people will receive them. Links in these previews don’t open.
+> The emails from the same saved draft, the way people will receive them. Tags such as {nameTag} show as they are here: Mailchimp fills them in when it sends. Links in these previews don’t open.
 
 #### preview.emailProblems
 
@@ -563,6 +717,14 @@ Mailchimp’s step-by-step lines from
 
 > Sends: {when}
 
+#### preview.sourceStandard
+
+> The standard email, filled in with this webinar’s facts.
+
+#### preview.sourceOwn
+
+> Your own HTML, sent exactly as written. Check its dates, times and links.
+
 #### preview.frameTitle
 
 > Email {id}, {name}, as people will see it
@@ -583,7 +745,15 @@ Mailchimp’s step-by-step lines from
 
 #### publish.replacesLive
 
-> {live} is live now. Publishing this webinar replaces it at once, including its replay page, so wait until the last emails of {live} have gone out.
+> {live} is live now. Publishing this webinar replaces it at once, including its replay page. So wait until the last emails of {live} have gone out, its offer has ended, and people have had a few days to watch the replay. The report switches to this webinar too: to keep the numbers of {live}, take a screenshot of the report first.
+
+#### publish.flowReminder
+
+> Is the flow for email 01 on in Mailchimp (section 5)? People who register while it’s off never get email 01.
+
+#### publish.unsaved
+
+> Save your changes first: what goes live is your last saved draft.
 
 #### publish.confirm
 
@@ -604,6 +774,38 @@ Mailchimp’s step-by-step lines from
 #### publish.doneClassic
 
 > Published here. The site will show it once the manager is switched on.
+
+#### publish.emailsChanged
+
+> Changed emails: {emails}. If they’re already scheduled in Mailchimp, unschedule them in section 5. Then prepare the emails and schedule them again.
+
+#### publish.emailsTooLate
+
+> Too late for the new send time: {emails}. If an email is already scheduled in Mailchimp for another time, leave it there for now, or nobody gets it. First choose a later time in section 2, save and publish again.
+
+#### publish.emailOneChanged
+
+> Email 01 changed. In this webinar’s own flow in Mailchimp, replace the email’s HTML and subject line with the ones in section 5, and make sure the flow is on. Don’t make a second flow.
+
+#### publish.emailOneTag
+
+> The start time changed, so each new registration now gets the tag {tag}. Set email 01’s flow in Mailchimp to start from that tag, or nobody who registers gets email 01. People who registered while another start time was set get none of the later emails.
+
+#### publish.emailsGone
+
+> No longer part of this webinar: {emails}. If they’re scheduled in Mailchimp, unschedule them in section 5, or they’ll still go out.
+
+#### publish.replayAdded
+
+> The replay link is in. Press “Schedule the emails” in section 5 again, or {emails} won’t go out.
+
+#### publish.replayRemoved
+
+> The replay link is gone, so the replay page has no replay to show. Emails that need it: {emails}. If they’re already scheduled in Mailchimp, unschedule them in section 5 now, or put the link back and publish.
+
+#### publish.checkMailchimp
+
+> To be sure, press “Check Mailchimp” in section 5: it names each of emails 02 to 07 that still has older words or another time, or isn’t scheduled yet. It can’t see email 01’s flow: compare that one with section 5 yourself.
 
 #### publish.stale
 
@@ -643,6 +845,10 @@ Mailchimp’s step-by-step lines from
 
 > Prepare the emails first.
 
+#### mailchimp.unsaved
+
+> Save and publish your changes first, so the emails match the page.
+
 #### mailchimp.prepare
 
 > Prepare the emails
@@ -657,7 +863,7 @@ Mailchimp’s step-by-step lines from
 
 #### mailchimp.scheduleHint
 
-> Schedules each prepared email for its planned time. Email 05 waits until the replay link is saved.
+> Schedules each prepared email for its planned time. Emails 05, 06 and 07 wait for the replay link: once you’ve published it, press this again.
 
 #### mailchimp.check
 
@@ -673,7 +879,7 @@ Mailchimp’s step-by-step lines from
 
 #### mailchimp.unscheduleHint
 
-> The chosen emails go back to unsent drafts. Nothing is deleted.
+> The chosen emails go back to unsent drafts. Nothing is deleted. If you took the offer away after scheduling, choose 06 and 07 here.
 
 #### mailchimp.unschedule
 
@@ -783,6 +989,26 @@ Mailchimp’s step-by-step lines from
 
 > Scheduled for {when}
 
+#### mailchimp.statusScheduledElsewhere
+
+> Scheduled for {when}, not its planned time: see the note above
+
+#### mailchimp.statusScheduledOld
+
+> Scheduled with older words: unschedule it, prepare, then schedule it again
+
+#### mailchimp.statusScheduledLate
+
+> Scheduled for {when} with older words: too late to change, so leave it as it is
+
+#### mailchimp.statusScheduledMissed
+
+> Scheduled with older words, and too late for its new time: see the note above before you unschedule it
+
+#### mailchimp.statusScheduledWrong
+
+> Scheduled, but not for the right people: unschedule it now (see the note above)
+
 #### mailchimp.statusSending
 
 > Sending
@@ -837,13 +1063,17 @@ Mailchimp’s step-by-step lines from
 
 > Five steps in Mailchimp
 
+#### journey.keepFlow
+
+> Does this webinar already have its flow? Keep it: replace its email’s HTML and subject line with the ones here, then make sure the flow is on again. People who register while it’s off never get email 01, so have the new HTML ready first. Never make a second flow on the same tag, or people get email 01 twice.
+
 #### journey.stepCreate
 
 > Go to Automations → Flows and create a new flow from scratch. Don’t reuse the last webinar’s flow: leave it paused.
 
 #### journey.stepTrigger
 
-> Choose the starting point “Tag added” and pick the tag {tag}.
+> Choose the starting point “Tag added” and pick the tag {tag}. If it isn’t in the list yet, create it first in Mailchimp under Audience → Tags, spelled exactly like this.
 
 #### journey.stepEmail
 
@@ -863,11 +1093,15 @@ Mailchimp’s step-by-step lines from
 
 #### journey.tagWarning
 
-> The tag includes the start time. If you change the time, set the flow’s tag again.
+> The tag includes the start time. If you change the time, set the flow’s tag again. People who registered before the change get none of the later emails.
 
 #### journey.draftNote
 
 > Built from your saved draft. If you change the words, download it again.
+
+#### journey.unsaved
+
+> You have changes that aren’t saved yet. This is still the email from your last save.
 
 #### journey.showHtml
 
@@ -889,7 +1123,7 @@ Mailchimp’s step-by-step lines from
 
 #### newWebinar.body
 
-> Pick the new date and start time. The words are copied from {id}; the replay link, offer, promo code and any email times you chose start empty. Nothing goes live until you publish it.
+> Pick the new date and start time. The words are copied from the last saved draft of {id}; the replay link, offer, promo code, any email times you chose and your own emails start empty. Nothing goes live until you publish it.
 
 #### newWebinar.bodyFirst
 
@@ -1031,7 +1265,7 @@ Mailchimp’s step-by-step lines from
 
 #### errors.signedOut
 
-> Your session has ended. Sign in again on the report page, then come back.
+> Your session has ended. Sign in again on the report page in another tab, then try again here.
 
 #### errors.confirm
 
@@ -1047,7 +1281,7 @@ Mailchimp’s step-by-step lines from
 
 #### errors.storeWrite
 
-> The database didn’t answer, so we can’t confirm the change. Reload the page to check.
+> The database didn’t answer, so we can’t confirm the change. Copy your changes, then reload the page to check.
 
 #### errors.missing
 
@@ -1059,7 +1293,7 @@ Mailchimp’s step-by-step lines from
 
 #### errors.network
 
-> We couldn’t reach the site. Check your connection, reload the page and try again.
+> We couldn’t reach the site. Keep this page open, check your connection and try again. If it keeps happening, copy your changes, then reload the page.
 
 ### time
 

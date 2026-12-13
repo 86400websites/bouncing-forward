@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { fill } from "@/lib/webinar-campaign/copy";
 import {
   loadManagerView,
+  managerHref,
   readManagerAccess,
   REPORT_PAGE_PATH,
   SITE_SOURCE,
@@ -36,6 +37,7 @@ import {
 import { ManagerEditor } from "./editor";
 import { MailchimpPanel } from "./mailchimp-panel";
 import { BringInForm, NewWebinarForm } from "./new-webinar-form";
+import { UnsavedNotice, UnsavedProvider } from "./unsaved";
 
 /**
  * /report/webinar — the private Webinar Manager (W3). Hidden from search,
@@ -50,6 +52,8 @@ import { BringInForm, NewWebinarForm } from "./new-webinar-form";
  * (and email 01, set up by hand), 6. a new webinar and the previous
  * webinar's numbers, 7. the report. Every change is a server action that
  * checks the session again and calls src/lib/webinar-campaign/manager.ts.
+ * The address always names the webinar shown (W4), so the page stays on it
+ * when a newer one is created.
  *
  * Nothing secret reaches the browser: no password, secret or key, and no
  * setting other than the webinar's own facts the owner typed in (the Zoom
@@ -89,14 +93,20 @@ export default async function WebinarManagerPage({
   if (access.kind === "off") return <SwitchedOff />;
   if (access.kind === "signed-out") redirect(REPORT_PAGE_PATH);
 
-  const view = await loadManagerView(
-    { env: process.env, fetch, now: () => now },
-    {
-      eventId: typeof params.event === "string" ? params.event : null,
-      siteUrl: SITE_URL,
-    },
-  );
+  const eventId = typeof params.event === "string" ? params.event : null;
+  const load = () =>
+    loadManagerView(
+      { env: process.env, fetch, now: () => now },
+      { eventId, siteUrl: SITE_URL },
+    );
+  let view = await load();
+  // The page is also read again after every change: one read that fails then
+  // would put the error in the place of the answer and of everything typed.
+  if (view.kind === "failed") view = await load();
   if (view.kind !== "ready") return <LoadFailed />;
+  if (view.working && view.working.eventId !== eventId) {
+    redirect(managerHref(view.working.eventId));
+  }
   return <Manager view={view} />;
 }
 
@@ -186,16 +196,14 @@ function Manager({ view }: { view: ReadyView }) {
       <Status status={view.status} />
 
       {working ? (
-        <>
+        <UnsavedProvider key={working.eventId}>
           <ManagerEditor
-            key={working.eventId}
             form={working.draftForm}
             publish={working.publish}
             saveAction={saveDraft}
             publishAction={publish}
           />
           <MailchimpPanel
-            key={`mailchimp-${working.eventId}`}
             model={working.mailchimp}
             prepareAction={prepareMailchimp}
             scheduleAction={scheduleMailchimp}
@@ -203,7 +211,7 @@ function Manager({ view }: { view: ReadyView }) {
             checkAction={checkMailchimp}
           />
           <Email01Box model={working.email01} />
-        </>
+        </UnsavedProvider>
       ) : (
         <section aria-labelledby="manager-start-heading" className={CARD}>
           <h2 id="manager-start-heading" className={H2}>
@@ -354,6 +362,7 @@ function Email01Box({ model }: { model: Email01Model }) {
         {e.heading}
       </h2>
       <p className={HINT}>{e.body}</p>
+      <UnsavedNotice text={e.unsaved} />
       {model.kind === "problems" ? (
         <div className="border-destructive mt-4 rounded-lg border-2 p-4">
           <p className="text-destructive text-sm font-semibold">
@@ -387,6 +396,7 @@ function Email01Box({ model }: { model: Email01Model }) {
           <h3 className="mt-6 font-[family-name:var(--font-display)] text-lg font-extrabold">
             {e.stepsHeading}
           </h3>
+          <p className={HINT}>{e.keepFlow}</p>
           <ol className="mt-3 list-decimal space-y-2 pl-6 leading-relaxed">
             <li>{e.stepCreate}</li>
             <li>{fill(e.stepTrigger, { tag: model.tag })}</li>

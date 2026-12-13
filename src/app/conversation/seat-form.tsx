@@ -24,7 +24,6 @@ import {
   TEXT_LINK_CLASS,
   TextField,
   errorId,
-  inputClass,
   isValidEmail,
   isValidName,
   labelClass,
@@ -34,9 +33,10 @@ import {
 } from "./form-parts";
 
 /**
- * The webinar's registration form (W1): first name, email, an optional last
- * name and country and, when the campaign has several sessions, the
- * session — only sessions that have not started are offered. The checks
+ * The webinar's registration form (W1; cut down in W4, 12 December 2026, on
+ * the owner's instruction): first name, email and, when the campaign has
+ * several sessions, the session — only sessions that have not started are
+ * offered — then one sentence about the newsletter. The checks
  * are the server's own (validation.ts); a refusal appears next to its field
  * (or in the status line) and every typed value is kept. One request at a
  * time. The confirmation links only to BF addresses (the joining link and
@@ -51,9 +51,7 @@ import {
 
 type Values = {
   readonly firstName: string;
-  readonly lastName: string;
   readonly email: string;
-  readonly country: string;
   readonly sessionId: string;
 };
 
@@ -71,27 +69,17 @@ const CONFIRMED_HEADING_ID = "seat-confirmed-heading";
 
 const IDS = {
   first_name: "seat-first-name",
-  last_name: "seat-last-name",
   email: "seat-email",
-  country: "seat-country",
   session: "seat-session",
 } as const satisfies Record<SignupField, string>;
 
 /** The order the fields appear in: the first invalid one takes focus. */
-const FIELD_ORDER: readonly SignupField[] = [
-  "first_name",
-  "last_name",
-  "email",
-  "country",
-  "session",
-];
+const FIELD_ORDER: readonly SignupField[] = ["first_name", "email", "session"];
 
 /** Shown next to a field the server refuses (a 400 that names it). */
 const SERVER_MESSAGES: Readonly<Record<SignupField, string>> = {
   first_name: COPY.seat.hintFirstName,
-  last_name: COPY.seat.hintLastName,
   email: COPY.errors.invalidEmail,
-  country: COPY.api.invalid_country,
   session: COPY.seat.hintSession,
 };
 
@@ -100,13 +88,7 @@ function check(values: Values, view: SeatFormView): Errors {
   if (!isValidName(values.firstName, true)) {
     errors.first_name = COPY.seat.hintFirstName;
   }
-  if (!isValidName(values.lastName, false)) {
-    errors.last_name = COPY.seat.hintLastName;
-  }
   if (!isValidEmail(values.email)) errors.email = COPY.seat.hintEmail;
-  if (values.country !== "" && !view.countries.includes(values.country)) {
-    errors.country = COPY.api.invalid_country;
-  }
   if (!view.sessions.some((session) => session.id === values.sessionId)) {
     errors.session = COPY.seat.hintSession;
   }
@@ -141,9 +123,7 @@ export function SeatForm({
   const preview = previewNote !== undefined;
   const [values, setValues] = useState<Values>(() => ({
     firstName: "",
-    lastName: "",
     email: "",
-    country: "",
     // One session left to choose from: it is the choice.
     sessionId: view.sessions.length === 1 ? view.sessions[0].id : "",
   }));
@@ -210,8 +190,6 @@ export function SeatForm({
         intent: "seat",
         email: submitted.email.trim(),
         first_name: submitted.firstName.trim(),
-        last_name: submitted.lastName.trim(),
-        country: submitted.country,
         session: session.id,
         // W3: the webinar this form showed; refused if it has changed since.
         webinar: session.binding,
@@ -274,11 +252,8 @@ export function SeatForm({
           >
             {view.heading}
           </h2>
-          <p className="text-muted-foreground mt-2 text-sm leading-relaxed">
-            {view.helper}
-          </p>
 
-          <div className="mt-6 grid gap-5 sm:grid-cols-2">
+          <div className="mt-6 grid gap-5">
             <TextField
               id={IDS.first_name}
               name="first_name"
@@ -291,19 +266,6 @@ export function SeatForm({
               error={errors.first_name}
             />
             <TextField
-              id={IDS.last_name}
-              name="last_name"
-              label={COPY.seat.lastName}
-              autoComplete="family-name"
-              maxLength={NAME_MAX_LENGTH}
-              value={values.lastName}
-              onChange={(lastName) => change("last_name", { lastName })}
-              error={errors.last_name}
-            />
-          </div>
-
-          <div className="mt-5">
-            <TextField
               id={IDS.email}
               name="email"
               type="email"
@@ -314,34 +276,6 @@ export function SeatForm({
               onChange={(email) => change("email", { email })}
               error={errors.email}
             />
-          </div>
-
-          <div className="mt-5">
-            <label htmlFor={IDS.country} className={labelClass}>
-              {COPY.seat.country}
-            </label>
-            <select
-              id={IDS.country}
-              name="country"
-              autoComplete="country-name"
-              value={values.country}
-              onChange={(event) =>
-                change("country", { country: event.target.value })
-              }
-              aria-invalid={errors.country ? true : undefined}
-              aria-describedby={
-                errors.country ? errorId(IDS.country) : undefined
-              }
-              className={inputClass(Boolean(errors.country))}
-            >
-              <option value="">{COPY.seat.countryNone}</option>
-              {view.countries.map((country) => (
-                <option key={country} value={country}>
-                  {country}
-                </option>
-              ))}
-            </select>
-            <FieldError id={errorId(IDS.country)} message={errors.country} />
           </div>
 
           {view.chooseSession ? (
@@ -401,11 +335,8 @@ export function SeatForm({
 
           <Honeypot id="seat-bf-trap" />
 
-          <p className="text-muted-foreground mt-6 text-sm leading-relaxed">
-            {COPY.seat.purpose}
-          </p>
-          <p className="text-muted-foreground mt-2 text-sm leading-relaxed">
-            {view.recording}
+          <p className="text-muted-foreground mt-5 text-sm leading-relaxed">
+            {COPY.seat.newsletter}
           </p>
           {preview ? (
             <PreviewSubmit label={view.submit} note={previewNote ?? ""} />

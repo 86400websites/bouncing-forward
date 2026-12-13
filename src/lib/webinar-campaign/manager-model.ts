@@ -1,6 +1,7 @@
 import { CAMPAIGN, campaignFor, isPendingWords, SETTINGS } from "./campaign";
 import {
   meetingUrlProblem,
+  OFFER_CODE_MAX,
   OFFER_CODE_PATTERN,
   parseAllowedHttpsUrl,
   parseOffsetDateTime,
@@ -9,16 +10,29 @@ import {
 } from "./config";
 import { fill } from "./copy";
 import type { WebinarEvent } from "./event";
-import { zonedParts } from "./timing";
+import {
+  hasHiddenCharacter,
+  normaliseOwnHtml,
+  OWN_EMAIL_FIELDS,
+  OWN_EMAIL_IDS,
+  OWN_EMAIL_TEXT,
+  OWN_SUBJECT_MAX,
+  ownEmailField,
+  tooBigProblem,
+  type OwnEmail,
+  type OwnEmails,
+} from "./own-emails";
+import { zonedParts, type EmailId } from "./timing";
 
 /**
  * W3 Webinar Manager — one webinar as the owner edits it in the private
  * manager (/report/webinar): its date, start time, length, Zoom link,
  * replay link, offer deadline and promo code, the owner's own send times for
- * emails 02, 05, 06 and 07, and every page and offer word. Drafts are stored
- * as JSON (supabase/sql/004_webinar_manager.up.sql, through
- * manager-store.ts); publishing copies a draft to the live copy the site
- * serves (event-source.ts).
+ * emails 02, 05, 06 and 07, every page and offer word, and any emails the
+ * owner wrote (own-emails.ts). Drafts are stored as JSON
+ * (supabase/sql/004_webinar_manager.up.sql, through manager-store.ts);
+ * publishing copies a draft to the live copy the site serves
+ * (event-source.ts).
  *
  * - toWebinarEvent and toSettings turn a draft into exactly what W1 reads
  *   from event.ts and the BF_WEBINAR_* settings, so every W1/W2 rule, view
@@ -55,6 +69,7 @@ export const MANAGER_OFFER_HREF = "/premium";
 const SAST_OFFSET = "+02:00";
 
 type PageWords = WebinarEvent["page"];
+/** The two lists: "" items left out, and an empty list is a section left out. */
 type PageListKey = "get" | "cover";
 type PageWordKey = Exclude<keyof PageWords, PageListKey>;
 type OfferWordKey = "heading" | "body" | "cta";
@@ -75,7 +90,7 @@ export type ManagerDraft = {
   offerEndsDate: string;
   /** "" or "HH:MM" (SAST); set together with offerEndsDate. */
   offerEndsTime: string;
-  /** "" or 3–30 letters and digits; needs an offer end. */
+  /** "" or up to 50 letters, digits and dashes; needs an offer end. */
   offerCode: string;
   /** "" = email 02 at its planned time; else "YYYY-MM-DDTHH:MM" (SAST). */
   email02At: string;
@@ -100,6 +115,13 @@ export type ManagerDraft = {
     /** The offer's href is always MANAGER_OFFER_HREF. */
     offer: { heading: string; body: string; cta: string };
   };
+  /**
+   * The emails the owner wrote for this webinar (own-emails.ts): only those,
+   * and absent when there are none, so every other email is the standard
+   * one. validateDraft checks their shape and size only; what they say is
+   * checked when they are saved and when the emails are made.
+   */
+  emails?: OwnEmails;
 };
 
 /** `field` names a form field; `message` is plain English for the owner. */
@@ -120,11 +142,22 @@ const PAGE_KEYS = [
   "coverHeading",
   "cover",
   "formHeading",
-  "formHelper",
   "submit",
   "closingHeading",
   "closingBody",
 ] as const satisfies readonly (keyof PageWords)[];
+/**
+ * The page words every webinar needs: the headline (also the emails' and the
+ * calendar's title), the host (also in the emails), the form's heading and
+ * its button. Every other page word is optional (W4, owner decision
+ * 12 December 2026): left empty, that line or section is not on the page.
+ */
+export const REQUIRED_PAGE_WORDS: readonly PageWordKey[] = [
+  "headline",
+  "host",
+  "formHeading",
+  "submit",
+];
 const OFFER_KEYS = ["heading", "body", "cta"] as const;
 
 /** Length limits, in UTF-16 code units (the form's counters show them). */
@@ -132,7 +165,8 @@ export const WORD_LIMITS: {
   readonly page: Readonly<Record<PageWordKey, number>>;
   /** Each item of the two lists (what people get, what it covers). */
   readonly listItem: number;
-  readonly listItems: { readonly min: number; readonly max: number };
+  /** None is allowed: the section is then not on the page. */
+  readonly listItems: { readonly max: number };
   readonly offer: Readonly<Record<OfferWordKey, number>>;
 } = {
   page: {
@@ -146,13 +180,12 @@ export const WORD_LIMITS: {
     getHeading: 200,
     coverHeading: 200,
     formHeading: 200,
-    formHelper: 200,
     submit: 200,
     closingHeading: 200,
     closingBody: 200,
   },
   listItem: 160,
-  listItems: { min: 1, max: 6 },
+  listItems: { max: 6 },
   offer: { heading: 200, body: 400, cta: 200 },
 };
 
@@ -177,6 +210,7 @@ export const DRAFT_FIELDS: readonly string[] = [
   "email07At",
   ...PAGE_KEYS.map((key) => `words.page.${key}`),
   ...OFFER_KEYS.map((key) => `words.offer.${key}`),
+  ...OWN_EMAIL_FIELDS,
 ];
 
 /**
@@ -219,8 +253,7 @@ export const DRAFT_PROBLEM_TEXT = {
   offerAfterSession: "The offer must end after the webinar ends.",
   offerEnd: "Check the offer’s end date and time.",
   offerWords: "Fill this in: the offer is shown while an offer end is set.",
-  codePattern:
-    "The promo code must be 3 to 30 letters or digits, with no spaces.",
+  codePattern: `Use letters, digits and dashes only, with no spaces, up to ${OFFER_CODE_MAX} characters. For example: BF-Webinar.`,
   codeNeedsOffer: "A promo code needs an offer end date and time.",
   email02Format:
     "Enter email 02’s time as YYYY-MM-DDTHH:MM (for example {example}T18:00), or leave it empty to send it at its planned time.",
@@ -253,7 +286,6 @@ export const DRAFT_PROBLEM_TEXT = {
   plannedNotAfterChosen:
     "Email {email}’s planned time ({when}) isn’t after the time you chose for email {previous}: choose a later time for email {email}.",
   listNotList: "This must be a list of items.",
-  listEmpty: "Add at least one item.",
   listTooMany: "Keep this list to {max} items or fewer.",
   listItemNotText: "Item {item} must be text.",
   listItemControl:
@@ -393,12 +425,20 @@ function nineOnDayAfter(minutes: number, days: number): number {
   return minutes - (minutes % DAY_MINUTES) + days * DAY_MINUTES + 9 * 60;
 }
 
-/** "Sat 5 Dec at 09:00": a wallMinutes value, for the problem messages. */
+/** The last 09:00 before a deadline (timing.ts emailPlan's rule for 07). */
+function lastNineBefore(deadline: number): number {
+  const nine = nineOnDayAfter(deadline, 0);
+  return nine < deadline ? nine : nineOnDayAfter(deadline, -1);
+}
+
+/** "Sat 5 Dec at 09:00 SAST": a wallMinutes value, for the problem messages. */
 function wallLabel(minutes: number): string {
   const at = new Date(minutes * 60_000);
   return `${SHORT_WEEKDAYS[at.getUTCDay()]} ${at.getUTCDate()} ${
     SHORT_MONTHS[at.getUTCMonth()]
-  } at ${pad2(at.getUTCHours())}:${pad2(at.getUTCMinutes())}`;
+  } at ${pad2(at.getUTCHours())}:${pad2(at.getUTCMinutes())} ${
+    CAMPAIGN.timeZoneLabel
+  }`;
 }
 
 /** `${date}T${time}:00+02:00`: a SAST wall time as W1's settings hold it. */
@@ -451,7 +491,6 @@ export function toWebinarEvent(draft: ManagerDraft): WebinarEvent {
       coverHeading: page.coverHeading,
       cover: [...page.cover],
       formHeading: page.formHeading,
-      formHelper: page.formHelper,
       submit: page.submit,
       closingHeading: page.closingHeading,
       closingBody: page.closingBody,
@@ -537,7 +576,6 @@ export function draftFromEvent(
         coverHeading: page.coverHeading,
         cover: [...page.cover],
         formHeading: page.formHeading,
-        formHelper: page.formHelper,
         submit: page.submit,
         closingHeading: page.closingHeading,
         closingBody: page.closingBody,
@@ -828,8 +866,8 @@ type LaterSends = Pick<ManagerDraft, "email05At" | "email06At" | "email07At">;
  * - with an offer end, an email left empty is held to the same deadline and
  *   order at its planned time, so an early offer end asks for a time here.
  * An email left empty goes at its planned time (timing.ts emailPlan): 05 at
- * 09:00 the day after the start, 06 at 09:00 four days after it, 07 at 09:00
- * on the offer's last open day. These are the schedule's own rules
+ * 09:00 the day after the start, 06 at 09:00 four days after it, 07 at the
+ * last 09:00 before the offer ends. These are the schedule's own rules
  * (mailchimp-manager.ts slotFindings), so a time accepted here is not
  * refused there for its window or its order. Times are never compared with
  * the clock: the schedule reports a time that has passed.
@@ -854,7 +892,7 @@ function readLaterSends(
     "07": {
       field: "email07At",
       time: parseSendTime(draft.email07At, "07", c.example),
-      planned: offerEnd === null ? null : nineOnDayAfter(offerEnd - 1, 0),
+      planned: offerEnd === null ? null : lastNineBefore(offerEnd),
     },
   } as const;
   const order: readonly LaterEmail[] = ["05", "06", "07"];
@@ -1011,17 +1049,18 @@ function readWord(
 }
 
 /**
- * One list (what people get, what it covers): 1–6 items once empty inputs
- * are left out, each within the item limit and none repeated (each item is
- * also the page's React key). Items are numbered as the form showed them.
+ * One list (what people get, what it covers): up to 6 items once empty
+ * inputs are left out, each within the item limit and none repeated (each
+ * item is also the page's React key). Items are numbered as the form showed
+ * them. None at all is fine: the page then leaves the section out.
  */
 function readList(
   c: Collector,
   value: unknown,
   field: string,
 ): string[] | null {
-  const { min, max } = WORD_LIMITS.listItems;
-  if (value === undefined) return add(c, field, TEXT.listEmpty);
+  const { max } = WORD_LIMITS.listItems;
+  if (value === undefined) return [];
   if (!Array.isArray(value)) return add(c, field, TEXT.listNotList);
   if (value.length > MAX_LIST_INPUTS) {
     return add(c, field, fill(TEXT.listTooMany, { max: String(max) }));
@@ -1058,13 +1097,13 @@ function readList(
     }
   }
   if (c.problems.length > before) return null;
-  if (items.length < min) return add(c, field, TEXT.listEmpty);
   if (items.length > max) {
     return add(c, field, fill(TEXT.listTooMany, { max: String(max) }));
   }
   return items;
 }
 
+/** The page words: REQUIRED_PAGE_WORDS must be filled in, the rest may be "". */
 function readPage(
   c: Collector,
   page: Record<string, unknown>,
@@ -1083,7 +1122,7 @@ function readPage(
         page[key],
         field,
         WORD_LIMITS.page[key],
-        TEXT.required,
+        REQUIRED_PAGE_WORDS.includes(key) ? TEXT.required : null,
       );
       if (text !== null) words[key] = text;
     }
@@ -1101,7 +1140,6 @@ function readPage(
     coverHeading: word("coverHeading"),
     cover: lists.cover ?? [],
     formHeading: word("formHeading"),
-    formHelper: word("formHelper"),
     submit: word("submit"),
     closingHeading: word("closingHeading"),
     closingBody: word("closingBody"),
@@ -1132,6 +1170,86 @@ function readOfferWords(
     body: words.body ?? "",
     cta: words.cta ?? "",
   };
+}
+
+/**
+ * An own email's subject ("" = the standard one). It may open with a square
+ * bracket ("[Replay] …"), so only a whole "[… pending …]" or "[…]" and a
+ * template's {{NAME}} count as placeholders.
+ */
+function readOwnSubject(
+  c: Collector,
+  value: unknown,
+  field: string,
+): string | null {
+  if (value === undefined) return "";
+  if (typeof value !== "string") return add(c, field, TEXT.notText);
+  const text = value.trim();
+  if (hasControlCharacter(text)) return add(c, field, TEXT.control);
+  if (
+    text.includes("{{") ||
+    PENDING_BRACKET.test(text) ||
+    ELLIPSIS_BRACKET.test(text)
+  ) {
+    return add(c, field, TEXT.placeholder);
+  }
+  if (text.length > OWN_SUBJECT_MAX) {
+    return add(
+      c,
+      field,
+      fill(TEXT.tooLong, {
+        max: String(OWN_SUBJECT_MAX),
+        count: String(text.length),
+      }),
+    );
+  }
+  return text;
+}
+
+/** An own email's HTML ("" = the standard one): text of a sane size. */
+function readOwnHtml(
+  c: Collector,
+  value: unknown,
+  field: string,
+): string | null {
+  if (value === undefined) return "";
+  if (typeof value !== "string") return add(c, field, TEXT.notText);
+  const html = normaliseOwnHtml(value);
+  const tooBig = tooBigProblem(html);
+  if (tooBig !== null) return add(c, field, tooBig);
+  if (hasHiddenCharacter(html)) {
+    return add(c, field, OWN_EMAIL_TEXT.characters);
+  }
+  return html;
+}
+
+/**
+ * The emails the owner wrote, in email order; one with neither a subject nor
+ * HTML is left out. Their shape and size only: what an email says is never
+ * checked here, because every stored draft passes through on every read.
+ */
+function readOwnEmails(c: Collector, value: unknown): OwnEmails | null {
+  if (value === undefined) return {};
+  if (!isRecord(value)) return add(c, FORM_FIELD, TEXT.form);
+  const before = c.problems.length;
+  const emails: Partial<Record<EmailId, OwnEmail>> = {};
+  for (const id of OWN_EMAIL_IDS) {
+    const raw = value[id];
+    if (raw === undefined) continue;
+    if (!isRecord(raw)) {
+      add(c, ownEmailField(id, "html"), TEXT.notText);
+      continue;
+    }
+    const subject = readOwnSubject(
+      c,
+      raw.subject,
+      ownEmailField(id, "subject"),
+    );
+    const html = readOwnHtml(c, raw.html, ownEmailField(id, "html"));
+    if (subject === null || html === null) continue;
+    if (subject !== "" || html !== "") emails[id] = { subject, html };
+  }
+  return c.problems.length > before ? null : emails;
 }
 
 /** A problem W1's readCampaignConfig found, against the closest field. */
@@ -1248,6 +1366,7 @@ export function validateDraft(draft: unknown, now: Date): DraftValidation {
   });
   const page = readPage(c, rawPage);
   const offerWords = readOfferWords(c, rawOffer, offerSet);
+  const emails = readOwnEmails(c, draft.emails);
 
   if (
     c.problems.length > 0 ||
@@ -1260,7 +1379,8 @@ export function validateDraft(draft: unknown, now: Date): DraftValidation {
     email02At === null ||
     later === null ||
     page === null ||
-    offerWords === null
+    offerWords === null ||
+    emails === null
   ) {
     return { ok: false, problems: c.problems };
   }
@@ -1280,6 +1400,7 @@ export function validateDraft(draft: unknown, now: Date): DraftValidation {
     email06At: later.email06At,
     email07At: later.email07At,
     words: { page, offer: offerWords },
+    ...(Object.keys(emails).length > 0 ? { emails } : {}),
   };
   const w1 = w1Problems(checked);
   return w1.length > 0

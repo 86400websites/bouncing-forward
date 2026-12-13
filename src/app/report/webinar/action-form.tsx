@@ -23,6 +23,10 @@ import { cn } from "@/lib/utils";
 import { fill } from "@/lib/webinar-campaign/copy";
 import type { ActionResult, ReportLine } from "@/lib/webinar-campaign/manager";
 import { MANAGER_COPY } from "@/lib/webinar-campaign/manager-copy";
+import {
+  formatLocalDate,
+  formatLocalTime,
+} from "@/lib/webinar-campaign/timing";
 
 /**
  * The Webinar Manager's form kit (W3): runs one server action per form and
@@ -33,7 +37,8 @@ import { MANAGER_COPY } from "@/lib/webinar-campaign/manager-copy";
  *   only find its revision stale).
  * - The submit button stays disabled until the page has loaded its script,
  *   so the form can never be sent the browser's own way (which would put
- *   the typed values in the address).
+ *   the typed values in the address). The boxes are read-only until then:
+ *   React would put back their old values once it takes them over.
  * - The form is never reset by React, so typed values survive a refusal.
  * - A request that fails on the way (no connection, a new deployment) is an
  *   answer too, never a crashed page.
@@ -93,21 +98,58 @@ export function useManagerForm(action: ManagerAction) {
 
 // ── Times ─────────────────────────────────────────────────────────────────
 
-/** SAST is UTC+02:00 and IST UTC+05:30, neither with daylight saving. */
-const IST_AHEAD_MINUTES = 210;
+/** SAST is UTC+02:00: South Africa keeps no daylight saving. */
+const SAST_OFFSET = "+02:00";
 
-/** "That’s 11:30 IST." for a SAST "HH:MM"; null while it isn't one. */
-export function istText(time: string): string | null {
-  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(time);
-  if (!match) return null;
-  const minutes = Number(match[1]) * 60 + Number(match[2]) + IST_AHEAD_MINUTES;
-  const day = minutes % 1440;
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return fill(
-    minutes >= 1440
-      ? MANAGER_COPY.details.timeIstNextDay
-      : MANAGER_COPY.details.timeIst,
-    { time: `${pad(Math.floor(day / 60))}:${pad(day % 60)}` },
+/**
+ * A typed date ("YYYY-MM-DD") and time ("HH:MM", SAST) in another zone, or
+ * null until both boxes are complete.
+ */
+function elsewhere(date: string, time: string, timeZone: string) {
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+    !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)
+  ) {
+    return null;
+  }
+  const instant = new Date(`${date}T${time}:00${SAST_OFFSET}`);
+  if (Number.isNaN(instant.getTime())) return null;
+  return {
+    date: formatLocalDate(instant, timeZone),
+    time: formatLocalTime(instant, timeZone),
+  };
+}
+
+/** "That’s 11:30 IST.", with the date when it is another day there. */
+export function istText(date: string, time: string): string | null {
+  const ist = elsewhere(date, time, "Asia/Kolkata");
+  if (ist === null) return null;
+  const d = MANAGER_COPY.details;
+  const typedDay = formatLocalDate(new Date(`${date}T00:00:00Z`), "UTC");
+  return fill(ist.date === typedDay ? d.timeIst : d.timeIstOtherDay, ist);
+}
+
+/** "That’s Monday 25 January 2027, 23:59 GMT.": always with the date. */
+export function gmtText(date: string, time: string): string | null {
+  const gmt = elsewhere(date, time, "UTC");
+  return gmt === null ? null : fill(MANAGER_COPY.details.offerEndsGmt, gmt);
+}
+
+// ── Notices ───────────────────────────────────────────────────────────────
+
+/** A line the owner should read before using what follows it. */
+export function Notice({ id, text }: { id?: string; text: string }) {
+  return (
+    <p
+      id={id}
+      className="bg-muted mt-4 flex items-start gap-3 rounded-lg p-4 text-sm leading-relaxed font-semibold"
+    >
+      <InfoIcon
+        aria-hidden="true"
+        className="text-brand-accent-text mt-0.5 size-5 shrink-0"
+      />
+      <span>{text}</span>
+    </p>
   );
 }
 
@@ -311,7 +353,10 @@ export function ActionAnswer({
 
 /**
  * Publish, switch off and clear the numbers: hidden fields, one confirm
- * tick and one button. The tick clears after a change went through.
+ * tick and one button. The tick clears after a change went through, and
+ * when the button gets blocked: what it confirmed may no longer be true.
+ * It also clears, with the last answer, once the form is about something
+ * else (`about`).
  */
 export function ConfirmForm({
   id,
@@ -322,6 +367,8 @@ export function ConfirmForm({
   pendingLabel,
   variant = "primary",
   blocked = false,
+  reason = null,
+  about = "",
 }: {
   id: string;
   action: ManagerAction;
@@ -331,21 +378,35 @@ export function ConfirmForm({
   pendingLabel: string;
   variant?: keyof typeof BUTTON_CLASS;
   blocked?: boolean;
+  /** Why it is blocked, in words, when the owner can do something about it. */
+  reason?: string | null;
+  /** What the tick and the answer speak about, such as the draft's revision. */
+  about?: string;
 }) {
   const { state, pending, ready, onSubmit } = useManagerForm(action);
   const [checked, setChecked] = useState(false);
+  const [shown, setShown] = useState<ActionResult>(IDLE);
   const answerId = `${id}-answer`;
-  const missingTick = !state.ok && (state.problems ?? []).length > 0;
+  const reasonId = `${id}-reason`;
+  const missingTick = !shown.ok && (shown.problems ?? []).length > 0;
 
+  // This comes first: an answer that arrives together with the change is
+  // shown by the line below it.
   useEffect(() => {
-    if (state.ok) setChecked(false);
-  }, [state]);
+    setChecked(false);
+    setShown(IDLE);
+  }, [about]);
+  useEffect(() => setShown(state), [state]);
+  useEffect(() => {
+    if (state.ok || blocked) setChecked(false);
+  }, [state, blocked]);
 
   return (
     <form method="post" noValidate onSubmit={onSubmit} className="mt-4">
       {Object.entries(hidden).map(([name, value]) => (
         <input key={name} type="hidden" name={name} value={value} />
       ))}
+      {reason ? <Notice id={reasonId} text={reason} /> : null}
       <ConfirmTick
         id={`${id}-confirm`}
         label={confirmLabel}
@@ -362,9 +423,10 @@ export function ConfirmForm({
           ready={ready}
           blocked={blocked}
           variant={variant}
+          describedBy={reason ? reasonId : undefined}
         />
       </div>
-      <ActionAnswer id={answerId} state={state} />
+      <ActionAnswer id={answerId} state={shown} />
     </form>
   );
 }

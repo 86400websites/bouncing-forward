@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   inputClass,
   labelClass,
@@ -12,93 +19,83 @@ import type {
   ActionResult,
   DraftFormModel,
   FieldModel,
-  FieldProblem,
   PublishModel,
 } from "@/lib/webinar-campaign/manager";
 import { MANAGER_COPY } from "@/lib/webinar-campaign/manager-copy";
+import { tooBigEmails } from "@/lib/webinar-campaign/own-emails";
 import {
   ActionAnswer,
   ActionButton,
   ConfirmForm,
+  gmtText,
+  IDLE,
   istText,
   useManagerForm,
   type ManagerAction,
 } from "./action-form";
+import {
+  allFields,
+  answerStands,
+  firstBox,
+  hasUnsaved,
+  initialValues,
+  isHalfTyped,
+  placeProblems,
+  type Kept,
+  type Values,
+} from "./draft-state";
+import { OwnEmailBoxes } from "./own-email-boxes";
+import { useReportUnsaved } from "./unsaved";
 
 /**
- * Sections 2–4 of the Webinar Manager (W3): the webinar's details and words
- * (one form, saved as a draft), then "save, preview and publish".
+ * Sections 2–4 of the Webinar Manager (W3): the webinar's details, words and
+ * own emails (W4: own-email-boxes.tsx), one form saved as a draft, then
+ * "save, preview and publish".
  *
  * Every field shows its own problem under it (and the first one takes
  * focus); a problem that belongs to no field on the form is listed with the
  * answer. Words with a limit show a counter. The start time shows its IST
- * equivalent as it is typed. The date is shown, never edited: it names the
- * webinar. Values are kept as typed after a refusal; the revision the page
- * shows travels with every save and publish, so a newer save elsewhere is
- * never overwritten.
+ * equivalent and the offer's end its GMT one as they are typed. The date is
+ * shown, never edited: it names the webinar.
+ *
+ * Values are kept as typed after a refusal. The page always knows whether
+ * they are saved (draft-state.ts): while they aren't, it says so, nothing
+ * can be published, and the rest of the page is told (unsaved.tsx). A file
+ * still being read counts as not saved, and so does a date or time with a
+ * part missing, which isn't sent either: the browser says what is missing.
+ * The revision the boxes' values came from travels with every save and
+ * publish, so a newer save elsewhere is never overwritten.
  */
 
 const FORM_ID = "manager-draft-form";
 const CARD = "border-border bg-card mt-8 rounded-xl border p-5 sm:p-8";
 const HINT = "text-muted-foreground mt-2 text-sm leading-relaxed";
 
-/** Every input's value, by input id. */
-function initialValues(form: DraftFormModel): Record<string, string> {
-  const values: Record<string, string> = {};
-  const add = (field: FieldModel) => {
-    if (field.kind === "list") {
-      for (const item of field.items) values[item.id] = item.value;
-    } else {
-      values[field.id] = field.value;
-    }
-  };
-  form.details.forEach(add);
-  for (const group of form.words) group.fields.forEach(add);
-  return values;
-}
-
-function allFields(form: DraftFormModel): FieldModel[] {
-  return [...form.details, ...form.words.flatMap((group) => group.fields)];
-}
-
-/** A problem's field matches a form field: exactly, or an item of a list. */
-function matches(problemField: string, name: string): boolean {
-  return (
-    problemField === name ||
-    problemField.startsWith(`${name}.`) ||
-    problemField.startsWith(`${name}[`)
-  );
-}
-
-function placeProblems(
-  problems: readonly FieldProblem[],
-  form: DraftFormModel,
-): { byName: Map<string, string[]>; unplaced: string[] } {
-  const fields = allFields(form);
-  const byName = new Map<string, string[]>();
-  const unplaced: string[] = [];
-  for (const problem of problems) {
-    const field = fields.find((candidate) =>
-      matches(problem.field, candidate.name),
-    );
-    if (!field) {
-      unplaced.push(problem.message);
-      continue;
-    }
-    const list = byName.get(field.name) ?? [];
-    if (!list.includes(problem.message)) list.push(problem.message);
-    byName.set(field.name, list);
-  }
-  return { byName, unplaced };
-}
+const UNSAVED_ID = "manager-unsaved";
 
 /** Element ids for aria-describedby; undefined when there are none. */
 function ids(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(" ") || undefined;
 }
 
-function focusTarget(field: FieldModel): string {
-  return field.kind === "list" ? (field.items[0]?.id ?? field.id) : field.id;
+/** What is typed in a detail's box, by the field's name ("" for none). */
+function typedIn(form: DraftFormModel, values: Values, name: string): string {
+  const field = form.details.find((detail) => detail.name === name);
+  return field ? (values[field.id] ?? "") : "";
+}
+
+/** The typed moment in the other zone people read it in, or null. */
+function elsewhereText(
+  field: FieldModel,
+  form: DraftFormModel,
+  values: Values,
+): string | null {
+  if (field.kind === "list") return null;
+  const time = values[field.id] ?? "";
+  if (field.ist) return istText(form.date, time);
+  return field.gmt
+    ? gmtText(typedIn(form, values, "offerEndsDate"), time)
+    : null;
 }
 
 export function ManagerEditor({
@@ -112,29 +109,90 @@ export function ManagerEditor({
   saveAction: ManagerAction;
   publishAction: ManagerAction;
 }) {
-  const save = useManagerForm(saveAction);
   const [values, setValues] = useState(() => initialValues(form));
-  const focused = useRef<ActionResult | null>(null);
-  const savedRevision =
-    save.state.ok && typeof save.state.revision === "number"
-      ? save.state.revision
-      : 0;
-  const revision = Math.max(form.revision, savedRevision);
-  const { byName, unplaced } = useMemo(
-    () => placeProblems(save.state.ok ? [] : (save.state.problems ?? []), form),
-    [save.state, form],
+  const [kept, setKept] = useState<Kept>(() => ({
+    revision: form.revision,
+    values: initialValues(form),
+  }));
+  // What the last answer was about.
+  const [answered, setAnswered] = useState<Values>(kept.values);
+  const submitted = useRef<Values>(kept.values);
+  const checkedSave = useCallback<ManagerAction>(
+    async (previous, formData) => {
+      const sent = submitted.current;
+      const problems = tooBigEmails(formData);
+      const answer: ActionResult =
+        problems.length > 0
+          ? {
+              ok: false,
+              tone: "error",
+              message: MANAGER_COPY.save.invalid,
+              problems,
+            }
+          : await saveAction(previous, formData);
+      // React shows these together with the answer itself.
+      startTransition(() => {
+        setAnswered(sent);
+        if (answer.ok && typeof answer.revision === "number") {
+          setKept({ revision: answer.revision, values: sent });
+        }
+      });
+      return answer;
+    },
+    [saveAction],
   );
+  const save = useManagerForm(checkedSave);
+  // Two things the boxes' values can't tell: a file still being read (its
+  // name, by the box's id), and the boxes that are only partly typed.
+  const [reading, setReading] = useState<Values>({});
+  const [halfTyped, setHalfTyped] = useState<readonly string[]>([]);
+  const unsaved = useMemo(
+    () =>
+      Object.values(reading).some((name) => name !== "") ||
+      hasUnsaved(form, kept.values, values, halfTyped),
+    [form, kept.values, values, reading, halfTyped],
+  );
+  useReportUnsaved(unsaved);
+  const refusal = useMemo(
+    () => placeProblems(form, save.state, answered, values),
+    [form, save.state, answered, values],
+  );
+  const { marked } = refusal;
 
-  // After a refusal, the first field with a problem takes focus (once).
+  // After a refusal every closed email row with a wrong box opens, and the
+  // first wrong box on the page takes the focus (once for each answer).
+  const focused = useRef<ActionResult | null>(null);
   useEffect(() => {
     if (focused.current === save.state) return;
     focused.current = save.state;
-    const first = allFields(form).find((field) => byName.has(field.name));
-    if (first) document.getElementById(focusTarget(first))?.focus();
-  }, [save.state, form, byName]);
+    const wrong = allFields(form)
+      .filter((field) => marked.has(field.name))
+      .map((field) => document.getElementById(firstBox(field)));
+    for (const box of wrong) {
+      const row = box?.closest("details");
+      if (row) row.open = true;
+    }
+    wrong[0]?.focus();
+  }, [save.state, form, marked]);
 
   const change = (id: string, value: string) =>
     setValues((current) => ({ ...current, [id]: value }));
+  const readingFile = (id: string, fileName: string) =>
+    setReading((current) =>
+      (current[id] ?? "") === fileName
+        ? current
+        : { ...current, [id]: fileName },
+    );
+  // The browser reports no change while a box stays half typed, so each box is
+  // looked at when it is left.
+  function checkBox(box: Element) {
+    const { id } = box;
+    const half = isHalfTyped(box);
+    setHalfTyped((current) => {
+      if (half === current.includes(id)) return current;
+      return half ? [...current, id] : current.filter((item) => item !== id);
+    });
+  }
 
   const d = MANAGER_COPY.details;
   const w = MANAGER_COPY.words;
@@ -144,11 +202,27 @@ export function ManagerEditor({
         id={FORM_ID}
         method="post"
         noValidate
-        onSubmit={save.onSubmit}
+        onBlur={(event) => checkBox(event.target)}
+        onSubmit={(event) => {
+          const half = [...event.currentTarget.elements].find(isHalfTyped);
+          if (half) {
+            event.preventDefault();
+            checkBox(half);
+            // The browser says at the box what is missing.
+            half.reportValidity();
+            return;
+          }
+          // None is now: Enter sends the form from inside the box just
+          // completed, which was never left.
+          setHalfTyped([]);
+          // The same values the browser is about to read from the boxes.
+          if (!save.pending) submitted.current = values;
+          save.onSubmit(event);
+        }}
         aria-describedby="manager-save-answer"
       >
         <input type="hidden" name="event" value={form.eventId} />
-        <input type="hidden" name="revision" value={String(revision)} />
+        <input type="hidden" name="revision" value={String(kept.revision)} />
 
         <section aria-labelledby="manager-details-heading" className={CARD}>
           <h2
@@ -181,8 +255,10 @@ export function ManagerEditor({
                 key={field.id}
                 field={field}
                 values={values}
+                ready={save.ready}
                 onChange={change}
-                problems={byName.get(field.name) ?? []}
+                problems={marked.get(field.name) ?? []}
+                elsewhere={elsewhereText(field, form, values)}
               />
             ))}
           </div>
@@ -213,13 +289,35 @@ export function ManagerEditor({
                     key={field.id}
                     field={field}
                     values={values}
+                    ready={save.ready}
                     onChange={change}
-                    problems={byName.get(field.name) ?? []}
+                    problems={marked.get(field.name) ?? []}
                   />
                 ))}
               </div>
             </fieldset>
           ))}
+          <OwnEmailBoxes
+            model={form.emails}
+            values={values}
+            saved={kept.values}
+            offerCode={typedIn(form, values, "offerCode")}
+            reading={reading}
+            ready={save.ready}
+            onChange={change}
+            onReading={readingFile}
+            problems={marked}
+            earlier={refusal.earlier}
+            textBox={(field) => (
+              <Field
+                field={field}
+                values={values}
+                ready={save.ready}
+                onChange={change}
+                problems={marked.get(field.name) ?? []}
+              />
+            )}
+          />
         </section>
       </form>
 
@@ -230,19 +328,28 @@ export function ManagerEditor({
         >
           {MANAGER_COPY.save.heading}
         </h2>
-        <div className="mt-5">
+        <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-3">
           <ActionButton
             form={FORM_ID}
             label={MANAGER_COPY.save.submit}
             pendingLabel={MANAGER_COPY.save.pending}
             pending={save.pending}
             ready={save.ready}
+            describedBy={unsaved ? UNSAVED_ID : undefined}
           />
+          {unsaved ? (
+            <p
+              id={UNSAVED_ID}
+              className="text-sm leading-relaxed font-semibold"
+            >
+              {MANAGER_COPY.save.unsaved}
+            </p>
+          ) : null}
         </div>
         <ActionAnswer
           id="manager-save-answer"
-          state={save.state}
-          extraProblems={unplaced}
+          state={answerStands(save.state, unsaved, refusal) ? save.state : IDLE}
+          extraProblems={refusal.unplaced}
         />
 
         <div className="border-border mt-6 border-t pt-6">
@@ -265,13 +372,22 @@ export function ManagerEditor({
               {publish.replaces}
             </p>
           ) : null}
+          {publish.reminder ? <p className={HINT}>{publish.reminder}</p> : null}
+          {/* About this very draft: its tick says that the preview of it was
+              checked, and an answer from before a save speaks of another. */}
           <ConfirmForm
             id="manager-publish"
+            about={String(kept.revision)}
             action={publishAction}
-            hidden={{ event: publish.eventId, revision: String(revision) }}
+            hidden={{
+              event: publish.eventId,
+              revision: String(kept.revision),
+            }}
             confirmLabel={MANAGER_COPY.publish.confirm}
             submitLabel={MANAGER_COPY.publish.submit}
             pendingLabel={MANAGER_COPY.publish.pending}
+            blocked={unsaved || save.pending}
+            reason={unsaved ? MANAGER_COPY.publish.unsaved : null}
           />
         </div>
       </section>
@@ -291,13 +407,19 @@ const INPUT_TYPES = {
 function Field({
   field,
   values,
+  ready,
   onChange,
   problems,
+  elsewhere = null,
 }: {
   field: FieldModel;
-  values: Readonly<Record<string, string>>;
+  values: Values;
+  /** Whether the page's script has loaded (action-form.tsx). */
+  ready: boolean;
   onChange: (id: string, value: string) => void;
   problems: readonly string[];
+  /** The typed time in another zone, shown under the box. */
+  elsewhere?: string | null;
 }) {
   const errorId = `${field.id}-error`;
   const hintId = `${field.id}-hint`;
@@ -334,6 +456,7 @@ function Field({
                 name={field.name}
                 type="text"
                 value={values[item.id] ?? ""}
+                readOnly={!ready}
                 onChange={(event) => onChange(item.id, event.target.value)}
                 maxLength={field.max}
                 autoComplete="off"
@@ -350,7 +473,6 @@ function Field({
   }
 
   const value = values[field.id] ?? "";
-  const ist = field.ist ? istText(value) : null;
   const limit =
     field.max !== null
       ? fill(MANAGER_COPY.words.counterHint, { max: String(field.max) })
@@ -358,7 +480,7 @@ function Field({
   const hint = [field.hint, limit].filter(Boolean).join(" ");
   const describedBy = ids(
     hint && hintId,
-    ist && `${field.id}-ist`,
+    elsewhere && `${field.id}-elsewhere`,
     invalid && errorId,
   );
   const wide = field.kind === "textarea" || field.kind === "url";
@@ -366,6 +488,7 @@ function Field({
     id: field.id,
     name: field.name,
     value,
+    readOnly: !ready,
     autoComplete: "off",
     "aria-invalid": invalid || undefined,
     "aria-describedby": describedBy,
@@ -415,12 +538,12 @@ function Field({
         />
       )}
       {field.max !== null ? <Counter value={value} max={field.max} /> : null}
-      {ist ? (
+      {elsewhere ? (
         <p
-          id={`${field.id}-ist`}
+          id={`${field.id}-elsewhere`}
           className="mt-2 text-sm leading-relaxed font-semibold"
         >
-          {ist}
+          {elsewhere}
         </p>
       ) : null}
       {hint ? (

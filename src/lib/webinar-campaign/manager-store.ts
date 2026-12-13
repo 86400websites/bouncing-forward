@@ -1,4 +1,10 @@
+import {
+  brotliCompressSync,
+  brotliDecompressSync,
+  constants as zlib,
+} from "node:zlib";
 import { eventIdOf, validateDraft, type ManagerDraft } from "./manager-model";
+import type { OwnEmails } from "./own-emails";
 import { isStoreSettings, type StoreSettings } from "./report-settings";
 
 /**
@@ -37,6 +43,12 @@ import { isStoreSettings, type StoreSettings } from "./report-settings";
  * error, oversized (over 256 KB), non-UTF-8 or unexpected body is a
  * failure too — never a guessed value.
  *
+ * The owner's own emails (ManagerDraft.emails, W4) are the one part stored in
+ * another form: compressed into one text value (packEmails), because seven
+ * whole emails would not fit the column's 64 KB limit as they are. They are
+ * unpacked again on a read. readLive leaves them out: the public pages never
+ * use them, so nothing about them can take the live webinar down.
+ *
  * Never throws. Logs `[manager] <step> failed: <HTTP status or reason>`
  * only — never a value, a body, a header, a key, a link or a word.
  *
@@ -53,6 +65,7 @@ export type ManagerStoreDeps = {
 /** The live webinar: the current event's published copy. */
 export type LiveEvent = {
   eventId: string;
+  /** Without the owner's own emails (readEvent has them). */
   published: ManagerDraft;
   /** ISO 8601 (UTC). */
   publishedAt: string;
@@ -107,6 +120,16 @@ const DEFAULT_TIMEOUT_MS = 5000;
 const MAX_TIMEOUT_MS = 30_000;
 /** Two drafts of at most 64 KB each (the tables' limit), with room. */
 const MAX_RESPONSE_BYTES = 262_144;
+/** The form of the packed emails: Brotli, then Base64. */
+const PACKED_PREFIX = "br1:";
+/**
+ * The packed emails' longest form, in characters (each one byte). The rest of
+ * a draft at its own limits fits beside it in the column's 65,535 bytes. Seven
+ * emails of 15 KB each pack into about 6,000.
+ */
+const MAX_PACKED_LENGTH = 44_000;
+/** More than seven emails at their size limit; a longer answer is refused. */
+const MAX_UNPACKED_BYTES = 2_000_000;
 
 type RpcName =
   | "webinar_manager_live"
@@ -297,6 +320,51 @@ function failedWord(step: string, reason: string): "failed" {
   return "failed";
 }
 
+// ── The owner's own emails ──────────────────────────────────────────────
+
+function packEmails(emails: OwnEmails): string {
+  const packed = brotliCompressSync(
+    Buffer.from(JSON.stringify(emails), "utf8"),
+    {
+      params: {
+        [zlib.BROTLI_PARAM_MODE]: zlib.BROTLI_MODE_TEXT,
+        [zlib.BROTLI_PARAM_QUALITY]: 9,
+      },
+    },
+  );
+  return `${PACKED_PREFIX}${packed.toString("base64")}`;
+}
+
+/**
+ * The emails as they were packed, or null when the value is anything else:
+ * validateDraft then refuses the draft, so nothing is ever lost unnoticed.
+ */
+function unpackEmails(value: unknown): unknown {
+  if (typeof value !== "string" || !value.startsWith(PACKED_PREFIX)) {
+    return null;
+  }
+  try {
+    const bytes = brotliDecompressSync(
+      Buffer.from(value.slice(PACKED_PREFIX.length), "base64"),
+      { maxOutputLength: MAX_UNPACKED_BYTES },
+    );
+    return JSON.parse(bytes.toString("utf8")) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a draft's own emails fit the column once they are packed. */
+export function ownEmailsFit(emails: OwnEmails | undefined): boolean {
+  return emails === undefined || packEmails(emails).length <= MAX_PACKED_LENGTH;
+}
+
+/** A validated draft as the column holds it: its own emails packed. */
+function storedForm(draft: ManagerDraft): Readonly<Record<string, unknown>> {
+  const { emails, ...rest } = draft;
+  return emails === undefined ? rest : { ...rest, emails: packEmails(emails) };
+}
+
 // ── Inputs ──────────────────────────────────────────────────────────────
 
 function isEventId(value: unknown): value is string {
@@ -308,13 +376,19 @@ function isRevision(value: unknown): value is number {
 }
 
 /**
- * A draft fit to store under `eventId`: valid, and naming that event. The
- * clock does not matter: validateDraft's rules are time-independent.
+ * A draft fit to store under `eventId`, in its stored form: valid, naming
+ * that event, and with own emails that fit. The clock does not matter:
+ * validateDraft's rules are time-independent.
  */
-function draftFor(draft: unknown, eventId: string): ManagerDraft | null {
+function draftFor(
+  draft: unknown,
+  eventId: string,
+): Readonly<Record<string, unknown>> | null {
   const checked = validateDraft(draft, new Date());
-  return checked.ok && eventIdOf(checked.draft) === eventId
-    ? checked.draft
+  return checked.ok &&
+    eventIdOf(checked.draft) === eventId &&
+    ownEmailsFit(checked.draft.emails)
+    ? storedForm(checked.draft)
     : null;
 }
 
@@ -397,9 +471,21 @@ const INVALID_DRAFT: Parsed<never> = {
   reason: "invalid stored draft",
 };
 
-/** A stored draft, re-validated, that must name `eventId`. */
-function storedDraft(value: unknown, eventId: string): Parsed<ManagerDraft> {
-  const checked = validateDraft(value, new Date());
+/**
+ * A stored draft, re-validated, that must name `eventId`. Its own emails are
+ * unpacked, or left out unread where they are not needed (`emails` false).
+ */
+function storedDraft(
+  value: unknown,
+  eventId: string,
+  emails = true,
+): Parsed<ManagerDraft> {
+  let draft = value;
+  if (isRecord(value) && hasOwn(value, "emails")) {
+    const { emails: packed, ...rest } = value;
+    draft = emails ? { ...rest, emails: unpackEmails(packed) } : rest;
+  }
+  const checked = validateDraft(draft, new Date());
   if (!checked.ok || eventIdOf(checked.draft) !== eventId) {
     return INVALID_DRAFT;
   }
@@ -414,7 +500,7 @@ function readLiveBody(body: unknown): Parsed<LiveEvent | null> {
   const eventId = body.event_id;
   const publishedAt = readTimestamp(body.published_at);
   if (!isEventId(eventId) || publishedAt === null) return UNEXPECTED;
-  const published = storedDraft(body.published, eventId);
+  const published = storedDraft(body.published, eventId, false);
   if (!published.ok) return published;
   return {
     ok: true,

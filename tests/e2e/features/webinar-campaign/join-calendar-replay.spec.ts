@@ -16,6 +16,7 @@ import {
   expectConfirmationLinks,
   fill,
   fillSeatForm,
+  hasCopy,
   icsStamp,
   icsValue,
   parseIcs,
@@ -373,9 +374,11 @@ test(
       /noindex/,
     );
     const main = page.locator("main");
-    await expect(
-      main.getByText(copy("page.eyebrow"), { exact: true }),
-    ).toBeVisible();
+    if (hasCopy("page.eyebrow")) {
+      await expect(
+        main.getByText(copy("page.eyebrow"), { exact: true }),
+      ).toBeVisible();
+    }
     await expect(main.getByText(headline, { exact: true })).toBeVisible();
     const h1 = main.getByRole("heading", { level: 1 });
     const watch = main.getByRole("link", {

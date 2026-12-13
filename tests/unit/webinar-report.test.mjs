@@ -1826,7 +1826,6 @@ const SEAT_VIEW = {
   elementId: "save-your-seat",
   campaignId: CID,
   heading: "Save your seat",
-  helper: "helper",
   submit: "Save my free seat",
   sessions: [
     {
@@ -1841,16 +1840,14 @@ const SEAT_VIEW = {
     },
   ],
   chooseSession: false,
-  countries: ["Kenya"],
   meetingMode: "join",
 };
 
-const W1_FORM_BODY = {
+/** What the form posts without a source key (W4: no last name, no country). */
+const FORM_BODY = {
   intent: "seat",
   email: "ann@example.com",
   first_name: "Ann",
-  last_name: "",
-  country: "",
   session: "main",
   // W3: the webinar the form shows (the session's binding).
   webinar: `${CID}@2027-01-27T17:00:00.000Z`,
@@ -1872,9 +1869,7 @@ async function submitSeatForm(win) {
         const value = typeof init === "function" ? init() : init;
         const filled = {
           firstName: " Ann ",
-          lastName: "",
           email: " ann@example.com ",
-          country: "",
           sessionId: "main",
         };
         return [n === 1 ? filled : value, () => {}];
@@ -1901,25 +1896,25 @@ async function submitSeatForm(win) {
   return bodies;
 }
 
-test("§3 seat form: sends the tab's stored key, and exactly W1's body (with W3's webinar) without one", async () => {
+test("§3 seat form: sends the tab's stored key, and exactly the first name, the email address and W3's webinar without one", async () => {
   assert.deepEqual(
     await submitSeatForm(fakeWindow({ session: [[TAB_KEYS.src, "linkedin"]] })),
-    [{ ...W1_FORM_BODY, source: "linkedin" }],
+    [{ ...FORM_BODY, source: "linkedin" }],
   );
-  assert.deepEqual(await submitSeatForm(fakeWindow()), [W1_FORM_BODY]);
+  assert.deepEqual(await submitSeatForm(fakeWindow()), [FORM_BODY]);
   assert.deepEqual(
     await submitSeatForm(fakeWindow({ session: [[TAB_KEYS.src, "evil"]] })),
-    [W1_FORM_BODY],
+    [FORM_BODY],
     "a tampered key is never sent",
   );
   assert.deepEqual(await submitSeatForm(fakeWindow({ blocked: true })), [
-    W1_FORM_BODY,
+    FORM_BODY,
   ]);
   assert.deepEqual(
     await submitSeatForm(
       fakeWindow({ session: [[`bf-wbn:${OTHER_CID}:src`, "instagram"]] }),
     ),
-    [W1_FORM_BODY],
+    [FORM_BODY],
     "another campaign's key is not this one's",
   );
 });
@@ -4111,8 +4106,6 @@ test("§9 validation: no source → exactly W1's submission; any string → a ke
     intent: "seat",
     email: " Ann@Example.com ",
     first_name: "Ann",
-    last_name: "",
-    country: "",
     session: "",
     bf_trap: "",
     ...overrides,
@@ -4183,8 +4176,6 @@ const SEAT = {
   intent: "seat",
   email: EMAIL,
   first_name: "Ann",
-  last_name: "",
-  country: "",
   session: "",
   bf_trap: "",
 };

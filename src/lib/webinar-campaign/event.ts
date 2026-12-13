@@ -49,7 +49,11 @@ export type WebinarEvent = {
   readonly meetingMode: "join" | "registration";
   /** One entry per session, in start order (most webinars have one). */
   readonly sessions: readonly EventSession[];
-  /** Every word on the landing page that is specific to this webinar. */
+  /**
+   * Every word on the landing page that is specific to this webinar. The
+   * headline, the host, the form heading and the button are needed; any other
+   * word may be "" and any list empty, and the page then leaves it out.
+   */
   readonly page: {
     readonly eyebrow: string;
     readonly headline: string;
@@ -61,7 +65,6 @@ export type WebinarEvent = {
     readonly coverHeading: string;
     readonly cover: readonly string[];
     readonly formHeading: string;
-    readonly formHelper: string;
     readonly submit: string;
     readonly closingHeading: string;
     readonly closingBody: string;
@@ -105,8 +108,6 @@ export const EVENT: WebinarEvent = {
       "One small step for the week ahead.",
     ],
     formHeading: "Save your free seat",
-    formHelper:
-      "It takes 20 seconds. We’ll email your joining link straight away.",
     submit: "Save my free seat",
     closingHeading: "Ready when you are.",
     closingBody: "One hour. Camera off if you like. Bring a pen.",

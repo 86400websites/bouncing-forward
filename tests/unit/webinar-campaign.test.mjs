@@ -31,6 +31,7 @@ import * as ops from "../../scripts/webinar-campaign.mjs";
 const require = createRequire(import.meta.url);
 const SRC = new URL("../../src/", import.meta.url);
 const ROOT = new URL("../../", import.meta.url);
+const { renderToStaticMarkup } = require("react-dom/server");
 
 function resolveSource(spec, fromUrl) {
   let base = null;
@@ -231,6 +232,52 @@ test("WB-002 every invalid setting is refused by name, never by value", () => {
     for (const value of Object.values(patch)) {
       assert.ok(!text.includes(value), "a problem never repeats a value");
     }
+  }
+});
+
+test("W4 the promo code is what Stripe takes: letters, digits and dashes, at least one letter or digit, at most 50", () => {
+  const withCode = (code) =>
+    config.readCampaignConfig(
+      {
+        ...BASE_ENV,
+        BF_WEBINAR_OFFER_ENDS_AT: "2027-02-03T23:59:00+02:00",
+        BF_WEBINAR_OFFER_CODE: code,
+      },
+      DEF,
+    );
+  for (const code of [
+    "BF-Webinar", // the owner's own code
+    "WEBINAR20",
+    "A",
+    "7",
+    "a-b-c-1",
+    "-A",
+    "A-",
+    "x".repeat(config.OFFER_CODE_MAX),
+  ]) {
+    const result = withCode(code);
+    assert.equal(result.kind, "ready", `${code}: ${JSON.stringify(result)}`);
+    assert.equal(result.campaign.offer.code, code, "kept as typed");
+  }
+  assert.equal(config.OFFER_CODE_MAX, 50);
+  for (const code of [
+    "-",
+    "---",
+    "BF Webinar",
+    "BF_Webinar",
+    "BF–Webinar", // an en dash, as Word types it
+    "BF.Webinar",
+    "Café",
+    "<b>",
+    "x".repeat(config.OFFER_CODE_MAX + 1),
+  ]) {
+    const result = withCode(code);
+    assert.equal(result.kind, "invalid", code);
+    assert.deepEqual(
+      result.problems,
+      ["BF_WEBINAR_OFFER_CODE: must be letters, digits or dashes, at most 50"],
+      code,
+    );
   }
 });
 
@@ -566,7 +613,7 @@ test("without an offer there are no sales emails; past and out-of-order sends ar
   );
 });
 
-test("WB-007 07 goes on the last day the offer is open: a deadline at midnight means the day before", () => {
+test("WB-007 07 goes at the last 09:00 before the offer ends: on its last day, or the day before when it ends at 09:00 or earlier", () => {
   const planFor = (ends) => {
     const campaign = ready({ ...BASE_ENV, BF_WEBINAR_OFFER_ENDS_AT: ends });
     const plan = timing.emailPlan(campaign);
@@ -582,10 +629,14 @@ test("WB-007 07 goes on the last day the offer is open: a deadline at midnight m
       ),
     };
   };
-  // "Until Wednesday 23:59" and "until midnight" plan the same last day.
+  // "Until Wednesday 23:59" and "until midnight" plan the same last day, and
+  // so does a deadline in the early hours or at 09:00 on Thursday (W4).
   for (const ends of [
+    "2027-02-03T09:01:00+02:00",
     "2027-02-03T23:59:00+02:00",
     "2027-02-04T00:00:00+02:00",
+    "2027-02-04T01:59:00+02:00",
+    "2027-02-04T09:00:00+02:00",
   ]) {
     const { sendAt, problems, rule } = planFor(ends);
     assert.equal(sendAt("06"), "2027-01-31T07:00:00.000Z", ends);
@@ -595,20 +646,14 @@ test("WB-007 07 goes on the last day the offer is open: a deadline at midnight m
       `${ends}: Wednesday 09:00 SAST`,
     );
     assert.deepEqual(problems, [], ends);
-    assert.equal(
-      rule,
-      "Last day of the offer, 09:00 SAST, before the offer expires",
-    );
+    assert.equal(rule, "Last 09:00 SAST before the offer expires");
   }
-  // A deadline before 09:00 on its last day still cannot fit 07.
-  const early = planFor("2027-02-03T08:00:00+02:00");
-  assert.equal(early.sendAt("07"), "2027-02-03T07:00:00.000Z");
-  assert.ok(
-    early.problems.includes(
-      "07: last-day email would go out after the offer ends",
-    ),
-    early.problems.join(" | "),
-  );
+  // So early that the day before is 06's day: named as an order problem.
+  const early = planFor("2027-02-01T08:00:00+02:00");
+  assert.equal(early.sendAt("07"), "2027-01-31T07:00:00.000Z");
+  assert.deepEqual(early.problems, [
+    "07: last-day email would not follow email 06",
+  ]);
 });
 
 test("two sessions: reminders per session, shared follow-ups once", () => {
@@ -792,13 +837,12 @@ test("WB-006 calendar text escaping and the Google link", () => {
 
 const validation = L("lib/webinar-campaign/validation.ts");
 
+/** What the seat form posts: since W4, a first name and an email address. */
 function body(overrides = {}) {
   return {
     intent: "seat",
     email: " Ann@Example.com ",
     first_name: "Ann",
-    last_name: "",
-    country: "",
     session: "",
     bf_trap: "",
     ...overrides,
@@ -820,6 +864,22 @@ test("WB-004 a seat needs a first name and email; last name and country are opti
   assert.equal(
     validation.normaliseEmail(ok.submission.email),
     "ann@example.com",
+  );
+  // A page opened before W4 still sends a last name and a country: left
+  // empty they change nothing, and typed ones are kept.
+  assert.deepEqual(
+    validation.parseSubmission(body({ last_name: "", country: "" }), campaign),
+    ok,
+  );
+  assert.deepEqual(
+    validation.parseSubmission(
+      body({ last_name: " Lee ", country: "Kenya" }),
+      campaign,
+    ),
+    {
+      ok: true,
+      submission: { ...ok.submission, lastName: "Lee", country: "Kenya" },
+    },
   );
   const cases = [
     [body({ first_name: "" }), "invalid_name", "first_name"],
@@ -956,7 +1016,8 @@ test("WB-004 the form runs the server's own name and email rules, and shows one 
   assert.match(formImports[1], /\bisValidName\b/);
   assert.match(formImports[1], /\bisValidEmail\b/);
   assert.match(seatForm, /isValidName\(values\.firstName, true\)/);
-  assert.match(seatForm, /isValidName\(values\.lastName, false\)/);
+  // W4: a first name and an email address only.
+  assert.doesNotMatch(seatForm, /last_?name|"family-name"|countr/i);
 
   // The answer the form reads carries only whether the address can be
   // emailed; anything more a server might send is ignored.
@@ -2921,8 +2982,6 @@ const SEAT = {
   intent: "seat",
   email: EMAIL,
   first_name: "Ann",
-  last_name: "",
-  country: "",
   session: "",
   bf_trap: "",
 };
@@ -3315,64 +3374,276 @@ test("WB-003 the open page carries the event's words and never the meeting addre
   );
 });
 
-test("WB-003 the seat form says what the details are used for, then that the session is recorded and only the event's host appears; the copy file lists both", () => {
-  // The words the owner approved (finding #6 and the recording decision).
+/** The real seat form, rendered as the server renders it. */
+function seatFormHtml(view, props = {}) {
+  const { SeatForm } = loader({
+    mocks: {
+      "@/lib/utils": { cn: (...names) => names.filter(Boolean).join(" ") },
+      "next/link": { __esModule: true, default: () => null },
+    },
+  })("app/conversation/seat-form.tsx");
+  const { createElement } = require("react");
+  return renderToStaticMarkup(createElement(SeatForm, { view, ...props }));
+}
+
+/** The words a reader sees, in order: one entry per element with text. */
+function wordsOf(html) {
+  return html
+    .split(/<[^>]*>/)
+    .map((text) => text.replace(/&#x27;/g, "'").trim())
+    .filter(Boolean);
+}
+
+test("W4 the seat form asks for a first name and an email address, then says one sentence about the newsletter: nothing else", () => {
   assert.equal(
-    COPY.seat.purpose,
-    "We’ll use your details to send your joining link, reminders, the replay and up to three emails about an offer for attendees. Every email lets you unsubscribe.",
+    COPY.seat.newsletter,
+    "You’ll also receive our occasional newsletter. Unsubscribe anytime.",
+    "the owner's own words",
   );
-  assert.equal(
-    COPY.seat.recording,
-    "The session is recorded for the replay. Questions are typed in the chat and {host} reads them out, so only {host} appears in the replay.",
-  );
+  for (const key of [
+    "purpose",
+    "recording",
+    "lastName",
+    "hintLastName",
+    "country",
+    "countryNone",
+  ]) {
+    assert.equal(COPY.seat[key], undefined, key);
+  }
+  assert.equal(EVENT.page.formHelper, undefined);
   const cfg = config.readCampaignConfig(BASE_ENV, DEF);
-  const notice = (event) => {
-    const page = view.buildLandingView(cfg, {
-      now: at(START_MS - 1),
+  const page = view.buildLandingView(cfg, {
+    now: at(START_MS - 1),
+    siteUrl: SITE,
+    event: EVENT_FX,
+  });
+  assert.equal(page.kind, "open");
+  const html = seatFormHtml(page.seat);
+  assert.deepEqual(wordsOf(html), [
+    EVENT_FX.page.formHeading,
+    COPY.seat.firstName,
+    COPY.seat.email,
+    COPY.seat.newsletter,
+    EVENT_FX.page.submit,
+  ]);
+  // Two boxes and the hidden bot trap; no list, no checkbox, no link.
+  assert.deepEqual(
+    [...html.matchAll(/<input\b[^>]*\bname="([^"]+)"/g)].map((m) => m[1]),
+    ["first_name", "email", "bf_trap"],
+  );
+  assert.doesNotMatch(html, /<(?:select|textarea|fieldset|a)\b/);
+  // The manager's preview shows the same form, with its note under the button.
+  assert.deepEqual(wordsOf(seatFormHtml(page.seat, { previewNote: "Note." })), [
+    EVENT_FX.page.formHeading,
+    COPY.seat.firstName,
+    COPY.seat.email,
+    COPY.seat.newsletter,
+    EVENT_FX.page.submit,
+    "Note.",
+  ]);
+  // Several sessions: the session choice comes before the sentence.
+  const two = view.buildLandingView(
+    config.readCampaignConfig(TWO_ENV, TWO_DEF),
+    {
+      now: at(AM_MS - 1),
       siteUrl: SITE,
-      event,
-    });
-    assert.equal(page.kind, "open");
-    return page.seat.recording;
-  };
-  assert.equal(
-    notice(EVENT_FX),
-    `The session is recorded for the replay. Questions are typed in the chat and ${EVENT_FX.page.host} reads them out, so only ${EVENT_FX.page.host} appears in the replay.`,
+      event: { ...EVENT_FX, sessions: TWO_SESSIONS },
+    },
   );
-  // The host comes from the event, never from the code.
-  const other = notice(
-    eventFixture({ page: { ...EVENT.page, host: "Sam Rivers" } }),
-  );
-  assert.equal(other, fill(COPY.seat.recording, { host: "Sam Rivers" }));
-  assert.ok(!other.includes(EVENT.page.host) && !/[{}]/.test(other), other);
+  const twoWords = wordsOf(seatFormHtml(two.seat));
+  assert.equal(twoWords[3], COPY.seat.session);
+  assert.equal(twoWords.at(-2), COPY.seat.newsletter);
 
-  // seat-form.tsx shows the filled line once, right under the purpose line,
-  // inside the form and before its button (W3: the manager's preview swaps
-  // in a disabled copy of that button; the order is the same).
-  const seatForm = readFileSync(
-    new URL("app/conversation/seat-form.tsx", SRC),
-    "utf8",
-  );
-  assert.match(
-    seatForm,
-    /<p className="[^"]*">\s*\{COPY\.seat\.purpose\}\s*<\/p>\s*<p className="[^"]*">\s*\{view\.recording\}\s*<\/p>\s*(?:\{preview \? \(\s*<PreviewSubmit\b[^)]*\/>\s*\) : \(\s*)?<SubmitButton\b/,
-  );
-  assert.equal(seatForm.split("{view.recording}").length, 2, "shown once");
-  assert.doesNotMatch(
-    seatForm,
-    /COPY\.seat\.recording/,
-    "filled on the server",
-  );
-
-  // The copy file mirrors both lines word for word.
+  // The copy file mirrors the sentence word for word.
   const mirror = ops.parseCopyFile(
     readFileSync(
       new URL("docs/content/page-copy/webinar-campaign.md", ROOT),
       "utf8",
     ),
   );
-  assert.equal(mirror.get("seat.purpose"), COPY.seat.purpose);
-  assert.equal(mirror.get("seat.recording"), COPY.seat.recording);
+  assert.equal(mirror.get("seat.newsletter"), COPY.seat.newsletter);
+});
+
+test("W4 the form shows a refusal beside its own field, and anything else in its status line; the first wrong field on the page takes the focus", () => {
+  const form = formLoader()("app/conversation/form-parts.tsx");
+  const refusal = (code, field) =>
+    form.readSignupResponse(400, { ok: false, code, message: "x", field });
+  for (const [code, field] of [
+    ["invalid_email", "email"],
+    ["invalid_name", "first_name"],
+    ["invalid_session", "session"],
+  ]) {
+    assert.deepEqual(refusal(code, field), { kind: "field", field }, field);
+  }
+  const general = { kind: "failed", message: COPY.errors.invalidRequest };
+  for (const [code, field] of [
+    // Two fields that only a page opened before W4 has.
+    ["invalid_name", "last_name"],
+    ["invalid_country", "country"],
+    // No field, an unknown one, or a refusal that is not about its value.
+    ["invalid_request", null],
+    ["invalid_request", "email"],
+    ["invalid_email", "constructor"],
+  ]) {
+    assert.deepEqual(refusal(code, field), general, `${code} ${field}`);
+  }
+  assert.deepEqual(form.readSignupResponse(400, null), general);
+
+  // The fields are searched in the order they have on the page.
+  const order =
+    /const FIELD_ORDER: readonly SignupField\[\] = (\[[^\]]*\]);/.exec(
+      readFileSync(new URL("app/conversation/seat-form.tsx", SRC), "utf8"),
+    );
+  assert.ok(order, "seat-form.tsx lists its fields in order");
+  const two = view.buildLandingView(
+    config.readCampaignConfig(TWO_ENV, TWO_DEF),
+    {
+      now: at(AM_MS - 1),
+      siteUrl: SITE,
+      event: { ...EVENT_FX, sessions: TWO_SESSIONS },
+    },
+  );
+  const names = [
+    ...seatFormHtml(two.seat).matchAll(/<input\b[^>]*\bname="([^"]+)"/g),
+  ].map((match) => match[1]);
+  assert.deepEqual([...new Set(names)], [...JSON.parse(order[1]), "bf_trap"]);
+});
+
+test("W4 the landing page leaves out every section the webinar has no words for; points without a heading get the standard one", () => {
+  const cfg = config.readCampaignConfig(BASE_ENV, DEF);
+  const landing = (page) => {
+    const built = view.buildLandingView(cfg, {
+      now: at(START_MS - 1),
+      siteUrl: SITE,
+      event: eventFixture({ page: { ...EVENT.page, ...page } }),
+    });
+    assert.equal(built.kind, "open");
+    return built;
+  };
+  const body = (built) => {
+    const passThrough = ({ children }) => children ?? null;
+    const { LandingBody } = loader({
+      mocks: {
+        "@/lib/utils": { cn: (...names) => names.filter(Boolean).join(" ") },
+        "next/link": { __esModule: true, default: () => null },
+        "@/components/motion/primitives": {
+          FadeIn: passThrough,
+          SlideUp: passThrough,
+        },
+      },
+    })("app/conversation/landing-body.tsx");
+    const { createElement } = require("react");
+    return renderToStaticMarkup(createElement(LandingBody, { view: built }));
+  };
+
+  // Every word there: every section is there.
+  const full = landing({});
+  assert.deepEqual(full.get, {
+    heading: EVENT.page.getHeading,
+    items: EVENT.page.get,
+  });
+  assert.deepEqual(full.cover, {
+    heading: EVENT.page.coverHeading,
+    items: EVENT.page.cover,
+  });
+  assert.deepEqual(full.closing, {
+    heading: EVENT.page.closingHeading,
+    body: EVENT.page.closingBody,
+  });
+  const fullHtml = body(full);
+  assert.equal(fullHtml.match(/<section\b/g).length, 4, "with the form's own");
+  for (const words of [
+    EVENT.page.eyebrow,
+    EVENT.page.subheadline,
+    EVENT.page.hostLine,
+    ...EVENT.page.get,
+    ...EVENT.page.cover,
+    EVENT.page.closingHeading,
+  ]) {
+    assert.ok(wordsOf(fullHtml).includes(words), words);
+  }
+
+  // Only the four needed words: the headline, the facts and the form.
+  const least = landing({
+    eyebrow: "",
+    subheadline: "",
+    hostLine: "",
+    getHeading: "",
+    get: [],
+    coverHeading: "",
+    cover: [],
+    closingHeading: "",
+    closingBody: "",
+  });
+  assert.deepEqual([least.get, least.cover, least.closing], [null, null, null]);
+  const leastHtml = body(least);
+  assert.equal(
+    leastHtml.match(/<section\b/g).length,
+    2,
+    "the first and the form",
+  );
+  assert.deepEqual(wordsOf(leastHtml), [
+    EVENT.page.headline,
+    "Wednesday 27 January 2027 · 19:00 SAST",
+    least.hero.facts,
+    COPY.landing.jumpToForm,
+    EVENT.page.formHeading,
+    COPY.seat.firstName,
+    COPY.seat.email,
+    COPY.seat.newsletter,
+    EVENT.page.submit,
+  ]);
+  const nothingEmpty = (html, name) =>
+    assert.deepEqual(
+      [...html.matchAll(/<(p|h1|h2|ul|ol|li|span)\b[^>]*><\/\1>/g)].map(
+        (match) => match[0],
+      ),
+      ['<p aria-live="polite" class="sr-only"></p>'],
+      `${name}: nothing empty but the form's status line`,
+    );
+  nothingEmpty(fullHtml, "every word");
+  nothingEmpty(leastHtml, "only the needed words");
+
+  // A heading with no points under it is never shown.
+  const headings = landing({ get: [], cover: [] });
+  assert.deepEqual([headings.get, headings.cover], [null, null]);
+  assert.ok(!wordsOf(body(headings)).includes(EVENT.page.getHeading));
+  // Points without their own heading get the standard one.
+  const points = landing({ getHeading: "", coverHeading: "" });
+  assert.equal(points.get.heading, COPY.landing.getHeading);
+  assert.equal(points.cover.heading, COPY.landing.coverHeading);
+  // One closing word is enough for the closing call, and it is all it shows.
+  for (const words of [
+    { closingHeading: "", closingBody: "See you there." },
+    { closingHeading: "See you there.", closingBody: "" },
+  ]) {
+    const closing = landing(words);
+    assert.deepEqual(closing.closing, {
+      heading: words.closingHeading,
+      body: words.closingBody,
+    });
+    const html = body(closing);
+    assert.deepEqual(wordsOf(html).slice(-2), [
+      "See you there.",
+      EVENT.page.submit,
+    ]);
+    nothingEmpty(html, JSON.stringify(words));
+  }
+  // Each optional line left out on its own leaves nothing empty either.
+  for (const key of ["eyebrow", "subheadline", "hostLine"]) {
+    const html = body(landing({ [key]: "" }));
+    assert.ok(!wordsOf(html).includes(EVENT.page[key]), key);
+    nothingEmpty(html, key);
+  }
+
+  // No subheadline: the page's description is the site's own.
+  const meta = (subheadline) =>
+    view.landingMetadata(
+      cfg,
+      eventFixture({ page: { ...EVENT.page, subheadline } }),
+    );
+  assert.equal(meta("A line.").description, "A line.");
+  assert.ok(!("description" in meta("")));
 });
 
 test("WB-003 closed: the join link while the session runs, then only the replay line", () => {
@@ -3544,8 +3815,11 @@ test("the copy file mirrors copy.ts and event.ts word for word", () => {
     );
   }
   const expected = new Map();
-  for (const [key, value] of Object.entries(EVENT.page))
-    expected.set(`page.${key}`, value);
+  for (const [key, value] of Object.entries(EVENT.page)) {
+    // W4: an optional word the webinar leaves empty is not listed.
+    if (value.length > 0 || ops.REQUIRED_PAGE_WORDS.includes(key))
+      expected.set(`page.${key}`, value);
+  }
   for (const [key, value] of Object.entries(EVENT.offer))
     expected.set(`offer.${key}`, value);
   for (const [group, strings] of Object.entries(COPY)) {
@@ -5765,11 +6039,32 @@ test("ops: the copy file's guide quotes the event's own date and first session t
   assert.ok(file.includes(expected), `the committed copy file: ${expected}`);
 });
 
+test("W4 ops: the copy file leaves out an optional word event.ts leaves empty, and refuses an empty needed one", () => {
+  const { REQUIRED_PAGE_WORDS } = L("lib/webinar-campaign/manager-model.ts");
+  assert.deepEqual(ops.REQUIRED_PAGE_WORDS, REQUIRED_PAGE_WORDS);
+  const event = eventFixture({
+    page: { ...EVENT.page, subheadline: "", get: [], closingBody: "" },
+  });
+  const built = ops.buildCopyFile({ event, copy: COPY });
+  assert.deepEqual(built.problems, []);
+  assert.deepEqual(ops.copyMirrorProblems(built.text, event, COPY), []);
+  const listed = [...ops.parseCopyFile(built.text).keys()];
+  for (const key of ["page.subheadline", "page.get", "page.closingBody"]) {
+    assert.ok(!listed.includes(key), key);
+  }
+  assert.ok(listed.includes("page.getHeading"));
+  for (const key of REQUIRED_PAGE_WORDS) {
+    const without = eventFixture({ page: { ...EVENT.page, [key]: "" } });
+    assert.deepEqual(
+      ops.buildCopyFile({ event: without, copy: COPY }).problems,
+      [`page.${key}: a non-empty string is expected`],
+    );
+  }
+});
+
 // The guide in the copy file ("How this file works") says what each word in
-// braces stands for. seat.recording brought {host}, which the guide does not
-// explain yet (scripts/webinar-campaign.mjs copyFileGuide). Un-skipped, this
-// test fails today on {host} alone.
-test("the copy file's guide explains every {placeholder} the strings use, including {host} (seat.recording)", () => {
+// braces stands for (scripts/webinar-campaign.mjs copyFileGuide).
+test("the copy file's guide explains every {placeholder} the strings use, and no other", () => {
   const used = new Set();
   for (const strings of Object.values(COPY)) {
     for (const value of Object.values(strings)) {
@@ -5778,15 +6073,16 @@ test("the copy file's guide explains every {placeholder} the strings use, includ
       }
     }
   }
-  assert.ok(used.has("host") && used.size >= 9, [...used].join(", "));
+  assert.ok(used.has("joinUrl") && used.size >= 8, [...used].join(", "));
   const { text } = ops.buildCopyFile({ event: EVENT, copy: COPY });
   const guide = text.slice(
     text.indexOf("**How this file works.**"),
     text.indexOf("## This webinar"),
   );
-  for (const name of used) {
-    assert.ok(guide.includes(`\`{${name}}\``), `{${name}} is explained`);
-  }
+  assert.deepEqual(
+    [...guide.matchAll(/`\{([a-zA-Z]+)\}`/g)].map((match) => match[1]).sort(),
+    [...used].sort(),
+  );
 });
 
 test("ops: config-check and plan name settings and times, never values, with their exit codes", async () => {
@@ -6139,6 +6435,33 @@ test("emails: an offer without a code keeps the offer and drops only the code li
     assert.ok(hrefsOf(html).includes(`${SITE}/premium`), id);
     assert.doesNotMatch(html, /Your code|use my code|then enter/i, id);
     assert.ok(!html.includes("{{") && !BLOCK_MARKER.test(html), id);
+  }
+});
+
+test("W4 emails: without a subheadline 02 drops the line under its headline, and nothing else changes", async () => {
+  const withLine = await renderEmails(EMAIL_OFFER_ENV);
+  const { run, read } = await renderEmails(EMAIL_OFFER_ENV, {
+    event: {
+      ...OPS_EVENT,
+      page: { ...OPS_EVENT.page, subheadline: "" },
+    },
+  });
+  assert.equal(run.code, 0, run.text);
+  const line = (html) =>
+    /<p style="margin:10px 0 0;[^>]*>[^<]*<\/p>/.exec(html)?.[0] ?? null;
+  const before = withLine.read("02.html");
+  const after = read("02.html");
+  assert.ok(line(before)?.includes(OPS_EVENT.page.subheadline));
+  assert.equal(line(after), null);
+  assert.doesNotMatch(after, BLOCK_MARKER);
+  assert.doesNotMatch(after, /<p\b[^>]*>\s*<\/p>/, "no empty paragraph");
+  const squeeze = (html) => html.replace(/\s+/g, " ");
+  assert.equal(
+    squeeze(before).replace(`${squeeze(line(before))} `, ""),
+    squeeze(after),
+  );
+  for (const page of ["01", "03", "04", "05", "06", "07"]) {
+    assert.equal(read(`${page}.html`), withLine.read(`${page}.html`), page);
   }
 });
 
@@ -7112,8 +7435,8 @@ test("emails: 01's last checklist item says the session is recorded and only the
     items[items.length - 1],
     "The session is recorded for the replay. Questions are typed in the chat and {{HOST}} reads them out, so only {{HOST}} appears in the replay.",
   );
-  // Rendered, it carries the event's host: the same words as the notice
-  // under the landing page's form.
+  // Rendered, it carries the event's host. (W4: the landing page's form no
+  // longer says it, so this standard email is where a registrant reads it.)
   for (const [label, event] of [
     ["the fixture event", OPS_EVENT],
     [
@@ -7126,7 +7449,7 @@ test("emails: 01's last checklist item says the session is recorded and only the
     const rendered = checklist(read("01.html"));
     assert.equal(
       rendered[rendered.length - 1],
-      fill(COPY.seat.recording, { host: event.page.host }),
+      `The session is recorded for the replay. Questions are typed in the chat and ${event.page.host} reads them out, so only ${event.page.host} appears in the replay.`,
       label,
     );
   }

@@ -239,9 +239,10 @@ const HOUR = 3_600_000;
  * The seven messages: 01 is a journey (immediately, per session); 02–07 are
  * scheduled campaigns. 02–04 count back from each session's start in
  * elapsed hours; 05–07 use calendar days in the event's zone. 06 and 07
- * exist only while an offer is set. 07 goes on the last calendar day the
- * offer is open: the day of its last open instant (one millisecond before
- * the deadline), so a deadline at 00:00 counts the day before.
+ * exist only while an offer is set. 07 goes at the last 09:00 before the
+ * deadline: on the offer's last day, or on the day before when the offer
+ * ends at 09:00 or earlier (so a deadline in the early hours of the 26th
+ * plans it for the 25th).
  */
 export function emailPlan(campaign: ResolvedCampaign): PlannedEmail[] {
   const { definition, sessions } = campaign;
@@ -291,7 +292,9 @@ export function emailPlan(campaign: ResolvedCampaign): PlannedEmail[] {
     holdUntilReplay: true,
   });
   if (campaign.offer) {
-    const lastOpen = new Date(campaign.offer.endsAt.getTime() - 1);
+    const deadline = campaign.offer.endsAt;
+    const lastDay = localDateOf(deadline, zone);
+    const nine = atLocalTime(lastDay, 9, 0, zone);
     plan.push({
       id: "06",
       kind: "campaign",
@@ -308,8 +311,11 @@ export function emailPlan(campaign: ResolvedCampaign): PlannedEmail[] {
       audience: "registered-non-buyers",
       sessionId: null,
       triggerTag: null,
-      sendAt: atLocalTime(localDateOf(lastOpen, zone), 9, 0, zone),
-      rule: `Last day of the offer, 09:00 ${label}, before the offer expires`,
+      sendAt:
+        nine.getTime() < deadline.getTime()
+          ? nine
+          : atLocalTime(addDays(lastDay, -1), 9, 0, zone),
+      rule: `Last 09:00 ${label} before the offer expires`,
       holdUntilReplay: false,
     });
   }

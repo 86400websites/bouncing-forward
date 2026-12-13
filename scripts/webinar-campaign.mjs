@@ -218,7 +218,7 @@ const OFFER_PLACEHOLDERS = Object.freeze(
   EMAIL_PLACEHOLDERS.filter((name) => name.startsWith("OFFER_")),
 );
 /** Optional blocks: <!-- IF NAME --> ... <!-- END IF NAME -->. */
-const EMAIL_BLOCKS = Object.freeze(["OFFER", "CODE"]);
+const EMAIL_BLOCKS = Object.freeze(["OFFER", "CODE", "SUBHEADLINE"]);
 const TEMPLATE_HEADER_KEYS = Object.freeze([
   "EMAIL",
   "SUBJECT",
@@ -3099,10 +3099,10 @@ function templateBlocks(body) {
       if (
         /^(?:END\s*)?IF\b/.test(content) ||
         /^end\s*if\b/i.test(content) ||
-        /^if\s+(?:offer|code)\b/i.test(content)
+        /^if\s+(?:offer|code|subheadline)\b/i.test(content)
       ) {
         problems.push(
-          "a block marker is not written as <!-- IF OFFER -->, <!-- END IF OFFER -->, <!-- IF CODE --> or <!-- END IF CODE -->",
+          "a block marker is not written as <!-- IF NAME --> or <!-- END IF NAME --> (the blocks are OFFER, CODE and SUBHEADLINE)",
         );
       }
       continue;
@@ -3110,7 +3110,7 @@ function templateBlocks(body) {
     const name = (open ?? close)[1];
     if (!EMAIL_BLOCKS.includes(name)) {
       problems.push(
-        `unknown block ${open ? "IF" : "END IF"} ${name} (the blocks are OFFER and CODE)`,
+        `unknown block ${open ? "IF" : "END IF"} ${name} (the blocks are OFFER, CODE and SUBHEADLINE)`,
       );
       continue;
     }
@@ -3182,7 +3182,21 @@ function applyBlocks(body, blocks, conditions) {
 }
 
 /**
- * Renders one parsed template: the IF OFFER / IF CODE blocks first, then
+ * The longest promo code the site took before W4. Emails prepared back then
+ * hold it as it is, and must still read as current.
+ */
+const OLD_CODE_MAX = 30;
+
+/** The promo code in an email: a longer one may break, to fit a phone. */
+function codeHtml(code) {
+  const shown = escapeHtml(code);
+  return code.length > OLD_CODE_MAX
+    ? `<span style="display:inline-block;word-break:break-all;">${shown}</span>`
+    : shown;
+}
+
+/**
+ * Renders one parsed template: the IF blocks first, then
  * every placeholder (HTML-escaped in the body, as written in the subject
  * and preview). `values` holds the placeholders that have a value for this
  * email; `unavailable` says why the others have none. The html is empty
@@ -3244,7 +3258,8 @@ export function renderEmailTemplate(
         Object.prototype.hasOwnProperty.call(values, name) &&
         typeof values[name] === "string"
       ) {
-        return escape ? escapeHtml(values[name]) : values[name];
+        if (!escape) return values[name];
+        return (name === "OFFER_CODE" ? codeHtml : escapeHtml)(values[name]);
       }
       add(
         `${part}: {{${name}}} has no value here (${unavailable[name] ?? "no value is defined for it"})`,
@@ -3599,6 +3614,7 @@ async function modeEmails(ctx) {
       conditions: {
         OFFER: campaign.offer !== null,
         CODE: Boolean(campaign.offer?.code),
+        SUBHEADLINE: event.page.subheadline.trim() !== "",
       },
     });
     for (const problem of result.problems) addProblem(`${label}: ${problem}`);
@@ -3718,8 +3734,9 @@ const COPY_FILE_PARTS = [
   "",
   "1. **This webinar** — the words that change for every webinar (headline, host,",
   "   what people get, what it covers, the offer). They mirror",
-  "   `src/lib/webinar-campaign/event.ts` one for one. The `/webinar` project skill",
-  "   rewrites both together for each new webinar.",
+  "   `src/lib/webinar-campaign/event.ts` one for one; an optional word left empty",
+  "   there is not listed here. The `/webinar` project skill rewrites both together",
+  "   for each new webinar.",
   "2. **Strings for every webinar** — form labels, messages, confirmations, the",
   "   closed and replay pages, the calendar entry and the API answers. They mirror",
   "   `src/lib/webinar-campaign/copy.ts` one for one.",
@@ -3802,11 +3819,10 @@ function copyFileGuide(event) {
     "ever differ. Words in braces are filled in by the site:",
     `\`{date}\` (${date ? `“${date}”` : "the session’s date"}),`,
     `\`{time}\` (${time ? `“${time}”` : "its start time"}), \`{zone}\` (“SAST”),`,
-    "`{minutes}`, `{name}` and `{email}` (what the visitor typed), `{headline}`,",
-    "`{host}` (the host’s name from event.ts) and `{joinUrl}` (the BF joining",
-    "link, never the Zoom address). The seven",
-    "emails are written in Mailchimp from `docs/content/webinar-emails/`, not from",
-    "this file.",
+    "`{minutes}`, `{name}` and `{email}` (what the visitor typed), `{headline}`",
+    "and `{joinUrl}` (the BF joining link, never the Zoom address). The seven",
+    "emails come from `docs/content/webinar-emails/`, or from the HTML added in",
+    "the Webinar Manager, not from this file.",
   ].join(" ");
   return `${COPY_FILE_PARTS}\n\n${wrapWords(braces, 80)}`;
 }
@@ -3843,6 +3859,25 @@ function copyStatusParagraph(event, existing) {
   return kept && namesEvent(kept[0], event.id)
     ? kept[0]
     : copyStatusApproved(event.id);
+}
+
+/**
+ * The landing-page words every webinar needs. Any other page word may be
+ * empty in event.ts (W4). The same four as manager-model.ts's
+ * REQUIRED_PAGE_WORDS; a unit test keeps the two lists equal.
+ */
+export const REQUIRED_PAGE_WORDS = Object.freeze([
+  "headline",
+  "host",
+  "formHeading",
+  "submit",
+]);
+
+/** EVENT.page as the copy file lists it: without the empty optional words. */
+function listedPageWords(event) {
+  return Object.entries(event.page).filter(
+    ([key, value]) => value.length > 0 || REQUIRED_PAGE_WORDS.includes(key),
+  );
 }
 
 /**
@@ -3887,7 +3922,7 @@ export function buildCopyFile({ event, copy, existing = null }) {
     `Event ID \`${event.id}\` · ${event.sessions.length} session(s) · ${event.durationMinutes} minutes · meeting mode \`${event.meetingMode}\`.`,
     "",
   ];
-  for (const [key, value] of Object.entries(event.page)) {
+  for (const [key, value] of listedPageWords(event)) {
     lines.push(...block(`### page.${key}`, `page.${key}`, value));
   }
   for (const [key, value] of Object.entries(event.offer)) {
@@ -3924,7 +3959,7 @@ export function parseCopyFile(markdown) {
 export function copyMirrorProblems(markdown, event, copy) {
   const blocks = parseCopyFile(markdown);
   const expected = new Map();
-  for (const [key, value] of Object.entries(event.page)) {
+  for (const [key, value] of listedPageWords(event)) {
     expected.set(`page.${key}`, value);
   }
   for (const [key, value] of Object.entries(event.offer)) {

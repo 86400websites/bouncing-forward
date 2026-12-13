@@ -5,12 +5,13 @@ then a correct `main`, then a fixed root cause. Never improvise on `main`.
 
 ## The decision tree (memorize this)
 
-| Situation                                 | Action                                                                                                |
-| ----------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Production broken, cause known            | **Revert the PR on `main`** — the default fix                                                         |
-| Production broken, users affected NOW     | Run `[HOST_ROLLBACK_ACTION]` (Vercel example: promote previous deployment), then still correct `main` |
-| A DB migration shipped with the break     | Code rollback alone is NOT enough — see step 4                                                        |
-| Tempted to fix-forward directly on `main` | **Don't.** Branch, fix, and go through the full workflow                                              |
+| Situation                                 | Action                                                                                                                                                                                                                                    |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A webinar is live (read this first)       | **Don't promote or revert to a version from before W4** (own webinar emails, December 2026) while a webinar published with W4 is live: its joining link would fail for everyone who registered. Read `docs/WEBINAR-CAMPAIGN.md` §15 first |
+| Production broken, cause known            | **Revert the PR on `main`** — the default fix                                                                                                                                                                                             |
+| Production broken, users affected NOW     | Run `[HOST_ROLLBACK_ACTION]` (Vercel example: promote previous deployment), then still correct `main`                                                                                                                                     |
+| A DB migration shipped with the break     | Code rollback alone is NOT enough — see step 4                                                                                                                                                                                            |
+| Tempted to fix-forward directly on `main` | **Don't.** Branch, fix, and go through the full workflow                                                                                                                                                                                  |
 
 ---
 

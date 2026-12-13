@@ -4,6 +4,7 @@ import { campaignFor, type CampaignDefinition } from "./campaign";
 import { readCampaignConfig, type Env, type ResolvedCampaign } from "./config";
 import { renderEmails, type RenderedEmail } from "./email-render";
 import type { WebinarEvent } from "./event";
+import type { OwnEmails } from "./own-emails";
 import {
   addDays,
   atLocalTime,
@@ -64,8 +65,8 @@ import {
  *   when set) under the tool's hard rules; 05 waits for the replay link,
  *   06 and 07 wait for 05; an email whose time has passed is reported and
  *   left unscheduled (with the hint to choose a later time, while one can
- *   still work), except 05, which goes at the next quarter hour when the
- *   replay came late: a 06 or 07 not yet scheduled whose time is not after
+ *   still work), except 05, which goes at the first quarter hour at least
+ *   15 minutes later when the replay came late: a 06 or 07 not yet scheduled whose time is not after
  *   05's new time is then held, with what to do (or, when no later time
  *   fits before the offer ends, that it will not go out), and one already
  *   scheduled at or before it refuses the run (the order would break). A
@@ -79,9 +80,14 @@ import {
  * - status: read-only; one row per email for the page's table, and the
  *   schedule's order and window checks over what Mailchimp holds.
  *
- * Content check: the HTML sent to Mailchimp is the rendered email with one
- * HTML comment before </body> holding the SHA-256 of the rendered email
- * (campaignHtml), a marker for people only. A campaign carries the current
+ * Own emails (W4): an email the owner wrote for the webinar is sent in place
+ * of the standard one, under the same title, segment, sender and times, and
+ * is read back and checked like any other (deps.ownEmails).
+ *
+ * Content check: the HTML sent to Mailchimp is the rendered email, without
+ * Mailchimp's own editing marks (withoutEditMarks), with one HTML comment
+ * before </body> holding the SHA-256 of the rendered email (campaignHtml), a
+ * marker for people only. A campaign carries the current
  * words when its stored HTML equals what was sent (line endings aside), or,
  * with any fingerprint comment set aside (one standing on its own: inside a
  * tag it is part of that tag), reads as the same email: the same visible
@@ -155,6 +161,8 @@ export type MailchimpManagerDeps = {
   readonly email06At?: string;
   /** The same for email 07 (`email07At`); used only while an offer is set. */
   readonly email07At?: string;
+  /** The emails the owner wrote (the draft's `emails`); the rest are standard. */
+  readonly ownEmails?: OwnEmails;
 };
 
 export type StepLevel = "ok" | "info" | "warn" | "problem";
@@ -189,9 +197,10 @@ export type MailchimpEmailRow = {
   /** What it waits for: 05 for the replay link, 06 and 07 for 05. */
   readonly heldFor: "replay" | "05" | null;
   /**
-   * Mailchimp's status: save, schedule, sending, sent, paused, canceled,
-   * canceling or archived; "missing" when no campaign carries the title;
-   * "unknown" when Mailchimp was not read.
+   * Mailchimp's status: save, schedule, sending (or going out now, which
+   * Mailchimp may still call schedule), sent, paused, canceled, canceling or
+   * archived; "missing" when no campaign carries the title; "unknown" when
+   * Mailchimp was not read.
    */
   readonly status: string;
   /** Mailchimp's send_time: when it is scheduled to go, or went; else null. */
@@ -201,6 +210,10 @@ export type MailchimpEmailRow = {
   readonly campaignId: string | null;
   /** Settings, audience and words match the current webinar; null when unknown. */
   readonly upToDate: boolean | null;
+  /** Scheduled, but not for its planned time (scheduledElsewhere). */
+  readonly elsewhere: boolean;
+  /** Scheduled to go to other people than planned (recipientsCurrent). */
+  readonly wrongPeople: boolean;
 };
 
 /** What every operation answers; `emails` is filled by status only. */
@@ -267,6 +280,11 @@ export const LATE_REPLAY_LEAD_MS = 15 * MINUTE_MS;
  * less than this long ago is going out now (it may not show "sending" yet).
  */
 export const GOING_OUT_MS = 15 * MINUTE_MS;
+/**
+ * New words need three steps in Mailchimp (unschedule, prepare, schedule):
+ * they are advised only while an email goes out at least this far ahead.
+ */
+export const CHANGE_LEAD_MS = 15 * MINUTE_MS;
 
 const FINGERPRINT_LABEL = "bf-webinar-manager content";
 /**
@@ -422,15 +440,19 @@ export function contentFingerprint(html: string): string {
 }
 
 /**
- * The HTML sent to Mailchimp for a rendered email: the email with one
- * comment, its fingerprint, on its own line before the last </body>.
+ * The HTML sent to Mailchimp for a rendered email: the email without
+ * Mailchimp's editing marks (withoutEditMarks) and with one comment, its
+ * fingerprint, on its own line before the last </body>.
  */
 export function campaignHtml(html: string): string {
   const mark = `<!-- ${FINGERPRINT_LABEL} ${contentFingerprint(html)} -->\n`;
-  const at = html.toLowerCase().lastIndexOf("</body>");
+  const sent = withoutEditMarks(html);
+  // Looked for in the email as written: a lower-case copy can be longer
+  // ("İ" becomes two characters), and its positions would be wrong here.
+  const at = [...sent.matchAll(/<\/body\s*>/gi)].at(-1)?.index ?? -1;
   return at === -1
-    ? `${html}\n${mark}`
-    : `${html.slice(0, at)}${mark}${html.slice(at)}`;
+    ? `${sent}\n${mark}`
+    : `${sent.slice(0, at)}${mark}${sent.slice(at)}`;
 }
 
 /**
@@ -545,6 +567,11 @@ const TOKEN = /<!--([\s\S]*?)-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|</g;
  */
 const CANONICAL_TAG =
   /^<(?:!doctype[\t\n\f\r ][^>]*|(\/?)([A-Za-z][^\t\n\f\r />"'<=`]*)((?:[\t\n\f\r ]+[^\t\n\f\r />"'<=`]+(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r "'<=>`]+))?)*)[\t\n\f\r ]*\/?)>$/i;
+/**
+ * The attributes of Mailchimp's template language that mark what its editor
+ * may change. Any other mc:… attribute is sent, and compared, as written.
+ */
+const EDIT_MARK = /^mc:(?:edit|hideable|label|repeatable|variant)$/i;
 /** One attribute of a canonical tag: its name, then its value in one of three forms. */
 const ATTRIBUTE =
   /[\t\n\f\r ]+([^\t\n\f\r />"'<=`]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r "'<=>`]+)))?/g;
@@ -601,6 +628,25 @@ const UNREAD_ELEMENTS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * The HTML without Mailchimp's own editing marks (EDIT_MARK) on its tags
+ * (W4). They say which parts its template editor may change, and no mail
+ * program reads them. What Mailchimp does with them in HTML set through its
+ * API is not documented, so they are never sent, and a copy that still holds
+ * them reads as the same email. Only whole attributes of a tag go: the
+ * attributes are read one after another, so the same characters inside a
+ * value, the words, a comment or a <style> stay.
+ */
+function withoutEditMarks(html: string): string {
+  return html.replace(TOKEN, (token: string, comment?: string) =>
+    comment !== undefined || !CANONICAL_TAG.test(token)
+      ? token
+      : token.replace(ATTRIBUTE, (attribute: string, name: string) =>
+          EDIT_MARK.test(name) ? "" : attribute,
+        ),
+  );
+}
+
+/**
  * What an email shows and where it points, read the way a mail program reads
  * it, whatever Mailchimp does to the formatting: every tag and every HTML
  * comment, in document order, and the visible words (entities decoded,
@@ -636,12 +682,19 @@ const UNREAD_ELEMENTS: ReadonlySet<string> = new Set([
  * from this: a tag that is not canonical (CANONICAL_TAG), a "<" that starts
  * neither a comment nor a tag, an element in UNREAD_ELEMENTS, a <style> or
  * <title> left open, or a comment that a parser ends elsewhere ("<!-->",
- * "<!--->" or "--!>" inside).
+ * "<!--->" or "--!>" inside). `stopped` is then told where (unreadableLine).
  */
-function substanceOf(html: string): {
+function substanceOf(
+  html: string,
+  stopped?: (index: number) => void,
+): {
   readonly words: readonly string[];
   readonly tags: readonly string[];
 } | null {
+  const stop = (index: number): null => {
+    stopped?.(index);
+    return null;
+  };
   const words: string[] = [];
   const tags: string[] = [];
   const token = new RegExp(TOKEN);
@@ -653,7 +706,7 @@ function substanceOf(html: string): {
     run += decodeEntities(html.slice(from, found.index));
     from = token.lastIndex;
     if (found[1] !== undefined) {
-      if (/^-?>|--!>/.test(found[1])) return null;
+      if (/^-?>|--!>/.test(found[1])) return stop(found.index);
       // The fingerprint is set aside only here, standing as a comment of its
       // own, as if it were not there: the words on either side meet, as a
       // reader sees them. Written inside a tag (into a link's address, say),
@@ -671,9 +724,9 @@ function substanceOf(html: string): {
       continue;
     }
     const tag = CANONICAL_TAG.exec(found[0]);
-    if (tag === null) return null;
+    if (tag === null) return stop(found.index);
     const name = asciiLower(tag[2] ?? "");
-    if (UNREAD_ELEMENTS.has(name)) return null;
+    if (UNREAD_ELEMENTS.has(name)) return stop(found.index);
     // The words of a <style> or <title> are not markup: they run to its own
     // end tag, where reading goes on. They count with its tag: a <style>'s
     // rules as written, a <title>'s words decoded, as a parser reads each.
@@ -684,7 +737,7 @@ function substanceOf(html: string): {
     if (end !== undefined) {
       end.lastIndex = from;
       const close = end.exec(html);
-      if (close === null) return null;
+      if (close === null) return stop(found.index);
       const inside = html.slice(from, close.index);
       rules.push(tidy(name === "style" ? inside : decodeEntities(inside)));
       from = close.index;
@@ -711,6 +764,21 @@ function substanceOf(html: string): {
   }
   words.push(collapse(`${run}${decodeEntities(html.slice(from))}`));
   return { words, tags };
+}
+
+/**
+ * The line (from 1) of the first thing in an email's HTML that a mail program
+ * could read in more than one way, or null when there is none (substanceOf).
+ * The manager checks an email the owner wrote with it before saving: the
+ * read-back from Mailchimp could not be compared with such an email unless
+ * Mailchimp returned every character as sent.
+ */
+export function unreadableLine(html: string): number | null {
+  let at = 0;
+  const read = substanceOf(html, (index) => {
+    at = index;
+  });
+  return read === null ? html.slice(0, at).split("\n").length : null;
 }
 
 /**
@@ -743,8 +811,9 @@ function mergeTagsOf(html: string): readonly string[] {
 
 /**
  * True when Mailchimp's stored HTML is the rendered email this run would
- * send: exactly what was sent (line endings aside), or, once any
- * fingerprint comment standing on its own is set aside (substanceOf: one
+ * send: exactly what was sent (line endings aside), or, once Mailchimp's own
+ * editing marks (withoutEditMarks) and any
+ * fingerprint comment standing on its own are set aside (substanceOf: one
  * inside a tag stays part of it), the same words, tags (every attribute
  * included), <style> rules, <title> words and comments, each in its place,
  * with the same merge tags in the same order (mergeTagsOf), so a copy
@@ -757,14 +826,15 @@ function contentCurrent(
   html: string,
 ): boolean {
   if (typeof stored !== "string") return false;
-  const normalised = stored.replace(/\r\n?/g, "\n");
+  const normalised = withoutEditMarks(stored.replace(/\r\n?/g, "\n"));
   if (normalised === campaignHtml(html)) return true;
+  const wanted = withoutEditMarks(html);
   const kept = substanceOf(normalised);
-  const sent = substanceOf(html);
+  const sent = substanceOf(wanted);
   return (
     kept !== null &&
     sent !== null &&
-    sameList(mergeTagsOf(normalised), mergeTagsOf(html)) &&
+    sameList(mergeTagsOf(normalised), mergeTagsOf(wanted)) &&
     sameList(kept.words, sent.words) &&
     sameList(kept.tags, sent.tags)
   );
@@ -2228,8 +2298,9 @@ function renderedCampaign(
   definition: CampaignDefinition,
   now: Date,
   steps: Steps,
+  ownEmails: OwnEmails | undefined,
 ): { emails: readonly RenderedEmail[]; campaign: ResolvedCampaign } | null {
-  const rendered = renderEmails(event, settings, now);
+  const rendered = renderEmails(event, settings, now, ownEmails);
   if (!rendered.ok) {
     for (const problem of rendered.problems) {
       steps.problem(`the emails cannot be made: ${problem}`);
@@ -2286,6 +2357,7 @@ type DraftAction =
       readonly kind: "live";
       readonly expected: Expectation;
       readonly campaign: CampaignInfo;
+      readonly wrongPeople: boolean;
       readonly current: boolean;
     };
 
@@ -2305,9 +2377,17 @@ export async function prepare(
     const definition = checkedDefinition(event, steps);
     if (!definition) return "refused";
     const now = deps.now ? deps.now() : new Date();
-    const ready = renderedCampaign(event, settings, definition, now, steps);
+    const ready = renderedCampaign(
+      event,
+      settings,
+      definition,
+      now,
+      steps,
+      deps.ownEmails,
+    );
     if (!ready) return "refused";
     const { campaign } = ready;
+    const planned = plannedTimes(campaign, customTimes(deps, definition).at);
     const layout = layoutFor(definition);
     const expected = expectationsFor(definition, layout, ready.emails);
     const withOffer = campaign.offer !== null && definition.offerWordsReady;
@@ -2388,13 +2468,15 @@ export async function prepare(
         );
       } else if (LIVE_STATUSES.has(copy.status)) {
         const segmentId = setup.segmentIds.get(item.segment.key) ?? null;
+        const peopleOk = recipientsCurrent(copy, segmentId, audienceId);
         actions.push({
           kind: "live",
           expected: item,
           campaign: copy,
+          wrongPeople: copy.status === "schedule" && !peopleOk,
           current:
             settingsCurrent(copy, item) &&
-            recipientsCurrent(copy, segmentId, audienceId) &&
+            peopleOk &&
             contentCurrent(contents.get(copy.id), item.html),
         });
       } else {
@@ -2484,10 +2566,18 @@ export async function prepare(
         steps.info(
           `${label(item.id)}: "${item.title}" is ${statusWords(action.campaign, definition)} in Mailchimp, so it is left untouched`,
         );
-        if (!action.current) {
+        if (action.wrongPeople) {
+          steps.problem(wrongPeopleLine(item, action.campaign, definition));
+        } else if (!action.current) {
+          const advice = olderWordsAdvice(
+            item.id,
+            action.campaign,
+            planned.get(item.id) ?? null,
+            now,
+          );
           steps.warn(
             action.campaign.status === "schedule"
-              ? `${label(item.id)}: it carries older words or settings: to change it, unschedule it, prepare again, then schedule`
+              ? `${label(item.id)}: it carries older words or settings: ${advice.inTime ? "to change it, " : ""}${advice.text}`
               : `${label(item.id)}: it went out with older words or settings; nothing can change it now`,
           );
         }
@@ -2642,6 +2732,81 @@ function goingOutNow(copy: CampaignInfo, now: Date): boolean {
 }
 
 /**
+ * Whether an email Mailchimp sends at `sendAt` can still be given new words
+ * first. Taken back any later, its time could pass before it is scheduled
+ * again, and then nobody would get it: older words are better than none. Two
+ * emails have longer: one whose time was moved, until the new one
+ * (`plannedAt`), and 05, which past its time still goes, a little later.
+ */
+export function changeInTime(
+  id: CampaignEmailId,
+  sendAt: Date | null,
+  plannedAt: Date | null,
+  now: Date,
+): boolean {
+  return (
+    id === "05" ||
+    [sendAt, plannedAt].some(
+      (at) => at !== null && at.getTime() - now.getTime() >= CHANGE_LEAD_MS,
+    )
+  );
+}
+
+/** True when a planned time can't be met any more: scheduling takes a while. */
+function missed(plannedAt: Date, now: Date): boolean {
+  return plannedAt.getTime() <= now.getTime() + SCHEDULE_LEAD_MS;
+}
+
+/**
+ * True when an email's planned time can't be met any more: taken back now, it
+ * would go to nobody until it has a later one. Not 05, which past its time
+ * still goes, a little later.
+ */
+export function timeGone(
+  id: CampaignEmailId,
+  plannedAt: Date | null,
+  now: Date,
+): boolean {
+  return id !== "05" && plannedAt !== null && missed(plannedAt, now);
+}
+
+/**
+ * The line for an email that Mailchimp will send to other people than planned
+ * (another segment, the whole audience, or a segment that is gone). It must
+ * never go out like that, however soon it is due: nobody getting it is better.
+ */
+function wrongPeopleLine(
+  item: Expectation,
+  copy: CampaignInfo,
+  definition: CampaignDefinition,
+): string {
+  return `${label(item.id)}: "${item.title}" is ${statusWords(copy, definition)}, but not for the people it is meant for (the segment "${item.segment.name}"): unschedule it now, even shortly before it goes, then prepare again and schedule`;
+}
+
+/** What to do about a scheduled email whose words or settings are older. */
+function olderWordsAdvice(
+  id: CampaignEmailId,
+  copy: CampaignInfo,
+  plannedAt: Date | null,
+  now: Date,
+): { readonly inTime: boolean; readonly text: string } {
+  const inTime =
+    copy.sendTime === null ||
+    (!goingOutNow(copy, now) &&
+      changeInTime(id, copy.sendTime, plannedAt, now));
+  if (!inTime) {
+    return {
+      inTime,
+      text: "too late to change it in time, so leave it as it is",
+    };
+  }
+  return {
+    inTime,
+    text: `${timeGone(id, plannedAt, now) ? "choose a later time for it in Details and publish, then " : ""}unschedule it, prepare again, then schedule`,
+  };
+}
+
+/**
  * The timeline slot of a campaign Mailchimp holds as scheduled, sending or
  * sent (one going out now counts as sending); null without a send time.
  */
@@ -2664,14 +2829,29 @@ function liveSlot(
 /**
  * True when Mailchimp holds the campaign as scheduled (not going out yet)
  * for another time than its planned one: moving it means unscheduling it,
- * then scheduling again. 05 later than planned is not that: it is how 05
- * goes after a late replay.
+ * then scheduling again. A 05 that goes later because its planned time has
+ * passed is not that: the replay came late.
  */
-function scheduledElsewhere(slot: Slot, plannedAt: Date | null): boolean {
+function scheduledElsewhere(
+  slot: Pick<Slot, "id" | "at" | "source">,
+  plannedAt: Date | null,
+  now: Date,
+): boolean {
   if (slot.source !== "schedule") return false;
   if (!plannedAt) return true;
   if (sameMinute(slot.at, plannedAt)) return false;
-  return !(slot.id === "05" && slot.at > plannedAt);
+  return !(slot.id === "05" && slot.at > plannedAt && missed(plannedAt, now));
+}
+
+/**
+ * How to move a campaign that is scheduled elsewhere. Once its planned time
+ * can't be met any more, taking it back would leave it unsent: it needs a
+ * later time first.
+ */
+function moveAdvice(plannedAt: Date | null, now: Date): string {
+  return plannedAt !== null && missed(plannedAt, now)
+    ? "that time can't be met any more, so to move it choose a later time in Details, publish, unschedule it, then schedule again"
+    : "to move it, unschedule it, then schedule again";
 }
 
 /**
@@ -2706,6 +2886,17 @@ function notAfter05Line(
       : `${head}, and no later time fits before the offer ends (${when(ends, definition)}), so it will not go out`;
   }
   return `${head}: choose a later time for ${id} in Details, publish, then schedule again`;
+}
+
+/**
+ * The warning for a 05 that goes out once the offer has ended (a very late
+ * replay), or null: people still get the replay they were promised, but the
+ * email's words about the offer are out of date by then.
+ */
+function endedOfferLine(at05: Date, campaign: ResolvedCampaign): string | null {
+  const ends = campaign.offer ? campaign.offer.endsAt : null;
+  if (!ends || at05.getTime() < ends.getTime()) return null;
+  return `${label("05")}: it goes out after the offer ended (${when(ends, campaign.definition)}), so its words about the offer are out of date: to leave them out, unschedule it, clear the offer end in Details (and take the offer out of your own HTML), publish, prepare again, then schedule`;
 }
 
 /**
@@ -2854,7 +3045,7 @@ function slotFindings(
     slots.find((slot) => slot.id === id),
   ).filter((slot): slot is Slot => slot !== undefined);
   const elsewhere = (slot: Slot) =>
-    scheduledElsewhere(slot, planned.get(slot.id) ?? null);
+    scheduledElsewhere(slot, planned.get(slot.id) ?? null, now);
   let before: Slot | null = null;
   for (const after of ordered) {
     if (before !== null && after.at.getTime() <= before.at.getTime()) {
@@ -2902,7 +3093,10 @@ function slotFindings(
  * unscheduled, at its planned time (the owner's own time for 02, 05, 06 or
  * 07 when set; an unreadable one refuses the run): refused unless each is in
  * Mailchimp with the current words, and the tags and segments pass prepare's
- * checks (each once, of the right kind, with its rule unchanged). 05 waits
+ * checks (each once, of the right kind, with its rule unchanged). One that
+ * goes out too soon to be given the current words is only reported: the
+ * others must still go out (changeInTime). One scheduled to go to other people
+ * always refuses the run (wrongPeopleLine). 05 waits
  * for the replay link and 06 and
  * 07 for 05; an email whose time has passed (or is less than 5 minutes away)
  * is reported and left unscheduled (02, 06 and 07 with the hint to choose a
@@ -2927,7 +3121,14 @@ export async function schedule(
     const { steps, client, audienceId } = context;
     const definition = checkedDefinition(event, steps);
     if (!definition) return "refused";
-    const ready = renderedCampaign(event, settings, definition, now, steps);
+    const ready = renderedCampaign(
+      event,
+      settings,
+      definition,
+      now,
+      steps,
+      deps.ownEmails,
+    );
     if (!ready) return "refused";
     const { campaign } = ready;
     const custom = customTimes(deps, definition);
@@ -3009,9 +3210,12 @@ export async function schedule(
       }
       const copy = copies[0];
       const segmentId = segmentIds.get(item.segment.key) ?? null;
-      const settingsOk =
-        settingsCurrent(copy, item) &&
-        recipientsCurrent(copy, segmentId, audienceId);
+      const peopleOk = recipientsCurrent(copy, segmentId, audienceId);
+      const settingsOk = settingsCurrent(copy, item) && peopleOk;
+      if (copy.status === "schedule" && !peopleOk) {
+        problems.push(wrongPeopleLine(item, copy, definition));
+        continue;
+      }
       if (copy.status === "save") {
         if (!settingsOk || !contentCurrent(contents.get(copy.id), item.html)) {
           problems.push(
@@ -3021,10 +3225,14 @@ export async function schedule(
         }
       } else if (copy.status === "schedule") {
         if (!settingsOk || !contentCurrent(contents.get(copy.id), item.html)) {
-          problems.push(
-            `${label(id)}: "${title}" is ${statusWords(copy, definition)} with older words or settings: unschedule it, prepare again, then schedule`,
-          );
-          continue;
+          const plannedAt = planned.get(id) ?? null;
+          const advice = olderWordsAdvice(id, copy, plannedAt, now);
+          const line = `${label(id)}: "${title}" is ${statusWords(copy, definition)} with older words or settings: ${advice.text}`;
+          if (advice.inTime) {
+            problems.push(line);
+            continue;
+          }
+          steps.warn(line);
         }
       } else if (!LIVE_STATUSES.has(copy.status)) {
         problems.push(
@@ -3067,7 +3275,7 @@ export async function schedule(
           ? "; to send it, choose a later time for email 02 (on the day before the session) in Details, publish, then schedule again"
           : "";
       }
-      // 05 never gets here: it goes at the next quarter hour instead.
+      // 05 never gets here: it goes a little later instead.
       return OFFER_EMAIL_IDS.has(id) &&
         campaign.offer !== null &&
         lead < campaign.offer.endsAt.getTime()
@@ -3097,8 +3305,8 @@ export async function schedule(
         }
         slots.push(live);
         const sendTime = live.at;
-        if (scheduledElsewhere(live, plannedAt)) {
-          const line = `${label(id)}: already scheduled for ${fmt(sendTime)}, not the planned ${plannedAt ? fmt(plannedAt) : "time"}: left as it is; to move it, unschedule it, then schedule again`;
+        if (scheduledElsewhere(live, plannedAt, now)) {
+          const line = `${label(id)}: already scheduled for ${fmt(sendTime)}, not the planned ${plannedAt ? fmt(plannedAt) : "time"}: left as it is; ${moveAdvice(plannedAt, now)}`;
           elsewhere.push(line);
           lines.push(() => steps.warn(line));
           continue;
@@ -3126,7 +3334,7 @@ export async function schedule(
       if (id === "05" && campaign.replayUrl === null) {
         lines.push(() =>
           steps.info(
-            `${label(id)}: held until the replay link is saved (planned for ${fmt(plannedAt)})`,
+            `${label(id)}: held until the replay link is saved (planned for ${fmt(plannedAt)}): when the recording is ready, save its link in Details, publish, then schedule the emails again`,
           ),
         );
         continue;
@@ -3168,6 +3376,8 @@ export async function schedule(
             `${label(id)}: its planned time (${fmt(plannedAt)}) has passed, so it goes at ${fmt(lateAt)}, as the replay came late`,
           ),
         );
+        const ended = endedOfferLine(lateAt, campaign);
+        if (ended) lines.push(() => steps.warn(ended));
       }
       const slot: Slot = { id, at, source: "new", campaignId: copy.id };
       slots.push(slot);
@@ -3372,10 +3582,12 @@ export async function unschedule(
  * status's checks: the schedule's order and window rules (slotFindings)
  * over the planned emails Mailchimp holds as scheduled, sending or sent, so
  * a 06 or 07 left scheduled without 05, an email that would go before an
- * earlier one, or 05 scheduled without the replay link shows up. For the
- * rest, the plan: a 06 or 07 draft whose planned time is not after 05's
- * would not be scheduled, so it is named with what to do (notAfter05Line,
- * the schedule's own words).
+ * earlier one, or 05 scheduled without the replay link shows up. So does one
+ * still scheduled for another time than planned: a publish that moves an
+ * email's time never reaches Mailchimp by itself. For the rest, the plan: a
+ * 06 or 07 draft whose planned time is not after 05's would not be scheduled,
+ * so it is named with what to do (notAfter05Line, the schedule's own words). Every other draft says what it waits for
+ * (draftLine): a draft never goes out by itself.
  */
 function timelineSteps(
   steps: Steps,
@@ -3406,17 +3618,34 @@ function timelineSteps(
     if (finding.level === "problem") steps.problem(line);
     else steps.warn(line);
   }
-  const slot05 = slots.find((slot) => slot.id === "05");
-  if (!slot05) return;
+  for (const slot of slots) {
+    const plannedAt = planned.get(slot.id) ?? null;
+    if (!plannedAt || !scheduledElsewhere(slot, plannedAt, now)) continue;
+    steps.warn(
+      `${label(slot.id)}: scheduled for ${when(slot.at, definition)}, not the planned ${when(plannedAt, definition)}: ${moveAdvice(plannedAt, now)}`,
+    );
+  }
+  const slot05 = slots.find((slot) => slot.id === "05") ?? null;
   const planned05 = planned.get("05") ?? null;
-  for (const id of ["06", "07"] as const) {
+  const ended =
+    slot05 && slot05.source === "schedule"
+      ? endedOfferLine(slot05.at, campaign)
+      : null;
+  if (ended) steps.warn(ended);
+  for (const id of CAMPAIGN_EMAIL_IDS) {
     const copies = found.get(id) ?? [];
     const plannedAt = planned.get(id) ?? null;
     if (
-      expected.has(id) &&
-      plannedAt !== null &&
-      copies.length === 1 &&
-      copies[0].status === "save" &&
+      !expected.has(id) ||
+      plannedAt === null ||
+      copies.length !== 1 ||
+      copies[0].status !== "save"
+    ) {
+      continue;
+    }
+    if (
+      slot05 &&
+      OFFER_EMAIL_IDS.has(id) &&
       plannedAt.getTime() <= slot05.at.getTime()
     ) {
       steps.warn(
@@ -3429,8 +3658,52 @@ function timelineSteps(
           now,
         ),
       );
+      continue;
     }
+    const line = draftLine(id, plannedAt, campaign, slot05 !== null, now);
+    if (line.waits) steps.info(line.text);
+    else steps.warn(line.text);
   }
+}
+
+/**
+ * What a planned email that is still a draft waits for, or what to do now
+ * that nothing holds it: nothing else would say that it never goes out.
+ */
+function draftLine(
+  id: CampaignEmailId,
+  plannedAt: Date,
+  campaign: ResolvedCampaign,
+  live05: boolean,
+  now: Date,
+): { readonly waits: boolean; readonly text: string } {
+  const time = when(plannedAt, campaign.definition);
+  const late = plannedAt.getTime() <= now.getTime() + SCHEDULE_LEAD_MS;
+  if (id === "05" && campaign.replayUrl === null) {
+    return {
+      waits: !late,
+      text: `${label(id)}: ${late ? "its planned time has passed, and it still waits" : "it waits"} for the replay link (planned for ${time}): save the link in Details, publish, then schedule the emails again`,
+    };
+  }
+  if (OFFER_EMAIL_IDS.has(id) && !live05) {
+    return {
+      waits: true,
+      text: `${label(id)}: it waits for 05 to be scheduled (planned for ${time})`,
+    };
+  }
+  if (!late) {
+    return {
+      waits: false,
+      text: `${label(id)}: not scheduled, so it would not go out: schedule the emails (planned for ${time})`,
+    };
+  }
+  return {
+    waits: false,
+    text:
+      id === "05"
+        ? `${label(id)}: its planned time (${time}) has passed: schedule the emails now, and it goes at the first quarter hour at least 15 minutes later`
+        : `${label(id)}: not scheduled, and its time (${time}) has passed or is less than 5 minutes away, so it will not go out`,
+  };
 }
 
 /** What Mailchimp holds for one email (status's rows). */
@@ -3440,6 +3713,7 @@ type MailchimpState = {
   readonly copies: number;
   readonly campaignId: string | null;
   readonly upToDate: boolean | null;
+  readonly wrongPeople: boolean;
 };
 
 /**
@@ -3466,7 +3740,7 @@ export async function status(
   let emails: readonly RenderedEmail[] = [];
   let campaign: ResolvedCampaign | null = null;
   if (layout && definition.approved) {
-    const rendered = renderEmails(event, settings, now);
+    const rendered = renderEmails(event, settings, now, deps?.ownEmails);
     if (rendered.ok) {
       emails = rendered.emails;
       const config = readCampaignConfig(settings, definition);
@@ -3541,22 +3815,28 @@ export async function status(
         const copy = copies[0] ?? null;
         const item = expected.get(id) ?? null;
         let upToDate: boolean | null = null;
+        let wrongPeople = false;
         if (copy && item) {
           const stored = contents.get(copy.id);
           const segmentId = setup.segmentIds.get(item.segment.key) ?? null;
+          const peopleOk = recipientsCurrent(copy, segmentId, audienceId);
+          wrongPeople = copy.status === "schedule" && !peopleOk;
           upToDate =
             stored === null || stored === undefined
               ? null
               : settingsCurrent(copy, item) &&
-                recipientsCurrent(copy, segmentId, audienceId) &&
+                peopleOk &&
                 contentCurrent(stored, item.html);
         }
+        const goingOut = copy !== null && goingOutNow(copy, now);
         rows.set(id, {
-          status: copy ? copy.status : "missing",
+          status:
+            copy === null ? "missing" : goingOut ? "sending" : copy.status,
           sendAt: copy ? copy.sendTime : null,
           copies: copies.length,
           campaignId: copy ? copy.id : null,
           upToDate,
+          wrongPeople,
         });
         if (copies.length > 1) {
           steps.problem(
@@ -3564,7 +3844,13 @@ export async function status(
           );
         }
         const inPlan = expected.has(id);
-        if (
+        if (campaign === null) {
+          // The emails can't be made (said above), so there is no plan to
+          // compare with: only what Mailchimp holds.
+          if (copy) {
+            steps.info(`${label(id)}: ${statusWords(copy, definition)}`);
+          }
+        } else if (
           !inPlan &&
           copy &&
           (copy.status === "schedule" || copy.status === "sending")
@@ -3574,12 +3860,17 @@ export async function status(
           );
         } else if (inPlan && !copy) {
           steps.info(`${label(id)}: not in Mailchimp yet: prepare creates it`);
-        } else if (inPlan && copy) {
-          if (upToDate === false) {
+        } else if (inPlan && item && copy) {
+          if (wrongPeople) {
+            steps.problem(wrongPeopleLine(item, copy, definition));
+          } else if (upToDate === false) {
+            const plannedAt = planned.get(id) ?? null;
             steps.warn(
               copy.status === "save"
                 ? `${label(id)}: the draft does not carry the current words or settings: prepare again`
-                : `${label(id)}: ${statusWords(copy, definition)} with older words or settings`,
+                : copy.status === "schedule" && !goingOut
+                  ? `${label(id)}: ${statusWords(copy, definition)} with older words or settings: ${olderWordsAdvice(id, copy, plannedAt, now).text}`
+                  : `${label(id)}: ${statusWords(copy, definition)} with older words or settings; nothing can change it now`,
             );
           } else if (upToDate === null && copies.length === 1) {
             steps.warn(
@@ -3610,6 +3901,7 @@ export async function status(
     const state = stateOf(id);
     const isPlanned =
       campaign !== null && (!OFFER_EMAIL_IDS.has(id) || withOffer);
+    const plannedAt = isPlanned ? (planned.get(id) ?? null) : null;
     let heldFor: MailchimpEmailRow["heldFor"] = null;
     if (isPlanned && !live(id)) {
       if (id === "05" && !replaySet) heldFor = "replay";
@@ -3623,13 +3915,23 @@ export async function status(
       audience: OFFER_EMAIL_IDS.has(id) ? "non-buyers" : "registered",
       segmentName: OFFER_EMAIL_IDS.has(id) ? names.nonBuyers : names.registered,
       planned: isPlanned,
-      plannedAt: isPlanned ? (planned.get(id) ?? null) : null,
+      plannedAt,
       heldFor,
       status: state ? state.status : "unknown",
       sendAt: state ? state.sendAt : null,
       copies: state ? state.copies : null,
       campaignId: state ? state.campaignId : null,
       upToDate: state ? state.upToDate : null,
+      elsewhere:
+        plannedAt !== null &&
+        state?.status === "schedule" &&
+        state.sendAt !== null &&
+        scheduledElsewhere(
+          { id, at: state.sendAt, source: "schedule" },
+          plannedAt,
+          now,
+        ),
+      wrongPeople: state?.status === "schedule" && state.wrongPeople,
     };
   });
   const answer: MailchimpStatus = {
