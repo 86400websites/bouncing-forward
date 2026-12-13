@@ -1,17 +1,22 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmdirSync,
   rmSync,
+  symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { compileFunction } from "node:vm";
 import ts from "typescript";
 import {
@@ -27,9 +32,10 @@ import {
 import { ownEmailHtml } from "./own-email-fixture.mjs";
 
 // scripts/copy-webinar-system.mjs: the webinar system's copy for another
-// website. Three invented websites get a copy in memory: one whose clock
-// never changes, one with summer time, and one with summer time west of
-// Greenwich that keeps its code outside src/. Each copy must be whole (every
+// website. Four invented websites get a copy in memory: one whose clock
+// never changes, one with summer time, one with summer time west of Greenwich
+// that keeps its code outside src/, and one in India whose own values look
+// like Bouncing Forward's. Each copy must be whole (every
 // import is in it), hold nothing of Bouncing Forward's, keep its own clock,
 // and send people to its own pages only. Then the command line runs against
 // made-up website folders in the system's temporary folder.
@@ -72,6 +78,23 @@ const NEW_YORK = {
   secondTimeZone: "Europe/London",
   secondTimeZoneLabel: "UK",
 };
+// Bouncing Forward's two time zones the other way round, and words the tool
+// replaces elsewhere: each value must stay as this website wrote it.
+const INDIA = {
+  ...EXAMPLE,
+  name: "BF Academy",
+  address: "https://www.premium-coaching.example",
+  otherHosts: ["premium-coaching.example"],
+  replyTo: "hello@premium-coaching.example",
+  offerPage: "/premium-course",
+  offerName: "Premium Course",
+  buyerTag: "premium-buyer",
+  host: "Asha Example",
+  timeZone: "Asia/Kolkata",
+  timeZoneLabel: "IST",
+  secondTimeZone: "Africa/Johannesburg",
+  secondTimeZoneLabel: "SAST",
+};
 
 const COPIES = [
   {
@@ -88,6 +111,11 @@ const COPIES = [
     site: NEW_YORK,
     base: "",
     offsets: { winter: "-05:00", summer: "-04:00" },
+  },
+  {
+    site: INDIA,
+    base: "src/",
+    offsets: { winter: "+05:30", summer: "+05:30" },
   },
 ].map((copy) => ({ ...copy, files: filesFor(copy.site, copy) }));
 
@@ -157,6 +185,7 @@ test("the settings file: the example is right, and a wrong value is named in pla
   assert.deepEqual(siteProblems(EXAMPLE), []);
   assert.deepEqual(siteProblems(LONDON), []);
   assert.deepEqual(siteProblems(NEW_YORK), []);
+  assert.deepEqual(siteProblems(INDIA), []);
 
   const wrong = {
     name: "O'Neill",
@@ -188,6 +217,17 @@ test("the settings file: the example is right, and a wrong value is named in pla
   for (const own of ["webinar", "webinar-buyers"]) {
     assert.equal(siteProblems({ ...EXAMPLE, buyerTag: own }).length, 1, own);
   }
+  // The copied emails would refuse these two, so the tool says it first.
+  for (const [key, value] of [
+    ["address", "https://quiet-hour.vercel.app"],
+    ["offerPage", "/join"],
+    ["offerPage", "/membership/join"],
+  ]) {
+    const problems = siteProblems({ ...EXAMPLE, [key]: value });
+    assert.equal(problems.length, 1, value);
+    assert.ok(problems[0].startsWith(`"${key}" `), problems[0]);
+  }
+  assert.deepEqual(siteProblems({ ...EXAMPLE, offerPage: "/join-us" }), []);
   const missing = { ...EXAMPLE };
   delete missing.replyTo;
   assert.match(siteProblems(missing)[0], /^"replyTo" must be/);
@@ -262,7 +302,8 @@ for (const copy of COPIES) {
 
   test(`${site.name}: every time is its own time zone's, in winter and in summer`, () => {
     const load = loaderFor(copy);
-    const { zoneOffset } = load("webinar-campaign/zone-offset");
+    const { WEBINAR_ZONE, zoneOffset } = load("webinar-campaign/zone-offset");
+    assert.equal(WEBINAR_ZONE, site.timeZone);
     const { sastInstant } = load("webinar-campaign/manager");
     const { toSettings } = load("webinar-campaign/manager-model");
     for (const [season, date] of [
@@ -290,6 +331,10 @@ for (const copy of COPIES) {
     const now = new Date("2026-12-20T09:00:00Z");
     // The file alone can't show a page: only publishing in the manager does.
     assert.equal(EVENT.approved, false);
+    assert.equal(EVENT.page.eyebrow, `Free live webinar · ${site.name}`);
+    assert.equal(EVENT.page.host, site.host);
+    assert.equal(EVENT.offer.cta, `See the ${site.offerName} →`);
+    assert.equal(EVENT.offer.href, site.offerPage);
     const draft = firstWebinar(load, {
       offerEndsDate: "2027-01-26",
       offerEndsTime: "20:00",
@@ -629,6 +674,31 @@ test("the command line looks first, copies once, and never overwrites by itself"
   assert.equal(update.code, 0);
   assert.match(update.said, /^Done: 1 files added, 1 replaced/);
   assert.equal(readFileSync(page, "utf8"), original);
+
+  // Before an update, every file it would replace is named.
+  const paths = [...filesFor(EXAMPLE).keys()];
+  for (const path of paths) writeFileSync(join(folder, path), "older");
+  for (const argv of [["--check"], []]) {
+    const lines = command("--to", folder, ...argv).said.split("\n");
+    for (const path of paths) assert.ok(lines.includes(`  ${path}`), path);
+  }
+});
+
+test("the command line also answers through a linked folder", (t) => {
+  const folder = mkdtempSync(join(tmpdir(), "copy-webinar-link-"));
+  const link = join(folder, "clone");
+  symlinkSync(fileURLToPath(ROOT), link, "junction");
+  // The link leads to this repository, so nothing here is removed recursively.
+  t.after(() => {
+    unlinkSync(link);
+    rmdirSync(folder);
+  });
+  const said = execFileSync(
+    process.execPath,
+    [join(link, "scripts", "copy-webinar-system.mjs"), "--example"],
+    { encoding: "utf8" },
+  );
+  assert.deepEqual(JSON.parse(said), EXAMPLE);
 });
 
 test("the command line says what a website still needs", (t) => {

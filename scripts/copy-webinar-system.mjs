@@ -37,6 +37,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -194,13 +195,15 @@ export function siteProblems(site) {
         return (
           url.protocol === "https:" &&
           url.origin === value &&
-          HOST.test(url.hostname)
+          HOST.test(url.hostname) &&
+          // The emails refuse it: there it is a Preview's address.
+          !url.hostname.endsWith(".vercel.app")
         );
       } catch {
         return false;
       }
     },
-    "the live address, like https://www.example.com (no slash at the end)",
+    "the live address at a domain of the website's own, like https://www.example.com (no slash at the end, and not a vercel.app address)",
   );
   if (
     !Array.isArray(site.otherHosts) ||
@@ -228,8 +231,10 @@ export function siteProblems(site) {
   );
   text(
     "offerPage",
-    (value) => /^\/[a-z0-9][a-z0-9/-]*$/.test(value),
-    "a page of the website, like /course",
+    // In an email, a page called "join" counts as the joining link.
+    (value) =>
+      /^\/[a-z0-9][a-z0-9/-]*$/.test(value) && !/\/join(?:\/|$)/.test(value),
+    "a page of the website, like /course (not /join, which the emails keep for the joining link)",
   );
   text(
     "buyerTag",
@@ -278,13 +283,18 @@ function slugOf(site) {
 
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/** Stands on both sides of a value that is the website's own already. */
+const OWN = "\u0001";
+
 /** A name after "the": "The Harbour Guide" becomes "Harbour Guide" there. */
 const bare = (name) => name.replace(/^the\s+/i, "");
 
 /**
  * Every one of Bouncing Forward's values in one pass, longest first, so a
- * value put in place is never read again as one to replace. In an email's
- * HTML, "&" is written as HTML wants it.
+ * value put in place is never read again as one to replace. A value between
+ * two OWN marks only loses its marks: a website in India keeps its own time
+ * zone, though that one is Bouncing Forward's second. In an email's HTML, "&"
+ * is written as HTML wants it.
  */
 function rebrander(site) {
   const live = new URL(site.address).hostname;
@@ -322,6 +332,7 @@ function rebrander(site) {
   ]);
   const pattern = new RegExp(
     [
+      `${OWN}[^${OWN}]*${OWN}`,
       ...[...literal.keys()]
         .sort((a, b) => b.length - a.length)
         .map(escapeRegExp),
@@ -333,6 +344,7 @@ function rebrander(site) {
   );
   return (text, { html = false } = {}) =>
     text.replace(pattern, (found) => {
+      if (found.startsWith(OWN)) return found.slice(1, -1);
       const value = literal.get(found) ?? words.get(found);
       return html ? value.replaceAll("&", "&amp;") : value;
     });
@@ -359,7 +371,8 @@ function part(path, text, start, end) {
   return text.slice(from, to);
 }
 
-const quoted = (value) => JSON.stringify(value);
+/** One of the website's own values as code, which rebrander() leaves alone. */
+const quoted = (value) => `${OWN}${JSON.stringify(value)}${OWN}`;
 
 /**
  * The words a first webinar starts from: plainly unfinished, and not
@@ -932,13 +945,13 @@ export function run(argv, say = console.log) {
     say(
       `${files.size} files: ${missing.length} to add, ${different.length} in the way or older, ${same} already the same. Nothing was written.`,
     );
-    if (different.length > 0) say(list(different));
+    if (different.length > 0) say(list(different, Infinity));
     sayNeeds();
     return 0;
   }
   if (different.length > 0 && !options.update) {
     say(
-      `Nothing was written: these files exist and say something else.\n${list(different)}\nIf they are an earlier copy of the webinar system, save your work in git and run this again with --update.`,
+      `Nothing was written: these files exist and say something else.\n${list(different, Infinity)}\nIf they are an earlier copy of the webinar system, save your work in git and run this again with --update.`,
     );
     return 1;
   }
@@ -965,9 +978,20 @@ export function run(argv, say = console.log) {
   return 0;
 }
 
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
-) {
-  process.exitCode = run(process.argv.slice(2));
+/** Also when the path typed leads here through a linked folder. */
+function invokedDirectly() {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  if (import.meta.url === pathToFileURL(entry).href) return true;
+  try {
+    const self = realpathSync(fileURLToPath(import.meta.url));
+    const target = realpathSync(entry);
+    return process.platform === "win32"
+      ? self.toLowerCase() === target.toLowerCase()
+      : self === target;
+  } catch {
+    return false;
+  }
 }
+
+if (invokedDirectly()) process.exitCode = run(process.argv.slice(2));

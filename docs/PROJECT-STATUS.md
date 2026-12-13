@@ -50,11 +50,11 @@ _Last updated: 13 December 2026 (W4, the owner's own webinar emails and the simp
 - **For the webinar of 20 January the owner does this in the manager** (runbook
   22.4 and 22.12): empty the closing line, which repeats the newsletter sentence;
   add the seven emails and their subject lines; set the code `BF-Webinar` and the
-  offer's end (26 January 2027, 01:59 SAST); save, preview, publish; replace email
-  01 in the webinar's one Mailchimp flow; prepare and schedule (unschedule first
-  whatever is already scheduled); register once with a new address. After the
-  webinar: the replay link, publish, prepare, and **schedule again**, or 05 to 07
-  never go out.
+  offer's end (26 January 2027, 01:59 SAST); save and preview; replace email 01 in
+  the webinar's one Mailchimp flow, which stays on; publish; register once with a
+  new address; prepare and schedule (unschedule first whatever is already
+  scheduled). After the webinar: the replay link, publish, prepare, and **schedule
+  again**, or 05 to 07 never go out.
 - **Still waiting on the owner:** the manager's new words
   (`docs/content/page-copy/webinar-manager.md`), the changed lines WB-003 and
   WB-004 and the new lines WB-033…WB-037

@@ -75,22 +75,22 @@ put the system there. Your main website then only links to it.
 
 Write these down. You paste them into the message in part B.
 
-| Detail           | What it is                                                                                                                                                                                                              | Example                                               |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| Name             | The website's name: in page titles, in the emails, and as their sender                                                                                                                                                  | Quiet Hour                                            |
-| Tagline          | The short line at the top of every standard email                                                                                                                                                                       | One hour for what matters.                            |
-| Live address     | Exactly as the browser shows it once the page has opened, with or without `www`                                                                                                                                         | `https://www.quiet-hour.example`                      |
-| Other addresses  | Every other address the website answers at, Vercel's own one too                                                                                                                                                        | `quiet-hour.example`, `quiet-hour.vercel.app`         |
-| Sender           | The address the emails come from, at a domain of your own (not Gmail or Outlook). Replies go there as well, so you must be able to open its mailbox                                                                     | `hello@quiet-hour.example`                            |
-| Logo             | Upload it in Mailchimp (Content studio), open the menu beside **View Details** and copy its URL. The emails show it 216 pixels wide, so use a picture of at least 432                                                   | `https://mcusercontent.com/…/logo.png`                |
-| Email colours    | Optional, five codes: dark (headings, buttons), accent (the line at the top), link, soft background, soft border. Dark, and links, must be easy to read on white. Left out, the emails keep Bouncing Forward's blues    | `#1f2933`, `#d97706`, `#b45309`, `#fffbeb`, `#fde68a` |
-| Offer page       | The page the offer button opens. It must be on this website: if you sell somewhere else, make a page here that forwards to it. No offer? Name any page, such as `/about`: people only see it when you set an offer end  | `/course`                                             |
-| Offer name       | What you sell there. No offer? The name of that page, such as About us                                                                                                                                                  | Evening Course                                        |
-| Buyer tag        | The Mailchimp tag that buyers get, so that they don't receive emails 06 and 07. Small letters, digits and dashes; it can't start with "webinar". No offer? Write `customer`                                             | `customer`                                            |
-| Host             | Who usually hosts. You can change it for each webinar                                                                                                                                                                   | Jane Example                                          |
-| Time zone        | The zone you plan in and people read: its full name, and the short name people see                                                                                                                                      | `Asia/Qatar`, "Doha time"                             |
-| Second time zone | Shown beside the first one in your private pages only, to help you. The zone you live in is a good choice                                                                                                               | `Asia/Kolkata`, "India time"                          |
-| Newsletter       | Yes or no. With yes, the form says "You’ll also receive our occasional newsletter. Unsubscribe anytime.", and you send it to them too (D3). With no, it says "We’ll email you about this webinar. Unsubscribe anytime." | yes                                                   |
+| Detail           | What it is                                                                                                                                                                                                                                                                               | Example                                               |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| Name             | The website's name: in page titles, in the emails, and as their sender                                                                                                                                                                                                                   | Quiet Hour                                            |
+| Tagline          | The short line at the top of every standard email                                                                                                                                                                                                                                        | One hour for what matters.                            |
+| Live address     | Exactly as the browser shows it once the page has opened, with or without `www`. It must be at a domain of your own: the emails refuse a `vercel.app` address                                                                                                                            | `https://www.quiet-hour.example`                      |
+| Other addresses  | Every other address the website answers at, Vercel's own one too                                                                                                                                                                                                                         | `quiet-hour.example`, `quiet-hour.vercel.app`         |
+| Sender           | The address the emails come from, at a domain of your own (not Gmail or Outlook). Replies go there as well, so you must be able to open its mailbox                                                                                                                                      | `hello@quiet-hour.example`                            |
+| Logo             | Upload it in Mailchimp (Content studio), open the menu beside **View Details** and copy its URL. The emails show it 216 pixels wide, so use a picture of at least 432                                                                                                                    | `https://mcusercontent.com/…/logo.png`                |
+| Email colours    | Optional, five codes: dark (headings, buttons), accent (the line at the top), link, soft background, soft border. Dark, and links, must be easy to read on white. Left out, the emails keep Bouncing Forward's blues                                                                     | `#1f2933`, `#d97706`, `#b45309`, `#fffbeb`, `#fde68a` |
+| Offer page       | The page the offer button opens. It must be on this website: if you sell somewhere else, make a page here that forwards to it. Any name but `/join`, which the emails keep for the joining link. No offer? Name any page, such as `/about`: people only see it when you set an offer end | `/course`                                             |
+| Offer name       | What you sell there. No offer? The name of that page, such as About us                                                                                                                                                                                                                   | Evening Course                                        |
+| Buyer tag        | The Mailchimp tag that buyers get, so that they don't receive emails 06 and 07. Small letters, digits and dashes; it can't start with "webinar". No offer? Write `customer`                                                                                                              | `customer`                                            |
+| Host             | Who usually hosts. You can change it for each webinar                                                                                                                                                                                                                                    | Jane Example                                          |
+| Time zone        | The zone you plan in and people read: its full name, and the short name people see                                                                                                                                                                                                       | `Asia/Qatar`, "Doha time"                             |
+| Second time zone | Shown beside the first one in your private pages only, to help you. The zone you live in is a good choice                                                                                                                                                                                | `Asia/Kolkata`, "India time"                          |
+| Newsletter       | Yes or no. With yes, the form says "You’ll also receive our occasional newsletter. Unsubscribe anytime.", and you send it to them too (D3). With no, it says "We’ll email you about this webinar. Unsubscribe anytime."                                                                  | yes                                                   |
 
 ## B. Copy the code (Claude Code)
 
@@ -477,28 +477,29 @@ skip what this part says about them.
    F). **Save draft**, then **Preview the saved draft**: read the page and every email, on
    your phone too.
 4. Section 5, the Email 01 box: follow its five steps in Mailchimp, until the flow is on.
-5. Section 4: tick, **Publish**, and read the answer. Section 5: **Prepare the emails** →
-   **Schedule the emails** → **Check Mailchimp**. 02, 03 and 04 say "Scheduled for …"; 05,
-   06 and 07 are drafts for now. Do this before 16:50. Too late? First give 02 its own time
-   in section 2, later that evening.
+5. Section 4: tick, **Publish**, and read the answer.
 6. Register at `/conversation` with two addresses of your own, both without the buyer tag.
    Email 01 must arrive at each, once, within a few minutes. Open its links, but not
    **Unsubscribe**: that address would get no more emails. (Clicked it? Use another address.)
-7. With an offer: in Mailchimp, give the second address the tag
+7. Section 5, now that the emails have someone to go to: **Prepare the emails** →
+   **Schedule the emails** → **Check Mailchimp**. 02, 03 and 04 say "Scheduled for …"; 05,
+   06 and 07 are drafts for now. Do this before 16:50. Too late? First give 02 its own time
+   in section 2, later that evening, then save and publish again.
+8. With an offer: in Mailchimp, give the second address the tag
    `webinar-<date of the webinar>-no-offer`, such as `webinar-2027-03-10-no-offer`. It
    stands for someone who already bought.
 
 **Wednesday**
 
-8. The emails arrive at their times. At 17:00 the joining link opens Zoom. Record half a
+9. The emails arrive at their times. At 17:00 the joining link opens Zoom. Record half a
    minute, and end the meeting.
-9. Upload the recording to YouTube as **Unlisted**. In section 2, paste its link in **Replay
-   link** → **Save draft** → **Publish** → **Prepare the emails** → **Schedule the
-   emails**. Do this before 18:20.
-10. Email 05 arrives at both addresses, and its button opens the replay page with the offer.
+10. Upload the recording to YouTube as **Unlisted**. In section 2, paste its link in **Replay
+    link** → **Save draft** → **Publish** → **Prepare the emails** → **Schedule the
+    emails**. Do this before 18:20.
+11. Email 05 arrives at both addresses, and its button opens the replay page with the offer.
     06 and 07 arrive only at the first address.
-11. From 19:15 (two hours after the planned end), the joining link opens the replay page.
-12. `/report` shows your visits and two registrations.
+12. From 19:15 (two hours after the planned end), the joining link opens the replay page.
+13. `/report` shows your visits and two registrations.
 
 **Afterwards:** section 1 → **Switch the page off** until your first real webinar, and turn
 the trial's flow off in Mailchimp. When you start the next webinar, clear the trial's
