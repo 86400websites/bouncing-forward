@@ -8,14 +8,21 @@ same evening, everything else in this file ("approve all"): the offer words
 find this offer here until …" line, and the shared strings for every webinar.
 Two strings added on 2 December 2026 (W3) are **PROPOSED**, awaiting the
 owner's approval: `errors.changed` and `api.changed`, the answer to a form left
-open while the webinar's date or time changed.
+open while the webinar's date or time changed. **Changed on 12 December 2026
+(W4), on the owner's instruction:** the form asks for a first name and an email
+address only, and carries one sentence, `seat.newsletter`, in the owner's own
+words. The last name, the country, the line under the form heading, the details
+line (`seat.purpose`) and the recording notice (`seat.recording`) are gone.
+`landing.getHeading` and `landing.coverHeading` are this webinar's approved
+headings, kept for a webinar whose own heading is left empty.
 
 **How this file works.** It has two parts:
 
 1. **This webinar** — the words that change for every webinar (headline, host,
    what people get, what it covers, the offer). They mirror
-   `src/lib/webinar-campaign/event.ts` one for one. The `/webinar` project skill
-   rewrites both together for each new webinar.
+   `src/lib/webinar-campaign/event.ts` one for one; an optional word left empty
+   there is not listed here. The `/webinar` project skill rewrites both together
+   for each new webinar.
 2. **Strings for every webinar** — form labels, messages, confirmations, the
    closed and replay pages, the calendar entry and the API answers. They mirror
    `src/lib/webinar-campaign/copy.ts` one for one.
@@ -23,9 +30,9 @@ open while the webinar's date or time changed.
 A string changes here first, then in the code; the unit tests fail if the two
 ever differ. Words in braces are filled in by the site: `{date}` (“Friday 4
 December 2026”), `{time}` (“08:00”), `{zone}` (“SAST”), `{minutes}`, `{name}`
-and `{email}` (what the visitor typed), `{headline}`, `{host}` (the host’s name
-from event.ts) and `{joinUrl}` (the BF joining link, never the Zoom address).
-The seven emails are written in Mailchimp from `docs/content/webinar-emails/`,
+and `{email}` (what the visitor typed), `{headline}` and `{joinUrl}` (the BF
+joining link, never the Zoom address). The seven emails come from
+`docs/content/webinar-emails/`, or from the HTML added in the Webinar Manager,
 not from this file.
 
 ## This webinar
@@ -77,10 +84,6 @@ Event ID `webinar-2026-12-04` · 1 session(s) · 60 minutes · meeting mode `joi
 ### page.formHeading
 
 > Save your free seat
-
-### page.formHelper
-
-> It takes 20 seconds. We’ll email your joining link straight away.
 
 ### page.submit
 
@@ -140,27 +143,23 @@ Event ID `webinar-2026-12-04` · 1 session(s) · 60 minutes · meeting mode `joi
 
 > Save my free seat
 
+#### landing.getHeading
+
+> What you’ll get
+
+#### landing.coverHeading
+
+> What we’ll cover
+
 ### seat
 
 #### seat.firstName
 
 > First name
 
-#### seat.lastName
-
-> Last name (optional)
-
 #### seat.email
 
 > Email address
-
-#### seat.country
-
-> Country (optional)
-
-#### seat.countryNone
-
-> Choose your country
 
 #### seat.session
 
@@ -174,10 +173,6 @@ Event ID `webinar-2026-12-04` · 1 session(s) · 60 minutes · meeting mode `joi
 
 > Enter your first name.
 
-#### seat.hintLastName
-
-> Check your last name, or leave it blank.
-
 #### seat.hintEmail
 
 > Enter an email address like name@example.com.
@@ -186,13 +181,9 @@ Event ID `webinar-2026-12-04` · 1 session(s) · 60 minutes · meeting mode `joi
 
 > Choose a session.
 
-#### seat.purpose
+#### seat.newsletter
 
-> We’ll use your details to send your joining link, reminders, the replay and up to three emails about an offer for attendees. Every email lets you unsubscribe.
-
-#### seat.recording
-
-> The session is recorded for the replay. Questions are typed in the chat and {host} reads them out, so only {host} appears in the replay.
+> You’ll also receive our occasional newsletter. Unsubscribe anytime.
 
 #### seat.sending
 

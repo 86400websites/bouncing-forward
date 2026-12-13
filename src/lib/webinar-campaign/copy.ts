@@ -6,9 +6,10 @@
  * copy file's "This webinar" section.
  *
  * STATUS: APPROVED by the owner on 1 December 2026 ("approve all"), with
- * the privacy wording fixes (seat.purpose, seat.confirmedSent) and the
- * recording notice (seat.recording) approved on 2 December 2026. Change
- * wording in the copy file first (with the owner's approval), then here.
+ * seat.confirmedSent approved on 2 December 2026 and the form cut down to one
+ * sentence (seat.newsletter, the owner's own words) on 12 December 2026.
+ * Change wording in the copy file first (with the owner's approval), then
+ * here.
  *
  * Placeholders in braces ({name}, {email}, {date}, …) are filled with fill().
  * Browser-safe: the client form imports this module.
@@ -24,23 +25,20 @@ export const COPY = {
     sessionLine: "{date} · {time} {zone}",
     facts: "{minutes} minutes · Live on Zoom · Free",
     jumpToForm: "Save my free seat",
+    // Used only when a list has points but its own heading is left empty.
+    getHeading: "What you’ll get",
+    coverHeading: "What we’ll cover",
   },
   seat: {
     firstName: "First name",
-    lastName: "Last name (optional)",
     email: "Email address",
-    country: "Country (optional)",
-    countryNone: "Choose your country",
     session: "Choose your session",
     sessionOption: "{date} · {time} {zone}",
     hintFirstName: "Enter your first name.",
-    hintLastName: "Check your last name, or leave it blank.",
     hintEmail: "Enter an email address like name@example.com.",
     hintSession: "Choose a session.",
-    purpose:
-      "We’ll use your details to send your joining link, reminders, the replay and up to three emails about an offer for attendees. Every email lets you unsubscribe.",
-    recording:
-      "The session is recorded for the replay. Questions are typed in the chat and {host} reads them out, so only {host} appears in the replay.",
+    newsletter:
+      "You’ll also receive our occasional newsletter. Unsubscribe anytime.",
     sending: "One moment…",
     confirmedEyebrow: "Your seat is saved.",
     confirmedHeading: "Thank you, {name}. See you on {date}.",

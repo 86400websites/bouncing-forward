@@ -33,7 +33,7 @@ import {
  * file: the server page passes each action to them as a prop.
  */
 
-/** Largest number of fields read from one form (the draft has about 40). */
+/** Largest number of fields read from one form (the draft has about 55). */
 const MAX_FIELDS = 200;
 
 function deps(): ManagerDeps {

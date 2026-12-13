@@ -7,7 +7,6 @@ import {
   FIRST_NAME,
   INVALID_EMAIL,
   LANDING_PATH,
-  LAST_NAME,
   LIMITER_SETTINGS,
   SEAT_FORM_ANCHOR,
   SIGNUP_SETTINGS,
@@ -63,7 +62,7 @@ test(
       {
         type: "note",
         description:
-          "SHARED audience: the run's one live sign-up (identity signup:webinar, recorded for cleanup before the request), desktop only; the 390 px half runs in its own context and its request is aborted in the browser. A repeat sign-up and the FNAME / LNAME / COUNTRY rules are proven with the fake provider (unit \"WB-004 …\"); a second confirmation is rendered from a stubbed answer (no second live write). The email's arrival is WB-016 (manual).",
+          "SHARED audience: the run's one live sign-up (identity signup:webinar, recorded for cleanup before the request), desktop only; the 390 px half runs in its own context and its request is aborted in the browser. The form asks for a first name and an email only (W4, owner's instruction of 12 December 2026); a repeat sign-up and the FNAME rule are proven with the fake provider (unit \"WB-004 …\"); a second confirmation is rendered from a stubbed answer (no second live write). The email's arrival is WB-016 (manual).",
       },
       {
         type: "note",
@@ -90,14 +89,10 @@ test(
     await page.goto(LANDING_PATH);
     const form = seatForm(page);
     const firstName = field(form, "seat.firstName");
-    const lastName = field(form, "seat.lastName");
     const emailInput = field(form, "seat.email");
     const submit = submitButton(form);
     await expect(submit).toHaveText(copy("page.submit"));
     await firstName.focus();
-    await page.keyboard.press("Tab");
-    await expect(lastName).toBeFocused();
-    await page.keyboard.type(LAST_NAME);
     await page.keyboard.press("Tab");
     await expect(emailInput).toBeFocused();
     await page.keyboard.type(INVALID_EMAIL);
@@ -114,8 +109,6 @@ test(
     await expect(await describedMessage(page, emailInput)).toHaveText(
       copy("seat.hintEmail"),
     );
-    await expect(lastName).not.toHaveAttribute("aria-invalid", "true");
-    await expect(lastName).toHaveValue(LAST_NAME);
     await expect(emailInput).toHaveValue(INVALID_EMAIL);
     expect(posts.length, "an invalid form must not be sent").toBe(0);
 
@@ -124,7 +117,6 @@ test(
     await emailInput.focus();
     await page.keyboard.press("ControlOrMeta+A");
     await page.keyboard.type(email);
-    await page.keyboard.press("Tab");
     await page.keyboard.press("Tab");
     await expect(submit, "the button is reached by keyboard").toBeFocused();
     const hold = await holdSignups(page);
@@ -156,7 +148,6 @@ test(
       ).toBeVisible();
       await expect(submit).toHaveText(copy("page.submit"));
       await expect(firstName).toHaveValue(FIRST_NAME);
-      await expect(lastName).toHaveValue(LAST_NAME);
       await expect(confirmationHeading(page, FIRST_NAME)).toHaveCount(0);
     } else {
       if (status === 503) {
@@ -218,11 +209,7 @@ test(
     await clearSignupRoutes(page);
     const stub = await stubSignupAnswer(page, { emailable: true });
     await page.goto(LANDING_PATH);
-    await fillSeatForm(seatForm(page), {
-      firstName: FIRST_NAME,
-      lastName: LAST_NAME,
-      email,
-    });
+    await fillSeatForm(seatForm(page), { firstName: FIRST_NAME, email });
     await submitButton(seatForm(page)).click();
     const repeat = confirmationSection(page, FIRST_NAME);
     await expect(repeat).toBeVisible();
@@ -331,11 +318,7 @@ test(
     const capture = await captureSignupBody(page);
     await page.goto(LANDING_PATH);
     const form = seatForm(page);
-    await fillSeatForm(form, {
-      firstName: FIRST_NAME,
-      lastName: LAST_NAME,
-      email,
-    });
+    await fillSeatForm(form, { firstName: FIRST_NAME, email });
     await form
       .getByRole("button", { name: copy("page.submit"), exact: true })
       .click();
@@ -346,7 +329,8 @@ test(
     expect(sent, "the form's request was not captured").not.toBeNull();
     // W2 adds one optional field, `source` (the report's attribution key),
     // sent only when the tab has one; W3 adds `webinar`, the webinar the
-    // form shows (its id and exact start — never a tag).
+    // form shows (its id and exact start — never a tag). W4's form has no
+    // last name and no country.
     expect(
       Object.keys(sent ?? {})
         .filter((key) => key !== "source")
@@ -354,11 +338,9 @@ test(
       "the form sends only its own fields — never a tag, list or status",
     ).toEqual([
       "bf_trap",
-      "country",
       "email",
       "first_name",
       "intent",
-      "last_name",
       "session",
       "webinar",
     ]);

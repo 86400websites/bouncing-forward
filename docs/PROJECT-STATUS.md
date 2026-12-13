@@ -1,6 +1,52 @@
 # Bouncing Forward — Project Status
 
-_Last updated: 3 December 2026 (W1, W2 and W3 approved by Codex in round 5 and merged: #56 and #58 merged, #60 merged after this commit; 003 and 004 applied to PROD and verified read-only; the owner's end-to-end test on the live site the same evening)._
+_Last updated: 13 December 2026 (W4, the owner's own webinar emails and the simple form: built and checked locally, not merged; it waits for the independent review. W1, W2 and W3 are merged and live since 3 December)._
+
+## W4 — own webinar emails and the simple form — built, not merged (12–13 Dec)
+
+- **What the owner asked for** (in chat, 12 Dec), to run the live webinar of
+  Wednesday 20 January 2027 with it:
+  - add each email's HTML in the Webinar Manager, for every webinar anew, with
+    one line at each email about the links it must have;
+  - the page's other details ("what you'll learn", "what we'll cover" and so
+    on) optional;
+  - the form down to first name and email, with one sentence under them:
+    "You’ll also receive our occasional newsletter. Unsubscribe anytime.";
+  - the promo code `BF-Webinar`;
+  - everything reviewed and tested, and then a full instruction for copying the
+    whole system to the owner's other websites (a pull request of its own,
+    after this one).
+- **The owner's decisions of 13 Dec:** `/privacy` stays as it is, and W4 changes
+  nothing about the newsletter but the sentence under the form: no tag, no
+  segment, no broad-send rule. People who register get the webinar's emails
+  only (G2, 1 December) until the owner sets the newsletter up.
+- **What that changes in earlier decisions:**
+  - G3 (privacy): the two notices under the form (what the details are used
+    for, and the recording) are gone on the owner's instruction. The standard
+    email 01 still carries the recording notice.
+  - The optional last name went with the country ("remove everything else from
+    the form"). The sign-up address still accepts both, for pages opened
+    before the release.
+- **Waiting on the owner** (doesn't hold up the merge): the manager's new words
+  (`docs/content/page-copy/webinar-manager.md`), the changed lines WB-003 and
+  WB-004 and the new lines WB-033…WB-037
+  (`docs/test-reports/2026-12-12-w4-feature-lines-proposed.md`).
+- **Seen on the live site on 12 Dec** (public pages and row counts only): the
+  owner runs manager mode, and the 20 January webinar is already published and
+  takes registrations on the version before W4. W4 reads it as it is: a
+  rehearsal of that upgrade is in `docs/test-reports/2026-12-13-w4-candidate.md`.
+- **After the first publish with W4, never put the earlier version back** while
+  that webinar is live: its joining link would answer with an error
+  (`docs/WEBINAR-CAMPAIGN.md` §15).
+- **Still unverified:** whether Mailchimp keeps an email's HTML exactly as sent.
+  If it does not, the manager says so and refuses to schedule (fails closed).
+- **Found, not caused by W4:** five page checks of the browser suite expect
+  older content than `main` has (PG-002, PG-003, PG-010, PG-011 and PG-018;
+  `docs/test-reports/2026-12-13-w4-candidate.md` says what each one expects).
+  They are not part of a pull request's automatic checks. They need a small
+  sprint of their own, or the approved lines need updating.
+- Not recorded anywhere: whether the owner's end-to-end test planned for the
+  evening of 3 December (next section) took place.
 
 ## W1, W2 and W3 — approved and merged (3 Dec)
 

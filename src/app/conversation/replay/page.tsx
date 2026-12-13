@@ -59,10 +59,12 @@ function renderReplay(context: CampaignContext) {
     <section className="bg-muted">
       <div className="mx-auto max-w-3xl px-5 py-14 sm:px-6 sm:py-16 lg:px-8 lg:py-20">
         <SlideUp>
-          <p className="bg-card text-brand-accent-text ring-border inline-flex rounded-full px-3 py-1 text-xs font-bold tracking-[0.08em] uppercase ring-1">
-            {view.eyebrow}
-          </p>
-          <h1 className="mt-4 text-4xl leading-tight font-extrabold sm:text-5xl">
+          {view.eyebrow ? (
+            <p className="bg-card text-brand-accent-text ring-border inline-flex rounded-full px-3 py-1 text-xs font-bold tracking-[0.08em] uppercase ring-1">
+              {view.eyebrow}
+            </p>
+          ) : null}
+          <h1 className="mt-4 text-4xl leading-tight font-extrabold first:mt-0 sm:text-5xl">
             {ready ? COPY.replay.readyHeading : COPY.replay.pendingHeading}
           </h1>
           <p className="mt-5 text-lg leading-relaxed font-semibold">

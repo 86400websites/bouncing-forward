@@ -18,6 +18,9 @@ import type { ResolvedCampaign } from "./config";
  * the handler to compare with the current session. A body without it gives
  * a submission without `webinar`.
  *
+ * W4: the form no longer asks for a last name or a country. Both keys are
+ * still accepted, for a page opened before W4.
+ *
  * Pure. Its only value import is attribution.ts (the source keys), itself
  * pure, browser-safe and import-free; the others are type-only. So the
  * client form imports the constants and isValidEmail()/isValidName() to run
@@ -47,8 +50,9 @@ export type SeatSubmission = {
   intent: "seat";
   email: string;
   firstName: string;
-  /** Optional on the form; null when left empty. */
+  /** Asked by a page opened before W4; null when left empty or not sent. */
   lastName: string | null;
+  /** The same. */
   country: string | null;
   sessionId: string;
   /**

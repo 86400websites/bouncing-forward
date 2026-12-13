@@ -61,6 +61,7 @@ export type SessionView = {
   readonly binding: string;
 };
 
+/** The headline block; the eyebrow, subheadline and host line may be "". */
 export type HeroView = {
   readonly eyebrow: string;
   readonly headline: string;
@@ -86,16 +87,11 @@ export type SeatFormView = {
    */
   readonly campaignId: string;
   readonly heading: string;
-  readonly helper: string;
   readonly submit: string;
-  /** The recording notice under the form, with the host's name filled in. */
-  readonly recording: string;
   /** The sessions still open, in start order; never empty while open. */
   readonly sessions: readonly SessionView[];
   /** Several sessions in the campaign: the visitor picks one. */
   readonly chooseSession: boolean;
-  /** Options for the optional country field. */
-  readonly countries: readonly string[];
   /** "registration": the confirmation names Zoom's registration step. */
   readonly meetingMode: MeetingMode;
 };
@@ -106,9 +102,14 @@ export type LandingView =
   | {
       readonly kind: "open";
       readonly hero: HeroView;
-      readonly get: ListView;
-      readonly cover: ListView;
-      readonly closing: { readonly heading: string; readonly body: string };
+      /** null: this webinar has no points for it, so the section is left out. */
+      readonly get: ListView | null;
+      readonly cover: ListView | null;
+      /** Either word may be ""; null when both are: the section is left out. */
+      readonly closing: {
+        readonly heading: string;
+        readonly body: string;
+      } | null;
       readonly seat: SeatFormView;
     }
   | {
@@ -201,11 +202,26 @@ function heroView(campaign: ResolvedCampaign, event: WebinarEvent): HeroView {
 }
 
 /**
+ * One list section, or null when it has no points (a heading on its own is
+ * never shown). Points without a heading get the standard one.
+ */
+function listView(
+  heading: string,
+  items: readonly string[],
+  standardHeading: string,
+): ListView | null {
+  return items.length > 0
+    ? { heading: heading || standardHeading, items }
+    : null;
+}
+
+/**
  * The landing page: dormant (404), unavailable (invalid config), open
- * (before the last session's exact start: the event, what people get, what
- * it covers, and the seat form listing only sessions not yet started) or
- * closed (from that instant: the joining link while the last session runs,
- * then the replay line).
+ * (before the last session's exact start: the event, the seat form listing
+ * only sessions not yet started, and the sections this webinar has words
+ * for: what people get, what it covers, the closing call) or closed (from
+ * that instant: the joining link while the last session runs, then the
+ * replay line).
  */
 export function buildLandingView(
   config: CampaignConfig,
@@ -238,24 +254,29 @@ export function buildLandingView(
   return {
     kind: "open",
     hero,
-    get: { heading: event.page.getHeading, items: event.page.get },
-    cover: { heading: event.page.coverHeading, items: event.page.cover },
-    closing: {
-      heading: event.page.closingHeading,
-      body: event.page.closingBody,
-    },
+    get: listView(
+      event.page.getHeading,
+      event.page.get,
+      COPY.landing.getHeading,
+    ),
+    cover: listView(
+      event.page.coverHeading,
+      event.page.cover,
+      COPY.landing.coverHeading,
+    ),
+    closing:
+      event.page.closingHeading || event.page.closingBody
+        ? { heading: event.page.closingHeading, body: event.page.closingBody }
+        : null,
     seat: {
       elementId: SEAT_FORM_ID,
       campaignId: definition.id,
       heading: event.page.formHeading,
-      helper: event.page.formHelper,
       submit: event.page.submit,
-      recording: fill(COPY.seat.recording, { host: event.page.host }),
       sessions: campaign.sessions
         .map((session) => sessionView(campaign, session, now, siteUrl))
         .filter((session) => session.open),
       chooseSession: campaign.sessions.length > 1,
-      countries: definition.countries,
       meetingMode: definition.meetingMode,
     },
   };
@@ -336,7 +357,8 @@ export function landingMetadata(
         headline: config.campaign.definition.title,
       }),
     },
-    description: event.page.subheadline,
+    // No subheadline: the site's own description (layout.tsx) stands.
+    ...(event.page.subheadline ? { description: event.page.subheadline } : {}),
     robots: noIndex(),
   };
 }

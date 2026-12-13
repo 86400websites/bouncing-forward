@@ -131,7 +131,6 @@ export const NO_WRITE_ADDRESS = "launch-gate@example.com";
 /** Fails every server rule: safe to send anywhere. */
 export const INVALID_EMAIL = "launch-gate-not-an-email";
 export const FIRST_NAME = "Launch Gate";
-export const LAST_NAME = "Test";
 
 /** The calendar's UTC form of an instant: YYYYMMDDTHHMMSSZ. */
 export function icsStamp(ms: number): string {
@@ -221,6 +220,15 @@ function approvedCopy(): Map<string, string | string[]> {
   flush();
   copyEntries = entries;
   return entries;
+}
+
+/**
+ * True when this webinar has the word or list. Since W4 only the headline, the
+ * host, the form's heading and its button are needed; the copy file leaves out
+ * any other page word the webinar does not use, and so does the page.
+ */
+export function hasCopy(key: string): boolean {
+  return approvedCopy().has(key);
 }
 
 /** One approved string, e.g. copy("page.headline"). */
@@ -434,8 +442,6 @@ export function seatBody(
     intent: "seat",
     email: INVALID_EMAIL,
     first_name: FIRST_NAME,
-    last_name: "",
-    country: "",
     session: "",
     bf_trap: "",
     ...fields,
@@ -624,13 +630,12 @@ export async function describedMessage(
   return page.locator(`[id="${first}"]`);
 }
 
-/** Fills the seat form (first name, last name, email). */
+/** Fills the seat form (first name, email). */
 export async function fillSeatForm(
   form: Locator,
-  values: { firstName: string; lastName?: string; email: string },
+  values: { firstName: string; email: string },
 ): Promise<void> {
   await field(form, "seat.firstName").fill(values.firstName);
-  await field(form, "seat.lastName").fill(values.lastName ?? "");
   await field(form, "seat.email").fill(values.email);
 }
 

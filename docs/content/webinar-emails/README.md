@@ -53,15 +53,15 @@ templates do not use. The sender is the same for every email: from name
 
 ## The seven emails
 
-| Email                      | Subject                               | Preview                                                                    | Sent                                                                           | To                                                               |
-| -------------------------- | ------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------------- |
-| 01 You’re in               | You’re in — {{DATE}}                  | Your joining link and calendar invite are inside.                          | Immediately when someone saves a seat (Customer Journey)                       | The person who saved the seat (the journey starts on a seat tag) |
-| 02 See you tomorrow        | See you tomorrow at {{TIME}} {{ZONE}} | {{DURATION}} minutes, live with {{HOST}} — your joining link is inside.    | 24 hours before the session starts                                             | Everyone registered                                              |
-| 03 Starting in one hour    | We start in one hour                  | Find a quiet spot and bring a pen — your joining link is inside.           | One hour before the session starts                                             | Everyone registered                                              |
-| 04 We’re live              | We’re live — join now                 | {{HOST}} is live now. Come as you are.                                     | At the session start                                                           | Everyone registered                                              |
-| 05 Replay and offer        | Your replay is ready                  | The full conversation with {{HOST}}, ready when you are.                   | Start date plus one calendar day, 09:00 SAST; held until the replay works      | Everyone registered                                              |
-| 06 Your questions answered | Your questions, answered              | Quick answers about the offer from the webinar.                            | Start date plus four calendar days, 09:00 SAST; only with an offer             | Registered non-buyers                                            |
-| 07 Last day                | One last note from {{HOST}}           | The offer from the webinar is on the replay page until {{OFFER_DEADLINE}}. | The offer’s last day, 09:00 SAST, before the offer expires; only with an offer | Registered non-buyers                                            |
+| Email                      | Subject                               | Preview                                                                    | Sent                                                                      | To                                                               |
+| -------------------------- | ------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| 01 You’re in               | You’re in — {{DATE}}                  | Your joining link and calendar invite are inside.                          | Immediately when someone saves a seat (Customer Journey)                  | The person who saved the seat (the journey starts on a seat tag) |
+| 02 See you tomorrow        | See you tomorrow at {{TIME}} {{ZONE}} | {{DURATION}} minutes, live with {{HOST}} — your joining link is inside.    | 24 hours before the session starts                                        | Everyone registered                                              |
+| 03 Starting in one hour    | We start in one hour                  | Find a quiet spot and bring a pen — your joining link is inside.           | One hour before the session starts                                        | Everyone registered                                              |
+| 04 We’re live              | We’re live — join now                 | {{HOST}} is live now. Come as you are.                                     | At the session start                                                      | Everyone registered                                              |
+| 05 Replay and offer        | Your replay is ready                  | The full conversation with {{HOST}}, ready when you are.                   | Start date plus one calendar day, 09:00 SAST; held until the replay works | Everyone registered                                              |
+| 06 Your questions answered | Your questions, answered              | Quick answers about the offer from the webinar.                            | Start date plus four calendar days, 09:00 SAST; only with an offer        | Registered non-buyers                                            |
+| 07 Last day                | One last note from {{HOST}}           | The offer from the webinar is on the replay page until {{OFFER_DEADLINE}}. | The last 09:00 SAST before the offer expires; only with an offer          | Registered non-buyers                                            |
 
 **Changed and approved on 1 December 2026:** 06’s preview, 07’s subject and
 preview, and lines in 05–07, so that each email stays true when the offer has no
@@ -127,10 +127,11 @@ the image BF’s live launch email already uses.
 A block is kept, without its two marker lines, when its condition holds, and
 removed with everything inside it otherwise.
 
-| Block                                         | Kept when                         | Used in                                           |
-| --------------------------------------------- | --------------------------------- | ------------------------------------------------- |
-| `<!-- IF OFFER -->` … `<!-- END IF OFFER -->` | `BF_WEBINAR_OFFER_ENDS_AT` is set | 05 (the offer section)                            |
-| `<!-- IF CODE -->` … `<!-- END IF CODE -->`   | `BF_WEBINAR_OFFER_CODE` is set    | 05 and 07 (the code line), 06 (the code question) |
+| Block                                                     | Kept when                         | Used in                                           |
+| --------------------------------------------------------- | --------------------------------- | ------------------------------------------------- |
+| `<!-- IF OFFER -->` … `<!-- END IF OFFER -->`             | `BF_WEBINAR_OFFER_ENDS_AT` is set | 05 (the offer section)                            |
+| `<!-- IF CODE -->` … `<!-- END IF CODE -->`               | `BF_WEBINAR_OFFER_CODE` is set    | 05 and 07 (the code line), 06 (the code question) |
+| `<!-- IF SUBHEADLINE -->` … `<!-- END IF SUBHEADLINE -->` | `EVENT.page.subheadline` is set   | 02 (the line under the headline)                  |
 
 06 and 07 are rendered only when there is an offer, so they need no
 `IF OFFER` block.
@@ -142,7 +143,8 @@ removed with everything inside it otherwise.
   the replay page), `IF CODE` (the code and when it stops working), `IF OFFER`
   (the button). A code can only be set together with an offer end date, so the
   code always sits inside an offer section.
-- A block holds whole table rows (`<tr>…</tr>`), so the email stays valid
+- `IF OFFER` and `IF CODE` hold whole table rows (`<tr>…</tr>`), and
+  `IF SUBHEADLINE` one whole paragraph (`<p>…</p>`), so the email stays valid
   whether the block is kept or removed.
 
 ## The offer, with or without a code

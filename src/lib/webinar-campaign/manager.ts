@@ -1,8 +1,20 @@
 import { campaignFor, SETTINGS } from "./campaign";
-import { parseOffsetDateTime, readCampaignConfig, type Env } from "./config";
-import { fill } from "./copy";
-import { renderEmails, type RenderedEmail } from "./email-render";
-import { EVENT } from "./event";
+import {
+  OFFER_CODE_MAX,
+  parseOffsetDateTime,
+  readCampaignConfig,
+  type Env,
+} from "./config";
+import { COPY, fill } from "./copy";
+import {
+  emailLinks,
+  framedEmail,
+  ownEmailProblems,
+  ownSubjectProblems,
+  renderEmails,
+  type RenderedEmail,
+} from "./email-render";
+import { EVENT, type WebinarEvent } from "./event";
 import { clearCampaignCache, isManagerMode } from "./event-source";
 import * as mailchimp from "./mailchimp-manager";
 import { MANAGER_COPY } from "./manager-copy";
@@ -20,6 +32,7 @@ import {
   createEvent,
   listEvents,
   markPrepared,
+  ownEmailsFit,
   publishEvent,
   readEvent,
   readLive,
@@ -27,12 +40,31 @@ import {
   switchOff,
   type ManagerStoreDeps,
 } from "./manager-store";
+import { ownEmailNotes } from "./own-email-help";
+import {
+  normaliseOwnHtml,
+  OWN_EMAIL_IDS,
+  OWN_EMAIL_TEXT,
+  OWN_HTML_MAX_KB,
+  OWN_SUBJECT_MAX,
+  ownEmailField,
+  utf8Bytes,
+  wordList,
+  type OwnEmail,
+  type OwnEmailPart,
+  type OwnEmails,
+} from "./own-emails";
 import { REPORT_COPY } from "./report-copy";
 import { SESSION_COOKIE, verifySession } from "./report-crypto";
 import { readReportAccess, readStoreSettings } from "./report-settings";
 import { MARKER_PATTERN, readCounts, resetPeriod } from "./report-store";
 import { buildReportTable, formatCount } from "./report-view";
-import { formatLocalDate, formatLocalTime } from "./timing";
+import {
+  EMAIL_NAMES,
+  formatLocalDate,
+  formatLocalTime,
+  type EmailId,
+} from "./timing";
 import { buildLandingView, type LandingView } from "./view";
 
 /**
@@ -49,6 +81,11 @@ import { buildLandingView, type LandingView } from "./view";
  * The rules (docs: SPEC-W3 §3f):
  * - Only drafts that pass validateDraft are ever stored, published or used
  *   for Mailchimp (the store re-validates every stored draft it reads).
+ * - An email the owner wrote (own-emails.ts, W4) is saved only when it holds
+ *   what every webinar email must and leads nowhere else (ownEmailFindings).
+ *   It replaces the standard one in the preview, in Mailchimp and in the file
+ *   for email 01. A new webinar starts without any: last time's words and
+ *   dates must never go out again by themselves.
  * - Every draft write names the revision the page showed: a newer save
  *   elsewhere makes it "stale" and nothing is written.
  * - The date names the webinar (`webinar-YYYY-MM-DD`, also the Mailchimp
@@ -57,7 +94,9 @@ import { buildLandingView, type LandingView } from "./view";
  *   then on it is locked too.
  * - Publishing needs the owner's tick and the revision the page showed; it
  *   makes the webinar the live one, and this server instance forgets its
- *   cached campaign at once (other instances within 30 s).
+ *   cached campaign at once (other instances within 30 s). Mailchimp never
+ *   hears of it: the answer names what this publish changed in the emails and
+ *   what to do about it there (afterPublish, W4).
  * - Mailchimp is used only where it is allowed (VERCEL_ENV "production", or
  *   BF_MANAGER_MAILCHIMP "on"). Prepare and schedule work only for the live
  *   webinar, in manager mode, from its published words, with no unpublished
@@ -97,8 +136,6 @@ const MAX_COOKIE_HEADER_LENGTH = 65_536;
 const MAX_SESSION_CANDIDATES = 4;
 /** More values than this for one field are never read. */
 const MAX_VALUES_PER_FIELD = 50;
-/** The promo code's longest form (config.ts OFFER_CODE_PATTERN). */
-const OFFER_CODE_MAX = 30;
 /** The words' limits, from manager-model.ts (the form's counters). */
 const LIMITS = WORD_LIMITS;
 
@@ -137,7 +174,6 @@ const PAGE_TEXT_KEYS = [
   "getHeading",
   "coverHeading",
   "formHeading",
-  "formHelper",
   "submit",
   "closingHeading",
   "closingBody",
@@ -152,6 +188,19 @@ export function pageWordField(key: string): string {
 export function offerWordField(key: string): string {
   return `words.offer.${key}`;
 }
+
+/** The one line about links that each own email's box carries. */
+const LINK_NOTES: Readonly<Record<EmailId, string>> = {
+  "01": MANAGER_COPY.emails.linksJoinCalendar,
+  "02": MANAGER_COPY.emails.linksJoinCalendar,
+  "03": MANAGER_COPY.emails.linksJoin,
+  "04": MANAGER_COPY.emails.linksJoin,
+  "05": MANAGER_COPY.emails.linksReplayOffer,
+  "06": MANAGER_COPY.emails.linksOfferReplay,
+  "07": MANAGER_COPY.emails.linksOfferReplay,
+};
+/** These go out only while an offer is set (timing.ts emailPlan). */
+const OFFER_EMAILS: ReadonlySet<EmailId> = new Set(["06", "07"]);
 
 // ── Deps, mode and permissions ────────────────────────────────────────────
 
@@ -366,6 +415,30 @@ function revisionIn(fields: FormFields): number | null {
 }
 
 /**
+ * The emails the owner wrote, as the form holds them: normalised, and an
+ * empty one left out. A form without their boxes (a page opened before this
+ * version of the site) keeps the saved ones.
+ */
+function ownEmailsFromFields(
+  fields: FormFields,
+  base: ManagerDraft,
+): OwnEmails {
+  const emails: Partial<Record<EmailId, OwnEmail>> = {};
+  for (const id of OWN_EMAIL_IDS) {
+    const read = (part: OwnEmailPart): string => {
+      const name = ownEmailField(id, part);
+      return present(fields, name)
+        ? one(fields, name)
+        : (base.emails?.[id]?.[part] ?? "");
+    };
+    const subject = read("subject").trim();
+    const html = normaliseOwnHtml(read("html"));
+    if (subject !== "" || html !== "") emails[id] = { subject, html };
+  }
+  return emails;
+}
+
+/**
  * The draft the form describes, before validation (validateDraft trims,
  * reads the length's digits and leaves empty list inputs out, numbering
  * list items as the form showed them). The date always comes from the
@@ -375,7 +448,7 @@ function draftFromFields(
   fields: FormFields,
   base: ManagerDraft,
   timeLocked: boolean,
-): unknown {
+): Readonly<Record<string, unknown>> & { readonly emails: OwnEmails } {
   const page: Record<string, unknown> = {};
   for (const key of PAGE_TEXT_KEYS) page[key] = one(fields, pageWordField(key));
   for (const key of PAGE_LIST_KEYS) {
@@ -400,6 +473,7 @@ function draftFromFields(
     email06At: one(fields, FIELD.email06At),
     email07At: one(fields, FIELD.email07At),
     words: { page, offer },
+    emails: ownEmailsFromFields(fields, base),
   };
 }
 
@@ -473,7 +547,8 @@ function seatTagOf(draft: ManagerDraft): string {
   return definition.sessions[0]?.seatTag ?? eventIdOf(draft);
 }
 
-function managerHref(eventId: string): string {
+/** The manager's page on one webinar. */
+export function managerHref(eventId: string): string {
   return `${MANAGER_PATH}?event=${eventId}`;
 }
 
@@ -500,19 +575,26 @@ export type ListItemModel = {
 export type InputKind =
   "text" | "textarea" | "url" | "time" | "number" | "date" | "datetime";
 
+export type TextFieldModel = {
+  readonly kind: InputKind;
+  readonly name: string;
+  readonly id: string;
+  readonly label: string;
+  readonly hint: string | null;
+  readonly value: string;
+  /** A character limit, shown with a counter; null for none. */
+  readonly max: number | null;
+  /** Show the IST equivalent of this SAST time under it. */
+  readonly ist: boolean;
+  /**
+   * Show this SAST time, with the date in the box before it, in GMT: the
+   * owner's emails give the offer's end in GMT.
+   */
+  readonly gmt: boolean;
+};
+
 export type FieldModel =
-  | {
-      readonly kind: InputKind;
-      readonly name: string;
-      readonly id: string;
-      readonly label: string;
-      readonly hint: string | null;
-      readonly value: string;
-      /** A character limit, shown with a counter; null for none. */
-      readonly max: number | null;
-      /** Show the IST equivalent of this SAST time under it. */
-      readonly ist: boolean;
-    }
+  | TextFieldModel
   | {
       readonly kind: "list";
       readonly name: string;
@@ -534,16 +616,41 @@ export type FieldGroupModel = {
   readonly fields: readonly FieldModel[];
 };
 
+/** The boxes for one of the seven emails (W4). */
+export type OwnEmailModel = {
+  readonly id: string;
+  /** "Email 01: You’re in". */
+  readonly title: string;
+  /** Which links the email must have, in one line. */
+  readonly links: string;
+  /** What else the owner must do before it goes out, or null. */
+  readonly note: string | null;
+  readonly subject: TextFieldModel;
+  readonly html: TextFieldModel;
+};
+
+export type OwnEmailsModel = {
+  readonly id: string;
+  readonly heading: string;
+  readonly intro: string;
+  /** The most one email's HTML may hold, in KB (1,000 bytes). */
+  readonly maxKb: number;
+  readonly emails: readonly OwnEmailModel[];
+};
+
 export type DraftFormModel = {
   readonly eventId: string;
   readonly revision: number;
   readonly intro: string;
+  /** "2026-12-04", for the start time in other zones. */
+  readonly date: string;
   /** "Friday 4 December 2026": shown, never edited. */
   readonly dateText: string;
   /** Set while the start time is locked (the words to show instead of the field). */
   readonly timeLocked: string | null;
   readonly details: readonly FieldModel[];
   readonly words: readonly FieldGroupModel[];
+  readonly emails: OwnEmailsModel;
 };
 
 export type PublishModel = {
@@ -553,6 +660,8 @@ export type PublishModel = {
   readonly stateText: string;
   /** A warning when another webinar is live and publishing replaces it. */
   readonly replaces: string | null;
+  /** What has to be ready before this webinar goes live, or null. */
+  readonly reminder: string | null;
   readonly previewHref: string;
 };
 
@@ -580,8 +689,17 @@ export type MailchimpModel = {
   readonly rows: readonly EmailRowModel[];
   /** Problems building the emails from the published words. */
   readonly problems: readonly string[];
-  /** The campaign emails (02 … 07) the published webinar plans. */
-  readonly campaignIds: readonly string[];
+  /**
+   * What can be unscheduled: always all six campaign emails once there is a
+   * published webinar, because 06 and 07 can still be scheduled in Mailchimp
+   * after the offer they belong to was taken away.
+   */
+  readonly unschedule: readonly {
+    readonly id: string;
+    readonly label: string;
+  }[];
+  /** When the published words were published ("" for never). */
+  readonly publishedAt: string;
 };
 
 export type Email01Model =
@@ -709,8 +827,9 @@ function textField(
     hint?: string | null;
     max?: number | null;
     ist?: boolean;
+    gmt?: boolean;
   } = {},
-): FieldModel {
+): TextFieldModel {
   return {
     kind: options.kind ?? "text",
     name,
@@ -720,6 +839,7 @@ function textField(
     value,
     max: options.max ?? null,
     ist: options.ist ?? false,
+    gmt: options.gmt ?? false,
   };
 }
 
@@ -746,7 +866,71 @@ function listField(
   };
 }
 
-function draftFormModel(row: Row): DraftFormModel {
+/**
+ * The boxes for the seven emails: what the owner wrote (empty: the standard
+ * email), the standard subject in each subject's hint, and the one line about
+ * links, filled with the site's own addresses.
+ */
+function ownEmailsModel(
+  deps: ManagerDeps,
+  draft: ManagerDraft,
+  now: Date,
+): OwnEmailsModel {
+  const e = MANAGER_COPY.emails;
+  const event = toWebinarEvent(draft);
+  const links = emailLinks(event);
+  const standard = renderEmails(event, settingsForDraft(deps.env, draft), now);
+  const subjectOf = (id: EmailId): string | undefined =>
+    standard.ok
+      ? standard.emails.find((email) => email.id === id)?.subject
+      : undefined;
+  return {
+    id: "manager-emails",
+    heading: e.heading,
+    intro: e.intro,
+    maxKb: OWN_HTML_MAX_KB,
+    emails: OWN_EMAIL_IDS.map((id) => {
+      const subject = subjectOf(id);
+      return {
+        id,
+        title: fill(MANAGER_COPY.preview.emailTitle, {
+          id,
+          name: EMAIL_NAMES[id],
+        }),
+        links: fill(LINK_NOTES[id], links),
+        note:
+          id === "01"
+            ? e.byHand
+            : OFFER_EMAILS.has(id) && draft.offerEndsDate === ""
+              ? e.offerOnly
+              : null,
+        subject: textField(
+          ownEmailField(id, "subject"),
+          e.subject,
+          draft.emails?.[id]?.subject ?? "",
+          {
+            hint: subject
+              ? fill(e.subjectHint, { subject })
+              : e.subjectHintPlain,
+            max: OWN_SUBJECT_MAX,
+          },
+        ),
+        html: textField(
+          ownEmailField(id, "html"),
+          e.html,
+          draft.emails?.[id]?.html ?? "",
+          { kind: "textarea", hint: e.htmlHint },
+        ),
+      };
+    }),
+  };
+}
+
+function draftFormModel(
+  deps: ManagerDeps,
+  row: Row,
+  now: Date,
+): DraftFormModel {
   const { draft } = row;
   const d = MANAGER_COPY.details;
   const w = MANAGER_COPY.words;
@@ -757,7 +941,7 @@ function draftFormModel(row: Row): DraftFormModel {
     details.push(
       textField(FIELD.time, d.time, draft.time, {
         kind: "time",
-        hint: d.timeHint,
+        hint: row.published === null ? d.timeHint : d.timeHintPublished,
         ist: true,
       }),
     );
@@ -787,6 +971,7 @@ function draftFormModel(row: Row): DraftFormModel {
     textField(FIELD.offerEndsTime, d.offerEndsTime, draft.offerEndsTime, {
       kind: "time",
       hint: d.offerHint,
+      gmt: true,
     }),
     textField(FIELD.offerCode, d.offerCode, draft.offerCode, {
       hint: d.offerCodeHint,
@@ -815,11 +1000,15 @@ function draftFormModel(row: Row): DraftFormModel {
     key: (typeof PAGE_TEXT_KEYS)[number],
     label: string,
     kind: InputKind = "text",
+    hint: string | null = null,
   ) =>
     textField(pageWordField(key), label, page[key], {
       max: LIMITS.page[key],
       kind,
+      hint,
     });
+  // An empty heading over filled-in points is the standard one (view.ts).
+  const headingHint = (heading: string) => fill(w.headingHint, { heading });
   const offerField = (
     key: (typeof OFFER_KEYS)[number],
     label: string,
@@ -833,6 +1022,7 @@ function draftFormModel(row: Row): DraftFormModel {
     eventId: row.eventId,
     revision: row.revision,
     intro: fill(d.intro, { id: row.eventId }),
+    date: draft.date,
     dateText: start ? formatLocalDate(start, SAST_ZONE) : draft.date,
     timeLocked: locked ? fill(d.timeLocked, { time: draft.time }) : null,
     details,
@@ -847,12 +1037,21 @@ function draftFormModel(row: Row): DraftFormModel {
           pageField("subheadline", w.subheadline, "textarea"),
           pageField("host", w.host),
           pageField("hostLine", w.hostLine),
-          pageField("getHeading", w.getHeading),
+          pageField(
+            "getHeading",
+            w.getHeading,
+            "text",
+            headingHint(COPY.landing.getHeading),
+          ),
           listField("get", w.getList, w.getItem, page.get),
-          pageField("coverHeading", w.coverHeading),
+          pageField(
+            "coverHeading",
+            w.coverHeading,
+            "text",
+            headingHint(COPY.landing.coverHeading),
+          ),
           listField("cover", w.coverList, w.coverItem, page.cover),
           pageField("formHeading", w.formHeading),
-          pageField("formHelper", w.formHelper, "textarea"),
           pageField("submit", w.submit),
           pageField("closingHeading", w.closingHeading),
           pageField("closingBody", w.closingBody, "textarea"),
@@ -869,10 +1068,15 @@ function draftFormModel(row: Row): DraftFormModel {
         ],
       },
     ],
+    emails: ownEmailsModel(deps, draft, now),
   };
 }
 
-function publishModel(row: Row, liveId: string | null): PublishModel {
+function publishModel(
+  row: Row,
+  mode: ManagerMode,
+  liveId: string | null,
+): PublishModel {
   const p = MANAGER_COPY.publish;
   const publishedAt = parseStamp(row.publishedAt);
   let state: PublishModel["state"];
@@ -901,6 +1105,8 @@ function publishModel(row: Row, liveId: string | null): PublishModel {
       liveId !== null && liveId !== row.eventId
         ? fill(p.replacesLive, { live: liveId })
         : null,
+    reminder:
+      mode === "manager" && liveId !== row.eventId ? p.flowReminder : null,
     previewHref: previewHref(row.eventId),
   };
 }
@@ -939,6 +1145,11 @@ function audienceOf(email: RenderedEmail, tag: string): string {
     : m.audienceRegistered;
 }
 
+/** "02 · See you tomorrow". */
+function emailLabel(id: EmailId): string {
+  return `${id} · ${EMAIL_NAMES[id]}`;
+}
+
 function emailRows(
   emails: readonly RenderedEmail[],
   draft: ManagerDraft,
@@ -950,7 +1161,7 @@ function emailRows(
     const at = journey ? null : plannedSend(email, draft);
     return {
       id: email.id,
-      label: `${email.id} · ${email.name}`,
+      label: emailLabel(email.id),
       subject: email.subject,
       audience: audienceOf(email, tag),
       sast: at ? sastLabel(at) : m.straightAway,
@@ -980,7 +1191,8 @@ function mailchimpModel(
       caption,
       rows: [],
       problems: [],
-      campaignIds: [],
+      unschedule: [],
+      publishedAt: "",
     };
   }
   const published = row.published;
@@ -988,6 +1200,7 @@ function mailchimpModel(
     toWebinarEvent(published),
     settingsForDraft(deps.env, published),
     now,
+    published.emails,
   );
   const blocked =
     mode !== "manager"
@@ -1005,11 +1218,11 @@ function mailchimpModel(
     caption,
     rows: rendered.ok ? emailRows(rendered.emails, published) : [],
     problems: rendered.ok ? [] : [...rendered.problems],
-    campaignIds: rendered.ok
-      ? rendered.emails
-          .filter((email) => email.kind === "campaign")
-          .map((email) => email.id)
-      : [],
+    unschedule: mailchimp.CAMPAIGN_EMAIL_IDS.map((id) => ({
+      id,
+      label: emailLabel(id),
+    })),
+    publishedAt: row.publishedAt ?? "",
   };
 }
 
@@ -1019,6 +1232,7 @@ function email01Model(deps: ManagerDeps, row: Row, now: Date): Email01Model {
     toWebinarEvent(draft),
     settingsForDraft(deps.env, draft),
     now,
+    draft.emails,
   );
   if (!rendered.ok)
     return { kind: "problems", problems: [...rendered.problems] };
@@ -1183,8 +1397,8 @@ export async function loadManagerView(
     if (row !== null) {
       working = {
         eventId: row.eventId,
-        draftForm: draftFormModel(row),
-        publish: publishModel(row, live?.eventId ?? null),
+        draftForm: draftFormModel(deps, row, now),
+        publish: publishModel(row, mode, live?.eventId ?? null),
         mailchimp: mailchimpModel(deps, row, mode, live?.eventId ?? null, now),
         email01: email01Model(deps, row, now),
       };
@@ -1226,7 +1440,13 @@ export type PreviewEmailModel = {
   readonly preview: string;
   readonly audience: string;
   readonly sends: string;
+  /** Whose email it is: the standard one, or the owner's own HTML. */
+  readonly source: string;
+  /** Advice about the owner's own HTML (own-email-help.ts). */
+  readonly notes: readonly string[];
   readonly html: string;
+  /** The same email for the preview's frame, where no link opens. */
+  readonly frame: string;
 };
 
 export type ManagerPreview =
@@ -1296,13 +1516,14 @@ export async function loadPreview(
           ? [...config.problems]
           : [MANAGER_COPY.errors.unexpected];
     }
-    const rendered = renderEmails(event, settings, now);
+    const rendered = renderEmails(event, settings, now, draft.emails);
     const p = MANAGER_COPY.preview;
     const tag = seatTagOf(draft);
     const emails: PreviewEmailModel[] = rendered.ok
       ? rendered.emails.map((email) => {
           const at =
             email.kind === "journey" ? null : plannedSend(email, draft);
+          const own = draft.emails?.[email.id]?.html ?? "";
           return {
             id: email.id,
             title: fill(p.emailTitle, { id: email.id, name: email.name }),
@@ -1315,7 +1536,10 @@ export async function loadPreview(
                 ? `${sastLabel(at)} (${istLabel(at)})`
                 : MANAGER_COPY.mailchimp.straightAway,
             }),
+            source: own ? p.sourceOwn : p.sourceStandard,
+            notes: ownEmailNotes(email.id, own, draft.offerCode),
             html: email.html,
+            frame: framedEmail(email.html),
           };
         })
       : [];
@@ -1338,9 +1562,69 @@ export async function loadPreview(
 // ── Actions: the draft ────────────────────────────────────────────────────
 
 /**
+ * What is wrong with the emails the owner wrote, each against its own box: a
+ * subject with an open Mailchimp tag, the same HTML used for two emails, what
+ * an email holds (email-render.ts ownSubjectProblems and ownEmailProblems),
+ * and markup the read-back from Mailchimp could not compare
+ * (mailchimp-manager.ts unreadableLine). A box validateDraft already reported
+ * is left to that message.
+ */
+function ownEmailFindings(
+  emails: OwnEmails,
+  event: WebinarEvent,
+  reported: readonly FieldProblem[],
+): FieldProblem[] {
+  const problems: FieldProblem[] = [];
+  const known = (field: string) =>
+    reported.some((problem) => problem.field === field);
+  const seen = new Map<string, EmailId>();
+  for (const id of OWN_EMAIL_IDS) {
+    const subjectField = ownEmailField(id, "subject");
+    if (!known(subjectField)) {
+      for (const message of ownSubjectProblems(emails[id]?.subject ?? "")) {
+        problems.push({ field: subjectField, message });
+      }
+    }
+    const html = emails[id]?.html ?? "";
+    const field = ownEmailField(id, "html");
+    if (html === "" || known(field)) continue;
+    const twin = seen.get(html);
+    if (twin !== undefined) {
+      problems.push({
+        field,
+        message: fill(OWN_EMAIL_TEXT.twin, { email: twin }),
+      });
+      continue;
+    }
+    seen.set(html, id);
+    for (const message of ownEmailProblems(id, html, event)) {
+      problems.push({ field, message });
+    }
+    const line = mailchimp.unreadableLine(html);
+    if (line !== null) {
+      problems.push({
+        field,
+        message: fill(OWN_EMAIL_TEXT.unreadable, { line: String(line) }),
+      });
+    }
+  }
+  return problems;
+}
+
+/** The own email with the most HTML (asked only when there is one). */
+function largestOwnEmail(emails: OwnEmails | undefined): EmailId {
+  const size = (id: EmailId) => utf8Bytes(emails?.[id]?.html ?? "");
+  return OWN_EMAIL_IDS.reduce<EmailId>(
+    (largest, id) => (size(id) > size(largest) ? id : largest),
+    OWN_EMAIL_IDS[0],
+  );
+}
+
+/**
  * Saves the form as the webinar's draft: only a draft that passes
- * validateDraft, only while the revision is still the one the page showed,
- * never with another date, and never with another start time once
+ * validateDraft, with no finding in the emails the owner wrote
+ * (ownEmailFindings), only while the revision is still the one the page
+ * showed, never with another date, and never with another start time once
  * Mailchimp is prepared.
  */
 export function saveDraftAction(
@@ -1378,13 +1662,24 @@ export function saveDraftAction(
         message: MANAGER_COPY.save.timeLocked,
       });
     }
-    const checked = validateDraft(
-      draftFromFields(fields, row.draft, locked),
-      deps.now(),
+    const typed = draftFromFields(fields, row.draft, locked);
+    const checked = validateDraft(typed, deps.now());
+    if (!checked.ok) problems.push(...checked.problems);
+    problems.push(
+      ...ownEmailFindings(typed.emails, toWebinarEvent(row.draft), problems),
     );
     if (!checked.ok || problems.length > 0) {
+      return failure(MANAGER_COPY.save.invalid, { problems });
+    }
+    if (!ownEmailsFit(checked.draft.emails)) {
+      const largest = largestOwnEmail(checked.draft.emails);
       return failure(MANAGER_COPY.save.invalid, {
-        problems: [...problems, ...(checked.ok ? [] : checked.problems)],
+        problems: [
+          {
+            field: ownEmailField(largest, "html"),
+            message: OWN_EMAIL_TEXT.together,
+          },
+        ],
       });
     }
     if (eventIdOf(checked.draft) !== eventId) {
@@ -1400,6 +1695,14 @@ export function saveDraftAction(
           eventId,
         });
       case "stale":
+        // The same draft is stored already: an earlier press of this button
+        // saved it, and only its answer was lost on the way.
+        if (row.revision > revision && sameDraft(checked.draft, row.draft)) {
+          return success(MANAGER_COPY.save.saved, {
+            revision: row.revision,
+            eventId,
+          });
+        }
         return failure(MANAGER_COPY.save.stale);
       case "locked":
         // Mailchimp was prepared after this page was read: the database
@@ -1414,9 +1717,89 @@ export function saveDraftAction(
 }
 
 /**
+ * What publishing these words leaves to do in Mailchimp, which never hears of
+ * a publish: it keeps the words it was given, and sends them. Compared with
+ * the words that were live until now; nothing for a first publish.
+ *
+ * Email 01's flow is set up by hand before the first publish, so a change to
+ * it counts from then on. The lines about the other emails start with the
+ * first Prepare. Their last one sends the owner to "Check Mailchimp", which
+ * compares the emails themselves: this answer knows only the last publish,
+ * not what an earlier one left undone. Nothing can compare email 01's flow
+ * (Mailchimp doesn't show it to us), so that line says to look at it.
+ */
+function afterPublish(deps: ManagerDeps, row: Row): ReportLine[] {
+  const before = row.published;
+  const now = row.draft;
+  if (before === null) return [];
+  const p = MANAGER_COPY.publish;
+  const at = deps.now();
+  // What Mailchimp holds of each email, and when the email goes out.
+  const emailsOf = (draft: ManagerDraft) => {
+    const rendered = renderEmails(
+      toWebinarEvent(draft),
+      settingsForDraft(deps.env, draft),
+      at,
+      draft.emails,
+    );
+    return rendered.ok
+      ? new Map(
+          rendered.emails.map((email) => {
+            const { id, subject, preview, html, segment } = email;
+            const sendAt = plannedSend(email, draft);
+            const held = [subject, preview, html, segment, sendAt];
+            return [id, { held: JSON.stringify(held), sendAt }] as const;
+          }),
+        )
+      : null;
+  };
+  const current = emailsOf(now);
+  const prepared = row.preparedAt !== null;
+  const answer = (todo: readonly (string | false)[]): ReportLine[] => [
+    ...todo
+      .filter((text) => text !== false)
+      .map((text) => ({ tone: "warn" as const, text })),
+    ...(prepared ? [{ tone: "info" as const, text: p.checkMailchimp }] : []),
+  ];
+  const tag = seatTagOf(now);
+  const newTag = tag !== seatTagOf(before) && fill(p.emailOneTag, { tag });
+  // Section 5 already names what is wrong with the emails.
+  if (current === null) return answer([newTag]);
+  const old: typeof current = emailsOf(before) ?? new Map();
+  const changed = (id: EmailId) => current.get(id)?.held !== old.get(id)?.held;
+  // One that is about to go out, or has gone, is past changing.
+  const inTime = (id: mailchimp.CampaignEmailId) =>
+    mailchimp.changeInTime(
+      id,
+      old.get(id)?.sendAt ?? null,
+      current.get(id)?.sendAt ?? null,
+      at,
+    );
+  const campaigns = mailchimp.CAMPAIGN_EMAIL_IDS.filter(
+    (id) => current.has(id) && changed(id) && inTime(id),
+  );
+  const gone = [...old.keys()].filter((id) => !current.has(id));
+  const waiting = (["05", "06", "07"] as const).filter((id) => current.has(id));
+  const emails = (ids: readonly string[]) => ({ emails: wordList(ids) });
+  return answer([
+    prepared &&
+      campaigns.length > 0 &&
+      fill(p.emailsChanged, emails(campaigns)),
+    changed("01") && p.emailOneChanged,
+    newTag,
+    prepared && gone.length > 0 && fill(p.emailsGone, emails(gone)),
+    prepared &&
+      before.replayUrl === "" &&
+      now.replayUrl !== "" &&
+      fill(p.replayAdded, emails(waiting)),
+  ]);
+}
+
+/**
  * Publishes the webinar's saved draft (the owner's approval: the tick) at
  * the revision the page showed; it becomes the live webinar. This server
- * instance forgets its cached campaign at once.
+ * instance forgets its cached campaign at once. The answer adds what is
+ * left to do in Mailchimp (afterPublish).
  */
 export function publishAction(
   deps: ManagerDeps,
@@ -1439,14 +1822,17 @@ export function publishAction(
     }
     const result = await publishEvent(store, eventId, revision);
     switch (result) {
-      case "published":
+      case "published": {
         clearCampaignCache();
-        return success(
-          managerModeOf(deps.env) === "manager"
-            ? MANAGER_COPY.publish.done
-            : MANAGER_COPY.publish.doneClassic,
-          { eventId },
-        );
+        if (managerModeOf(deps.env) !== "manager") {
+          return success(MANAGER_COPY.publish.doneClassic, { eventId });
+        }
+        const lines = afterPublish(deps, read.row);
+        return success(MANAGER_COPY.publish.done, {
+          eventId,
+          ...(lines.length > 0 ? { lines } : {}),
+        });
+      }
       case "stale":
         return failure(MANAGER_COPY.publish.stale);
       case "missing":
@@ -1465,7 +1851,8 @@ export function publishAction(
  * - otherwise a date and a start time in the future, and a Zoom link: the
  *   words (and length) are copied from the webinar `source` names (or from
  *   the site's when the manager is empty); the replay link, the offer, the
- *   code and the owner's own times for emails 02, 05, 06 and 07 start empty.
+ *   code, the owner's own times for emails 02, 05, 06 and 07 and the emails
+ *   the owner wrote start empty.
  */
 export function startNewWebinarAction(
   deps: ManagerDeps,
@@ -1540,6 +1927,7 @@ export function startNewWebinarAction(
         email05At: "",
         email06At: "",
         email07At: "",
+        emails: undefined,
       };
     }
 
@@ -1718,7 +2106,7 @@ export function prepareMailchimpAction(
       gate.settings,
       mailchimpDeps(deps, gate.published),
     );
-    return mailchimpAnswer(report);
+    return mailchimpAnswer(report, deps.now());
   });
 }
 
@@ -1739,7 +2127,7 @@ export function scheduleMailchimpAction(
       mailchimpDeps(deps, gate.published),
       deps.now(),
     );
-    return mailchimpAnswer(report);
+    return mailchimpAnswer(report, deps.now());
   });
 }
 
@@ -1770,7 +2158,7 @@ export function unscheduleMailchimpAction(
       mailchimpDeps(deps, gate.published),
       ids,
     );
-    return mailchimpAnswer(report);
+    return mailchimpAnswer(report, deps.now());
   });
 }
 
@@ -1787,7 +2175,7 @@ export function mailchimpStatusAction(
       gate.settings,
       mailchimpDeps(deps, gate.published),
     );
-    return mailchimpAnswer(report);
+    return mailchimpAnswer(report, deps.now());
   });
 }
 
@@ -1795,7 +2183,7 @@ export function mailchimpStatusAction(
 
 /**
  * The guarded client's deps: the clock, and the owner's own times for
- * emails 02, 05, 06 and 07 from the published webinar.
+ * emails 02, 05, 06 and 07 and own emails from the published webinar.
  */
 function mailchimpDeps(
   deps: ManagerDeps,
@@ -1808,22 +2196,36 @@ function mailchimpDeps(
     email05At: published.email05At,
     email06At: published.email06At,
     email07At: published.email07At,
+    ownEmails: published.emails,
   };
 }
 
-/** A Mailchimp state as plain words (never echoing an unknown value). */
+/**
+ * A Mailchimp state as plain words (never echoing an unknown value).
+ * `inTime` is false when a scheduled email goes out too soon to change it;
+ * `elsewhere` is true when it is scheduled for another time than planned.
+ */
 export function statusWords(
   status: string,
   sendAt: Date | null,
   upToDate: boolean | null = null,
+  inTime = true,
+  elsewhere = false,
 ): string {
   const m = MANAGER_COPY.mailchimp;
   switch (status) {
     case "save":
       return upToDate === false ? m.statusDraftOld : m.statusDraft;
     case "schedule":
+      if (upToDate === false) {
+        return inTime || sendAt === null
+          ? m.statusScheduledOld
+          : fill(m.statusScheduledLate, { when: sastLabel(sendAt) });
+      }
       return sendAt
-        ? fill(m.statusScheduledAt, { when: sastLabel(sendAt) })
+        ? fill(elsewhere ? m.statusScheduledElsewhere : m.statusScheduledAt, {
+            when: sastLabel(sendAt),
+          })
         : m.statusScheduled;
     case "sending":
       return m.statusSending;
@@ -1850,7 +2252,10 @@ export function statusWords(
  * "refused" and "unavailable" changed nothing; "failed" may have changed
  * something, so it never claims either way.
  */
-function mailchimpAnswer(report: mailchimp.MailchimpReport): ActionResult {
+function mailchimpAnswer(
+  report: mailchimp.MailchimpReport,
+  now: Date,
+): ActionResult {
   const m = MANAGER_COPY.mailchimp;
   const lines: ReportLine[] = report.steps.map((step) => ({
     tone: step.level,
@@ -1862,6 +2267,9 @@ function mailchimpAnswer(report: mailchimp.MailchimpReport): ActionResult {
       email.status,
       email.sendAt,
       email.upToDate,
+      email.sendAt === null ||
+        mailchimp.changeInTime(email.id, email.sendAt, email.plannedAt, now),
+      email.elsewhere,
     );
   }
   const extra = { lines, statuses };

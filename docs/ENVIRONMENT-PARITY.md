@@ -171,6 +171,20 @@ facts, nothing verified yet):**
   `docs/database-changes/W3-webinar-manager.md`.
 - **Production state:** W3 ships dark: with `BF_WEBINAR_MANAGER` unset the site is W1 and W2 exactly.
 
+**W4 webinar emails and simple form (added 13 December 2026):**
+
+- **No new setting, no database change, no new package.** W4 uses W3's settings and 004's functions as they are.
+  The owner applied 003 and 004 to PROD on 3 December 2026 and they were verified there read-only
+  (`docs/PROJECT-STATUS.md`), so the "PROD is PENDING" notes about them in this file are history.
+- **What is stored:** the owner's own emails for a webinar (HTML and subject lines) are one compressed text value
+  beside the draft's other words, inside 004's limit of 64 KB for a draft. The public pages never unpack it.
+- **Mailchimp:** nothing new. A sign-up writes the same tags as before, and emails 02 to 07 keep their segments.
+- **Two versions at once:** W4 reads everything the version before it stored. The version before it can't read a
+  webinar published with W4, so it must never be put back while such a webinar is live (the runbook, §15). The same
+  holds for a Preview of an older branch that shares TEST with a W4 Preview: it shows "not available".
+- **Production state, seen on 12 December 2026** (public pages and row counts only): manager mode is on, and the
+  webinar of 20 January 2027 is published and takes registrations on the version before W4.
+
 ## 4. Environment matrix — names and classes only
 
 Inventory environment reads in application code, build/framework configuration, hosting overrides and
@@ -758,6 +772,18 @@ Preview PASS.
 | Preflight · P10 · P11 (W3 Preview) | PENDING                                      | A branch-scoped Preview with `BF_WEBINAR_MANAGER=on` and the report settings, its store origin verified as TEST, then the manager page: sign in, save, preview, publish, start a new webinar; Mailchimp stays off there                                                                                                                                  |
 | P7 (the page's Mailchimp)          | PENDING                                      | First real use on Production for the test webinar (prepare, then schedule at the owner's times); the unit suite covers every operation against a fake Mailchimp                                                                                                                                                                                          |
 | P12 (W3 settings)                  | PENDING (owner)                              | `BF_WEBINAR_MANAGER` only where manager mode is intended; `BF_MANAGER_MAILCHIMP` unset on Preview; Production only after 003 and 004 are on PROD                                                                                                                                                                                                         |
+
+### Proof record — 13 December 2026 (W4 webinar emails and simple form; no Preview proof yet)
+
+Candidate: branch `claude/w4-webinar-emails-and-form` on `main` `6306930`. What ran, and where, is in
+`docs/test-reports/2026-12-13-w4-candidate.md`. Nothing below is a Preview PASS.
+
+| ID                                 | State           | Evidence / next action                                                                                                                                                                                                                                                                |
+| ---------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P8 · P8b                           | N/A             | No schema change. The new form of a draft was saved, published and read back through a local stand-in for 004's functions                                                                                                                                                             |
+| P7 (form and email changes)        | PENDING (owner) | Locally, with stand-ins for Mailchimp, Upstash and the database: sign-up, tags, prepare, schedule, unschedule, send. On Production: one real sign-up after the release, and the first real Prepare with the owner's own HTML (whether Mailchimp keeps it as sent is still unverified) |
+| Preflight · P10 · P11 (W4 Preview) | PENDING         | The pull request's own Preview regression; then, by hand, the manager page on a branch-scoped Preview with `BF_WEBINAR_MANAGER=on` and the report settings, if those are set there                                                                                                    |
+| P12                                | N/A             | No setting added, changed or removed                                                                                                                                                                                                                                                  |
 
 **Full Preview gate:** all applicable Preview proofs pass and are current; unused features have an N/A
 reason. A §9 feature requires the approved MANUAL coverage and completed evidence, not skipped coverage.

@@ -316,7 +316,9 @@ a:focus-visible { outline: 3px solid #067ca8; outline-offset: 3px; }
           <td class="gutter" align="left" mc:edit="hero" style="padding:28px 42px 0;">
             <p style="margin:0 0 10px;font-family:Merriweather,Georgia,serif;font-size:11px;line-height:18px;font-weight:700;letter-spacing:3.2px;text-transform:uppercase;color:#067ca8;">See you tomorrow</p>
             <h1 class="h1" style="margin:0;font-family:Merriweather,Georgia,serif;font-size:32px;line-height:41px;font-weight:700;color:#0d2741;">{{HEADLINE}}</h1>
+<!-- IF SUBHEADLINE -->
             <p style="margin:10px 0 0;font-family:'EB Garamond',Georgia,serif;font-size:19px;line-height:28px;font-style:italic;font-weight:400;color:#555555;">{{SUBHEADLINE}}</p>
+<!-- END IF SUBHEADLINE -->
           </td>
         </tr>
         <tr>
@@ -856,7 +858,7 @@ a:focus-visible { outline: 3px solid #067ca8; outline-offset: 3px; }
 <!-- IF CODE -->
         <tr>
           <td class="gutter" bgcolor="#f8fbfc" style="padding:16px 42px 0;background-color:#f8fbfc;">
-            <p style="margin:0;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:16px;line-height:27px;color:#242424;">Your code: <strong style="font-family:Merriweather,Georgia,serif;font-size:17px;font-weight:700;letter-spacing:1.5px;color:#0d2741;">{{OFFER_CODE}}</strong></p>
+            <p style="margin:0;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:16px;line-height:27px;color:#242424;">Your code: <strong style="font-family:Merriweather,Georgia,serif;font-size:17px;font-weight:700;letter-spacing:1.5px;color:#0d2741;display:inline-block;word-break:break-all;">{{OFFER_CODE}}</strong></p>
             <p style="margin:6px 0 0;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:14px;line-height:22px;color:#555555;">Enter it on the payment page before then.</p>
           </td>
         </tr>
@@ -1039,7 +1041,7 @@ a:focus-visible { outline: 3px solid #067ca8; outline-offset: 3px; }
         <tr>
           <td class="gutter" style="padding:20px 42px 0;">
             <h2 style="margin:0 0 6px;font-family:Merriweather,Georgia,serif;font-size:17px;line-height:25px;font-weight:700;color:#0d2741;">How do I use my code?</h2>
-            <p style="margin:0;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:16px;line-height:27px;color:#242424;">Choose the button below, then enter <strong style="font-family:Merriweather,Georgia,serif;font-size:17px;font-weight:700;letter-spacing:1.5px;color:#0d2741;">{{OFFER_CODE}}</strong> on the payment page. It works until {{OFFER_DEADLINE}}.</p>
+            <p style="margin:0;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:16px;line-height:27px;color:#242424;">Choose the button below, then enter <strong style="font-family:Merriweather,Georgia,serif;font-size:17px;font-weight:700;letter-spacing:1.5px;color:#0d2741;display:inline-block;word-break:break-all;">{{OFFER_CODE}}</strong> on the payment page. It works until {{OFFER_DEADLINE}}.</p>
           </td>
         </tr>
 <!-- END IF CODE -->
@@ -1138,7 +1140,7 @@ a:focus-visible { outline: 3px solid #067ca8; outline-offset: 3px; }
 EMAIL: 07
 SUBJECT: One last note from {{HOST}}
 PREVIEW: The offer from the webinar is on the replay page until {{OFFER_DEADLINE}}.
-SEND: Last day of the offer, 09:00 SAST, before the offer expires (scheduled campaign; registered non-buyers; only when there is an offer)
+SEND: The last 09:00 SAST before the offer expires (scheduled campaign; registered non-buyers; only when there is an offer)
 -->
 <!-- STATUS: APPROVED by the owner, 1 December 2026 -->
 <!doctype html>
@@ -1244,7 +1246,7 @@ a:focus-visible { outline: 3px solid #067ca8; outline-offset: 3px; }
 <!-- IF CODE -->
         <tr>
           <td class="gutter" bgcolor="#f8fbfc" style="padding:16px 42px 0;background-color:#f8fbfc;">
-            <p style="margin:0;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:16px;line-height:27px;color:#242424;">Your code: <strong style="font-family:Merriweather,Georgia,serif;font-size:17px;font-weight:700;letter-spacing:1.5px;color:#0d2741;">{{OFFER_CODE}}</strong></p>
+            <p style="margin:0;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:16px;line-height:27px;color:#242424;">Your code: <strong style="font-family:Merriweather,Georgia,serif;font-size:17px;font-weight:700;letter-spacing:1.5px;color:#0d2741;display:inline-block;word-break:break-all;">{{OFFER_CODE}}</strong></p>
             <p style="margin:6px 0 0;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:14px;line-height:22px;color:#555555;">Enter it on the payment page. It works until {{OFFER_DEADLINE}}.</p>
           </td>
         </tr>

@@ -78,7 +78,7 @@ export function NewWebinarForm({
   ) => {
     const id = `manager-new-${name}`;
     const problems = byField[name] ?? [];
-    const ist = name === "time" ? istText(values.time) : null;
+    const ist = name === "time" ? istText(values.date, values.time) : null;
     const describedBy =
       [
         ist ? `${id}-ist` : "",
@@ -97,6 +97,7 @@ export function NewWebinarForm({
           name={name}
           type={type}
           value={values[name]}
+          readOnly={!form.ready}
           onChange={(event) =>
             setValues((current) => ({
               ...current,
@@ -215,6 +216,7 @@ export function BringInForm({
           name="zoomUrl"
           type="url"
           value={zoomUrl}
+          readOnly={!form.ready}
           onChange={(event) => setZoomUrl(event.target.value)}
           inputMode="url"
           autoCapitalize="none"

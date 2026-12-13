@@ -29,9 +29,12 @@ export {
 
 // ── Posting a form ─────────────────────────────────────────────────────────
 
-/** A body key that the API can name in a field refusal. */
-export type SignupField =
-  "email" | "first_name" | "last_name" | "country" | "session";
+/**
+ * A form field that the API can name in a refusal. The API also still takes
+ * `last_name` and `country`, for a page opened before W4 took them off the
+ * form; this form never sends them.
+ */
+export type SignupField = "email" | "first_name" | "session";
 
 export type SignupOutcome =
   /**
@@ -46,18 +49,11 @@ export type SignupOutcome =
   /** Anything else: one message for the form's status line. */
   | { readonly kind: "failed"; readonly message: string };
 
-const FIELDS: readonly SignupField[] = [
-  "email",
-  "first_name",
-  "last_name",
-  "country",
-  "session",
-];
+const FIELDS: readonly SignupField[] = ["email", "first_name", "session"];
 
 const FIELD_CODES: readonly string[] = [
   "invalid_email",
   "invalid_name",
-  "invalid_country",
   "invalid_session",
 ];
 
