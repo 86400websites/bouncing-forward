@@ -1,6 +1,6 @@
 # Bouncing Forward — Project Status
 
-_Last updated: 13 December 2026 (W4, the owner's own webinar emails and the simple form: pull request #63, not merged; it waits for the independent review. W1, W2 and W3 are merged and live since 3 December)._
+_Last updated: 13 December 2026 (W4, the owner's own webinar emails and the simple form: pull request #63, not merged; the independent review's first round is worked in, and its second look at those fixes is open. W1, W2 and W3 are merged and live since 3 December)._
 
 ## W4 — own webinar emails and the simple form — PR #63, not merged (12–13 Dec)
 
@@ -38,6 +38,11 @@ _Last updated: 13 December 2026 (W4, the owner's own webinar emails and the simp
 - **After the first publish with W4, never put the earlier version back** while
   that webinar is live: its joining link would answer with an error
   (`docs/WEBINAR-CAMPAIGN.md` §15).
+- **Independent review (13 Dec):** Codex found seven blocking points and three
+  smaller ones on `9608460`, none in the public page or the sign-up. Nine are
+  fixed in `346d5a3`. One is left for later: the browser's Back and Forward can
+  leave the manager without asking about unsaved changes, so save first
+  (`docs/WEBINAR-CAMPAIGN.md` §22.9).
 - **Still unverified:** whether Mailchimp keeps an email's HTML exactly as sent.
   If it does not, the manager says so and refuses to schedule (fails closed).
 - **Found, not caused by W4:** five page checks of the browser suite expect
