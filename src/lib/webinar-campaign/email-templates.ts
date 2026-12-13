@@ -858,7 +858,7 @@ a:focus-visible { outline: 3px solid #067ca8; outline-offset: 3px; }
 <!-- IF CODE -->
         <tr>
           <td class="gutter" bgcolor="#f8fbfc" style="padding:16px 42px 0;background-color:#f8fbfc;">
-            <p style="margin:0;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:16px;line-height:27px;color:#242424;">Your code: <strong style="font-family:Merriweather,Georgia,serif;font-size:17px;font-weight:700;letter-spacing:1.5px;color:#0d2741;display:inline-block;word-break:break-all;">{{OFFER_CODE}}</strong></p>
+            <p style="margin:0;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:16px;line-height:27px;color:#242424;">Your code: <strong style="font-family:Merriweather,Georgia,serif;font-size:17px;font-weight:700;letter-spacing:1.5px;color:#0d2741;">{{OFFER_CODE}}</strong></p>
             <p style="margin:6px 0 0;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:14px;line-height:22px;color:#555555;">Enter it on the payment page before then.</p>
           </td>
         </tr>
@@ -1041,7 +1041,7 @@ a:focus-visible { outline: 3px solid #067ca8; outline-offset: 3px; }
         <tr>
           <td class="gutter" style="padding:20px 42px 0;">
             <h2 style="margin:0 0 6px;font-family:Merriweather,Georgia,serif;font-size:17px;line-height:25px;font-weight:700;color:#0d2741;">How do I use my code?</h2>
-            <p style="margin:0;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:16px;line-height:27px;color:#242424;">Choose the button below, then enter <strong style="font-family:Merriweather,Georgia,serif;font-size:17px;font-weight:700;letter-spacing:1.5px;color:#0d2741;display:inline-block;word-break:break-all;">{{OFFER_CODE}}</strong> on the payment page. It works until {{OFFER_DEADLINE}}.</p>
+            <p style="margin:0;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:16px;line-height:27px;color:#242424;">Choose the button below, then enter <strong style="font-family:Merriweather,Georgia,serif;font-size:17px;font-weight:700;letter-spacing:1.5px;color:#0d2741;">{{OFFER_CODE}}</strong> on the payment page. It works until {{OFFER_DEADLINE}}.</p>
           </td>
         </tr>
 <!-- END IF CODE -->
@@ -1246,7 +1246,7 @@ a:focus-visible { outline: 3px solid #067ca8; outline-offset: 3px; }
 <!-- IF CODE -->
         <tr>
           <td class="gutter" bgcolor="#f8fbfc" style="padding:16px 42px 0;background-color:#f8fbfc;">
-            <p style="margin:0;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:16px;line-height:27px;color:#242424;">Your code: <strong style="font-family:Merriweather,Georgia,serif;font-size:17px;font-weight:700;letter-spacing:1.5px;color:#0d2741;display:inline-block;word-break:break-all;">{{OFFER_CODE}}</strong></p>
+            <p style="margin:0;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:16px;line-height:27px;color:#242424;">Your code: <strong style="font-family:Merriweather,Georgia,serif;font-size:17px;font-weight:700;letter-spacing:1.5px;color:#0d2741;">{{OFFER_CODE}}</strong></p>
             <p style="margin:6px 0 0;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:14px;line-height:22px;color:#555555;">Enter it on the payment page. It works until {{OFFER_DEADLINE}}.</p>
           </td>
         </tr>

@@ -82,7 +82,7 @@ As W1 to W3: no live env file opened; names only. No new setting, no public env 
 
 ## Status (13 December 2026)
 
-Built and checked locally. Open: the independent review and the pull request's Preview. The wording marked PROPOSED doesn't hold up the merge: the manager's words in `docs/content/page-copy/webinar-manager.md`, WB-003, WB-004 and WB-033…WB-037.
+Built and checked. The independent review's first round is worked in (below). Open: its second look, at those fixes only. The wording marked PROPOSED doesn't hold up the merge: the manager's words in `docs/content/page-copy/webinar-manager.md`, WB-003, WB-004 and WB-033…WB-037.
 
 ## Builder's review round (12 December 2026, before the independent review)
 
@@ -117,8 +117,26 @@ Three reviewers and three to refute them. 26 findings, again none blocking, all 
 - **Reading an email's HTML.** The two patterns that looked for tags are replaced by one reader that follows the HTML standard, and every address in a part meant for Outlook counts as a link. More than two million random emails were read both by it and by a real Chromium: no accepted one led or loaded anywhere else, or lacked a working main or unsubscribe link.
 - **Speed.** No text a person can paste keeps the check busy for more than a moment.
 
-Two small things are left as they are: an address spelled entirely in CSS escapes passes the check (only the signed-in owner can save an email, and nobody writes one by accident), and the answer to a publish still names email 05 as changed after it has gone out.
+Two small things were left as they were: an address spelled entirely in CSS escapes passed the check (refused since the independent review, below), and the answer to a publish still names email 05 as changed after it has gone out.
 
 ## Last rehearsal (13 December 2026)
 
 One thing from W3 turned up: the tick beside an email stayed on after "Unschedule the chosen emails", so the next press would have taken that email back as well. The ticks now go off once Mailchimp has confirmed. The deliberate breaks then showed three places that no unit test held (email 05 while it is going out, the boxes before the page's script has loaded, and a tag cut off in a comment before an Outlook part); each has a test now, and the code was right in all three.
+
+## Independent review, first round (13 December 2026)
+
+Codex reviewed `9608460` and asked for changes: seven blocking findings and three that should be fixed. Its whole record is in `docs/code-reviews/W4-webinar-emails-and-form-review.md`. None of them was in the public page or the sign-up. Nine are fixed, each with a unit test that fails on the reviewed code:
+
+1. **The wrong people.** Who an email goes to is now checked apart from its words. An email scheduled for other people than planned always stops Schedule and is named for unscheduling, also in its last minutes. "Leave it as it is" is only ever said about older words.
+2. **The promo code in the standard emails.** Emails 05 to 07 are again made exactly as before W4 for every code the version before W4 accepted (3 to 30 characters). Only a longer code gets the style that lets it break over two lines. A test holds the old emails' fingerprints.
+3. **A new send time that has already passed.** Publish no longer says to unschedule such an email, because it would then go to nobody. It says to choose a later time first, and the table says the same.
+4. **Nothing to click.** The main link and the unsubscribe link count only when the reader can see and click them: words or a picture, and not hidden.
+5. **Outlook's own button.** Where an email hides its button from Outlook, Outlook needs one of its own that opens the same page. This is looked at for each kind of reader that Mailchimp's conditions make. A second button that only phones show may be missing in Outlook.
+6. **Mailchimp tags as an address.** Only Mailchimp's own five links (unsubscribe, update your details, the email in a browser, forward, about the audience) can stand there. A picture can't have a tag as its address.
+7. **CSS escapes.** An address in a style is read as it is written and once more with its escapes replaced, also in the parts meant for Outlook.
+8. **The preview.** A link with a target of its own can't open its page inside the preview any more. Only the preview's copy is changed.
+9. **The replay link taken away.** Publish names the emails that send people to the replay.
+
+**Left for later, with the reviewer's agreement:** the browser's Back and Forward buttons can leave the manager without the question about unsaved changes, when the owner came to it through a link on the site. Catching that means changing how the site's router handles the browser's history, which is more than W4 needs. Until then: press **Save draft** before using Back or Forward (`docs/WEBINAR-CAMPAIGN.md`, the table of section 22.9).
+
+The owner asked for one short round: fix what was found, have only those fixes checked again, and merge.

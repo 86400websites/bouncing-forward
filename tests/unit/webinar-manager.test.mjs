@@ -6864,6 +6864,38 @@ test("W3 §3f unschedule and status: ids checked; each email's state in plain wo
     words("schedule", soon, false, true, true),
     M.mailchimp.statusScheduledOld,
   );
+  // Its new time has passed: taken back now, nobody would get it either.
+  for (const at of [null, soon]) {
+    assert.equal(
+      words("schedule", at, false, true, true, "time"),
+      M.mailchimp.statusScheduledMissed,
+    );
+  }
+  assert.equal(
+    words("schedule", soon, false, false, true, "time"),
+    fill(M.mailchimp.statusScheduledLate, {
+      when: "Tuesday 6 January 2099 · 08:00 SAST",
+    }),
+  );
+  assert.equal(
+    words("schedule", soon, true, true, true, "time"),
+    fill(M.mailchimp.statusScheduledElsewhere, {
+      when: "Tuesday 6 January 2099 · 08:00 SAST",
+    }),
+  );
+  // To the wrong people: never left as it is, however soon it goes.
+  for (const inTime of [true, false]) {
+    for (const current of [true, false, null]) {
+      assert.equal(
+        words("schedule", soon, current, inTime, true, "people"),
+        M.mailchimp.statusScheduledWrong,
+      );
+    }
+  }
+  assert.equal(
+    words("sent", soon, false, false, false, "people"),
+    M.mailchimp.statusSent,
+  );
   assert.equal(words("schedule", null, true, true, true), "Scheduled");
   assert.equal(words("sent", soon, true, true, true), M.mailchimp.statusSent);
   assert.equal(words("sent", null, false), M.mailchimp.statusSent);
@@ -9653,7 +9685,11 @@ test("W4 publishing again: the answer names email 01 and its trigger tag when th
   assert.deepEqual(await publish({ replayUrl }), [
     fill(p.replayAdded, { emails: "05" }),
   ]);
-  assert.deepEqual(await publish({ replayUrl: "" }), []);
+  // Taken away again: 05, scheduled already, would promise a replay that the
+  // page doesn't have.
+  assert.deepEqual(await publish({ replayUrl: "" }), [
+    fill(p.replayRemoved, { emails: "05" }),
+  ]);
   assert.deepEqual(
     await publish({
       offerEndsDate: "2099-01-13",
@@ -9665,6 +9701,14 @@ test("W4 publishing again: the answer names email 01 and its trigger tag when th
       fill(p.replayAdded, { emails: "05, 06 and 07" }),
     ],
   );
+  // Another link is no such thing.
+  assert.deepEqual(
+    await publish({ replayUrl: "https://vimeo.com/76979872" }),
+    [],
+  );
+  assert.deepEqual(await publish({ replayUrl: "" }), [
+    fill(p.replayRemoved, { emails: "05, 06 and 07" }),
+  ]);
 
   // Emails that can't be made are section 5's to explain, not this answer's;
   // what Mailchimp still holds of them can be seen there too.
@@ -9774,15 +9818,45 @@ test("W4 publishing again close to an email's time: one that goes out within 15 
   }
 });
 
-test("W4 publishing a new time for an email: it is named while either its old or its new time is at least 15 minutes away", async () => {
+test("W4 publishing two emails at once, one with a new time that has passed: each gets its own line", async () => {
+  // Sunday 11 January 2099, 14:47 SAST; 07 goes on Tuesday.
+  const store = fakeStore();
+  store.seed({ ...DRAFT, email06At: "2099-01-11T18:00" }, { prepared: true });
+  const w = managerWorld(FULL_ENV, { store });
+  w.tick(Date.parse("2099-01-11T12:47:00Z") - NOW.getTime());
+  const { draftForm } = (await w.view()).working;
+  const saved = await w.run(
+    "saveDraftAction",
+    formFields(draftForm, {
+      email06At: "2099-01-11T14:30",
+      [subjectField("07")]: "Seven",
+    }),
+  );
+  assert.equal(saved.ok, true, JSON.stringify(saved));
+  const done = await w.run("publishAction", {
+    event: DRAFT_ID,
+    revision: String(saved.revision),
+    confirm: "yes",
+  });
+  assert.deepEqual(done.lines, [
+    { tone: "warn", text: fill(M.publish.emailsChanged, { emails: "07" }) },
+    { tone: "warn", text: fill(M.publish.emailsTooLate, { emails: "06" }) },
+    { tone: "info", text: M.publish.checkMailchimp },
+  ]);
+});
+
+test("W4 publishing a new time for an email: it is named while either its old or its new time is at least 15 minutes away; with a new time that can't be met any more, the owner is told to choose a later one before taking it back", async () => {
   // Sunday 11 January 2099, 14:47 SAST.
   const moment = Date.parse("2099-01-11T12:47:00Z");
   for (const [from, to, named] of [
-    ["18:00", "15:00", true],
-    ["15:00", "18:00", true],
-    ["15:00", "15:15", true],
-    ["15:00", "14:45", false],
-    ["14:00", "14:30", false],
+    ["18:00", "15:00", M.publish.emailsChanged],
+    ["15:00", "18:00", M.publish.emailsChanged],
+    ["15:00", "15:15", M.publish.emailsChanged],
+    // Taken back now, it would miss its new time: nobody would get it.
+    ["18:00", "14:45", M.publish.emailsTooLate],
+    ["15:15", "14:30", M.publish.emailsTooLate],
+    ["15:00", "14:45", null],
+    ["14:00", "14:30", null],
   ]) {
     const store = fakeStore();
     store.seed(
@@ -9806,12 +9880,7 @@ test("W4 publishing a new time for an email: it is named while either its old or
       done.lines,
       [
         ...(named
-          ? [
-              {
-                tone: "warn",
-                text: fill(M.publish.emailsChanged, { emails: "06" }),
-              },
-            ]
+          ? [{ tone: "warn", text: fill(named, { emails: "06" }) }]
           : []),
         { tone: "info", text: M.publish.checkMailchimp },
       ],

@@ -1778,13 +1778,17 @@ function afterPublish(deps: ManagerDeps, row: Row): ReportLine[] {
   const campaigns = mailchimp.CAMPAIGN_EMAIL_IDS.filter(
     (id) => current.has(id) && changed(id) && inTime(id),
   );
+  // Taken back now, one whose new time can't be met would go to nobody.
+  const late = campaigns.filter((id) =>
+    mailchimp.timeGone(id, current.get(id)?.sendAt ?? null, at),
+  );
+  const again = campaigns.filter((id) => !late.includes(id));
   const gone = [...old.keys()].filter((id) => !current.has(id));
   const waiting = (["05", "06", "07"] as const).filter((id) => current.has(id));
   const emails = (ids: readonly string[]) => ({ emails: wordList(ids) });
   return answer([
-    prepared &&
-      campaigns.length > 0 &&
-      fill(p.emailsChanged, emails(campaigns)),
+    prepared && again.length > 0 && fill(p.emailsChanged, emails(again)),
+    prepared && late.length > 0 && fill(p.emailsTooLate, emails(late)),
     changed("01") && p.emailOneChanged,
     newTag,
     prepared && gone.length > 0 && fill(p.emailsGone, emails(gone)),
@@ -1792,6 +1796,10 @@ function afterPublish(deps: ManagerDeps, row: Row): ReportLine[] {
       before.replayUrl === "" &&
       now.replayUrl !== "" &&
       fill(p.replayAdded, emails(waiting)),
+    prepared &&
+      before.replayUrl !== "" &&
+      now.replayUrl === "" &&
+      fill(p.replayRemoved, emails(waiting)),
   ]);
 }
 
@@ -2204,6 +2212,8 @@ function mailchimpDeps(
  * A Mailchimp state as plain words (never echoing an unknown value).
  * `inTime` is false when a scheduled email goes out too soon to change it;
  * `elsewhere` is true when it is scheduled for another time than planned.
+ * `trouble`, of a scheduled email too: it would go to the wrong people, or it
+ * was moved to a time that has passed.
  */
 export function statusWords(
   status: string,
@@ -2211,16 +2221,21 @@ export function statusWords(
   upToDate: boolean | null = null,
   inTime = true,
   elsewhere = false,
+  trouble: "people" | "time" | null = null,
 ): string {
   const m = MANAGER_COPY.mailchimp;
   switch (status) {
     case "save":
       return upToDate === false ? m.statusDraftOld : m.statusDraft;
     case "schedule":
+      if (trouble === "people") return m.statusScheduledWrong;
       if (upToDate === false) {
-        return inTime || sendAt === null
-          ? m.statusScheduledOld
-          : fill(m.statusScheduledLate, { when: sastLabel(sendAt) });
+        if (!inTime && sendAt !== null) {
+          return fill(m.statusScheduledLate, { when: sastLabel(sendAt) });
+        }
+        return trouble === "time"
+          ? m.statusScheduledMissed
+          : m.statusScheduledOld;
       }
       return sendAt
         ? fill(elsewhere ? m.statusScheduledElsewhere : m.statusScheduledAt, {
@@ -2270,6 +2285,11 @@ function mailchimpAnswer(
       email.sendAt === null ||
         mailchimp.changeInTime(email.id, email.sendAt, email.plannedAt, now),
       email.elsewhere,
+      email.wrongPeople
+        ? "people"
+        : mailchimp.timeGone(email.id, email.plannedAt, now)
+          ? "time"
+          : null,
     );
   }
   const extra = { lines, statuses };

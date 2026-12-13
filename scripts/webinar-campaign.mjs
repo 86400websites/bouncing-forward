@@ -3182,6 +3182,20 @@ function applyBlocks(body, blocks, conditions) {
 }
 
 /**
+ * The longest promo code the site took before W4. Emails prepared back then
+ * hold it as it is, and must still read as current.
+ */
+const OLD_CODE_MAX = 30;
+
+/** The promo code in an email: a longer one may break, to fit a phone. */
+function codeHtml(code) {
+  const shown = escapeHtml(code);
+  return code.length > OLD_CODE_MAX
+    ? `<span style="display:inline-block;word-break:break-all;">${shown}</span>`
+    : shown;
+}
+
+/**
  * Renders one parsed template: the IF blocks first, then
  * every placeholder (HTML-escaped in the body, as written in the subject
  * and preview). `values` holds the placeholders that have a value for this
@@ -3244,7 +3258,8 @@ export function renderEmailTemplate(
         Object.prototype.hasOwnProperty.call(values, name) &&
         typeof values[name] === "string"
       ) {
-        return escape ? escapeHtml(values[name]) : values[name];
+        if (!escape) return values[name];
+        return (name === "OFFER_CODE" ? codeHtml : escapeHtml)(values[name]);
       }
       add(
         `${part}: {{${name}}} has no value here (${unavailable[name] ?? "no value is defined for it"})`,

@@ -77,9 +77,11 @@ export const OWN_EMAIL_TEXT = {
     "Replace the {{…}} placeholder with the real words: your own HTML is sent exactly as written.",
   pending: "Replace the “[… pending …]” placeholder with the real words.",
   noUnsubscribe:
-    "Add the unsubscribe link: a link whose address is *|UNSUB|*. Every email needs one.",
+    "Add the unsubscribe link: a link whose address is *|UNSUB|*, with a word such as Unsubscribe to click. Every email needs one.",
   mainLink:
-    "This email needs a link to {url}. Check that you chose the right file for this email.",
+    "This email needs a link to {url}, with words or a picture to click. Check that you chose the right file for this email.",
+  outlookLink:
+    "In Outlook for Windows, a button to {url} is missing or leads to another page. Give the button in the HTML’s <!--[if mso]> part that same address.",
   rule: "Fix this in the HTML{where}: {problem}.",
   picture:
     "Fix this in the HTML{where}: {problem}. Host the email’s pictures in Mailchimp: their addresses then start with https://mcusercontent.com/.",

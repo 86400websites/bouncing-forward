@@ -155,12 +155,21 @@ const MESSAGES = {
     "a mailto: link: emails link only to www.bouncing-forward.com pages and Mailchimp's merge-tag links",
   unseen:
     "a tag or an address with a special space or a hidden character in it: type it again",
+  tagLink:
+    "a link whose address is a Mailchimp tag that could lead anywhere: only *|UNSUB|*, *|UPDATE_PROFILE|*, *|ARCHIVE|*, *|FORWARD|* and *|ABOUT_LIST|* can stand there",
 } as const;
 
 const PENDING = /\[\s*pending\b/i;
 const FNAME_TAG = /\*\|FNAME\|\*/i;
 const GREETING = /(?:^|[\s>("'“])(?:hi|hello|hey|dear)\b/i;
 const MERGE_TAG_ONLY = /^\*\|[^|*\s]{1,60}\|\*$/;
+/**
+ * Mailchimp's own links: unsubscribe, update your details, the email in a
+ * browser, forward it, about the audience. Any other tag can hold what stands
+ * in the reader's own record, so a link to it could lead anywhere.
+ */
+const MAILCHIMP_LINK =
+  /^\*\|(?:UNSUB|UPDATE_PROFILE|ARCHIVE|FORWARD|ABOUT_LIST)\|\*$/i;
 const TEXT_URLS = /\bhttps?:\/\/[^\s"'<>]+/gi;
 const NAMED_ENTITIES: Readonly<Record<string, string>> = {
   amp: "&",
@@ -207,10 +216,23 @@ const NAME_SPACE_HOSTS: readonly string[] = [
 const CSS_URL = /url\((?:\s*"([^"]*)"\s*|\s*'([^']*)'\s*|([^"'()]*))\)/gi;
 /** A style's comment, or a quoted text: what looks like a comment there isn't. */
 const CSS_COMMENT = /("[^"\n]*"|'[^'\n]*')|\/\*[\s\S]*?(?:\*\/|$)/g;
+/** A character written as an escape in a style: "\68" is "h", "\:" is ":". */
+const CSS_ESCAPE = /\\(?:([0-9a-f]{1,6})[\t\n\f\r ]?|\n|([\s\S]))/gi;
 /** A web address in a style, however it is written there. */
 const CSS_ADDRESS = /(?:https?:[\\/]*|[\\/]{2}(?=[\w-]+\.))[^\s"'()<>;,]+/gi;
 const PICTURE_SETS = new Set(["srcset", "imagesrcset"]);
 const STYLE_ELEMENT = /(<style\b[^>]*>)([\s\S]*?)(?:<\/style\s*>|$)/gi;
+/** Elements that hold nothing and have no end tag. */
+const EMPTY_ELEMENTS = new Set(
+  "area base br col embed hr img input link meta source track wbr".split(" "),
+);
+/** HTML's names for spaces and for characters that show nothing. */
+const BLANK_ENTITY =
+  /&(?:[a-z]{1,4}sp|shy|zwnj|zwj|lrm|rlm|ZeroWidthSpace|NoBreak|ApplyFunction|af|InvisibleTimes|it|InvisibleComma|ic);/g;
+/** A character a reader sees. */
+const SEEN_CHARACTER = /[^\s\p{Cc}\p{Cf}\u034f]/u;
+/** Where a part for some of Outlook's versions starts (1: which) or ends. */
+const OUTLOOK_EDGE = /(<!(?:--)?\[if\b[^\]\n]{0,200}\]>|<!\[endif\](?:--)?>)/i;
 const RESOURCE_ATTRIBUTES = new Set([
   "src",
   ...PICTURE_SETS,
@@ -277,6 +299,8 @@ function visibleText(html: string): string {
 /** An opening tag, its names in small letters and its attributes in order. */
 type MarkupTag = {
   readonly index: number;
+  /** The place just after its ">". */
+  readonly end: number;
   readonly element: string;
   readonly attributes: readonly {
     readonly name: string;
@@ -287,6 +311,8 @@ type MarkupTag = {
 
 type Markup = {
   readonly tags: readonly MarkupTag[];
+  /** Every end tag ([] unless read as browsers do). */
+  readonly ends: readonly MarkupTag[];
   /** Every comment, whole, with its place ([] unless read as browsers do). */
   readonly comments: readonly {
     readonly index: number;
@@ -304,8 +330,9 @@ type Markup = {
  */
 function readMarkup(markup: string, asBrowsers: boolean): Markup {
   const tags: MarkupTag[] = [];
+  const ends: MarkupTag[] = [];
   const comments: { index: number; text: string }[] = [];
-  const all = { tags, comments };
+  const all = { tags, ends, comments };
   let at = 0;
   const take = (pattern: RegExp): string => {
     pattern.lastIndex = at;
@@ -342,13 +369,22 @@ function readMarkup(markup: string, asBrowsers: boolean): Markup {
       }
       attributes.push({ name, value });
     }
-    if (start[1] === "/") continue; // an end tag: only its quotes matter
+    const end = at + 1;
+    if (start[1] === "/") {
+      ends.push({
+        index,
+        end,
+        element: start.slice(2).toLowerCase(),
+        attributes,
+      });
+      continue;
+    }
     const element = start.slice(1).toLowerCase();
-    tags.push({ index, element, attributes });
+    tags.push({ index, end, element, attributes });
     if (asBrowsers && hasOwn(END_OF, element)) {
-      const end = take(END_OF[element]);
-      if (end === "") return all;
-      at -= end.length;
+      const close = take(END_OF[element]);
+      if (close === "") return all;
+      at -= close.length;
     }
   }
 }
@@ -358,17 +394,54 @@ function blank(part: string): string {
   return part.replace(/[^\n]/g, " ");
 }
 
+/** A style without its comments: every line and every place stays. */
+function withoutComments(css: string): string {
+  return css.replace(CSS_COMMENT, (part, quoted) => quoted ?? blank(part));
+}
+
+/** A style with every escape replaced by the character it stands for. */
+function withoutEscapes(css: string): string {
+  return css.replace(CSS_ESCAPE, (_, code?: string, character = "") => {
+    if (code === undefined) return character;
+    const point = Number.parseInt(code, 16);
+    return point > 0 && point <= 0x10ffff
+      ? String.fromCodePoint(point)
+      : "\ufffd";
+  });
+}
+
+/** An address in a style, and how many line ends stand before it there. */
+type StyleAddress = { readonly address: string; readonly lines: number };
+
 /**
- * The web addresses in a style that stand outside url(…), such as
- * @import "…" and image-set("…"), with their places: CSS_URL finds the rest.
+ * The web addresses in a style that a search for url(…) in the HTML doesn't
+ * find: those that stand outside it, such as @import "…" and image-set("…"),
+ * and any address or url(…) written with escapes. A mail program reads
+ * "\68ttps:" as "https:", so such a style is read once more without them.
  */
-function bareAddresses(css: string): RegExpMatchArray[] {
-  return [
-    ...css
-      .replace(CSS_COMMENT, (part, quoted) => quoted ?? blank(part))
-      .replace(CSS_URL, blank)
-      .matchAll(CSS_ADDRESS),
-  ];
+function styleAddresses(css: string): StyleAddress[] {
+  const written = withoutComments(css);
+  const addressesIn = (
+    text: string,
+    pattern: RegExp,
+    asWritten = text,
+  ): StyleAddress[] => {
+    const lineOf = lineCounter(asWritten);
+    return [...text.matchAll(pattern)].map((found) => ({
+      address: found[1] ?? found[2] ?? found[3] ?? found[0],
+      lines: lineOf(found.index) - 1,
+    }));
+  };
+  const outside = (text: string) =>
+    addressesIn(text.replace(CSS_URL, blank), CSS_ADDRESS, text);
+  const plain = outside(written);
+  if (!written.includes("\\")) return plain;
+  const read = withoutEscapes(written);
+  const known = new Set(
+    [...plain, ...addressesIn(written, CSS_URL)].map(({ address }) => address),
+  );
+  const hidden = [...addressesIn(read, CSS_URL), ...outside(read)];
+  return [...plain, ...hidden.filter(({ address }) => !known.has(address))];
 }
 
 function textUrls(value: string): string[] {
@@ -619,6 +692,20 @@ function applyBlocks(
   return result + body.slice(at);
 }
 
+/**
+ * The longest promo code the site took before W4. Emails prepared back then
+ * hold it as it is, and must still read as current.
+ */
+const OLD_CODE_MAX = 30;
+
+/** The promo code in an email: a longer one may break, to fit a phone. */
+function codeHtml(code: string): string {
+  const shown = escapeHtml(code);
+  return code.length > OLD_CODE_MAX
+    ? `<span style="display:inline-block;word-break:break-all;">${shown}</span>`
+    : shown;
+}
+
 export type TemplateRender = {
   /** Empty whenever there is a problem. */
   readonly html: string;
@@ -695,7 +782,8 @@ export function renderEmailTemplate(
   const fill = (value: string, part: string, escape: boolean): string =>
     value.replace(TEMPLATE_PLACEHOLDER, (whole: string, name: string) => {
       if (hasOwn(values, name) && typeof values[name] === "string") {
-        return escape ? escapeHtml(values[name]) : values[name];
+        if (!escape) return values[name];
+        return (name === "OFFER_CODE" ? codeHtml : escapeHtml)(values[name]);
       }
       add(
         `${part}: {{${name}}} has no value here (${unavailable[name] ?? "no value is defined for it"})`,
@@ -881,12 +969,13 @@ function siteLinkProblem(url: URL, context: LinkContext): string | null {
 
 /**
  * One clickable link's problem, or null. Allowed: https://www.bouncing-forward.com
- * pages (join and calendar links exactly as expected) and a whole Mailchimp
- * merge tag such as *|UNSUB|*. Messages name hosts at most.
+ * pages (join and calendar links exactly as expected) and Mailchimp's own
+ * links (MAILCHIMP_LINK). Messages name hosts at most.
  */
 function linkProblem(raw: string, context: LinkContext): string | null {
   const href = raw.trim();
-  if (MERGE_TAG_ONLY.test(href)) return null;
+  if (MAILCHIMP_LINK.test(href)) return null;
+  if (MERGE_TAG_ONLY.test(href)) return MESSAGES.tagLink;
   if (!href) return "an empty link";
   if (/^mailto:/i.test(href)) return MESSAGES.mailto;
   let url: URL;
@@ -922,7 +1011,7 @@ function resourceProblem(
   hosts: readonly string[],
   what: string,
 ): string | null {
-  if (!value || MERGE_TAG_ONLY.test(value)) return null;
+  if (!value) return null;
   let url: URL;
   try {
     url = new URL(value.startsWith("//") ? `https:${value}` : value);
@@ -939,7 +1028,7 @@ function resourceProblem(
 /**
  * Problems with a rendered email: every clickable link must be an
  * https://www.bouncing-forward.com page (join and calendar links exactly as
- * expected for its session) or a whole Mailchimp merge tag such as
+ * expected for its session) or one of Mailchimp's own links such as
  * *|UNSUB|*; images come only from Mailchimp's CDN or BF; the head's
  * stylesheet only from Google Fonts; no <script>, <base> or <form>; no
  * meeting or Preview address anywhere; a greeting uses *|FNAME|*. Outlook's
@@ -1005,11 +1094,15 @@ function contentFindings(html: string, context: LinkContext): ContentFinding[] {
     line = lineCounter(html)(script.index);
     add("a <script> element: emails never carry scripts");
   }
-  /** `lineOf`: the line a place in `markup` has in the whole email. */
+  /**
+   * `lineOf`: the line a place in `markup` has in the whole email. `styles`:
+   * read the style attributes too, where no tag can have been cut off.
+   */
   const checkTags = (
     markup: string,
     lineOf: (index: number) => number,
     asBrowsers = false,
+    styles = asBrowsers,
   ): Markup["comments"] => {
     const { tags, comments } = readMarkup(markup, asBrowsers);
     for (const { index, element, attributes } of tags) {
@@ -1041,8 +1134,8 @@ function contentFindings(html: string, context: LinkContext): ContentFinding[] {
         ) {
           add("a <meta> refresh: emails must not move the reader to a page");
         }
-        if (asBrowsers && name === "style") {
-          for (const [address] of bareAddresses(value)) {
+        if (styles && name === "style") {
+          for (const { address } of styleAddresses(value)) {
             addAddress(address, styleProblem);
           }
         }
@@ -1070,7 +1163,12 @@ function contentFindings(html: string, context: LinkContext): ContentFinding[] {
   const comments = context.own ? checkTags(html, lineCounter(html), true) : [];
   const partLine = lineCounter(html);
   for (const { index, text } of comments) {
-    checkTags(text, (place) => partLine(index + place));
+    checkTags(
+      text,
+      (place) => partLine(index + place),
+      false,
+      OUTLOOK_PART.test(text),
+    );
   }
   // Decoded first: a style attribute may write its quotes as &quot;.
   const decoded = decodeEntities(html);
@@ -1082,10 +1180,10 @@ function contentFindings(html: string, context: LinkContext): ContentFinding[] {
   if (context.own) {
     const ruleLine = lineCounter(html);
     for (const sheet of html.matchAll(STYLE_ELEMENT)) {
-      const start = sheet.index + sheet[1].length;
-      for (const found of bareAddresses(sheet[2])) {
-        line = ruleLine(start + (found.index ?? 0));
-        addAddress(found[0], styleProblem);
+      const start = ruleLine(sheet.index + sheet[1].length);
+      for (const { address, lines } of styleAddresses(sheet[2])) {
+        line = start + lines;
+        addAddress(address, styleProblem);
       }
     }
   }
@@ -1159,16 +1257,127 @@ const MAIN_LINK: Readonly<Record<EmailId, keyof EmailLinks>> = {
   "07": "offer",
 };
 
+/** True when a reader sees words in this text: more than blanks and tags. */
+function showsWords(text: string): boolean {
+  return SEEN_CHARACTER.test(
+    decodeEntities(text.replace(MERGE_TAG, "").replace(BLANK_ENTITY, "")),
+  );
+}
+
 /**
- * The address of every <a> in the HTML as it is written, comments (Outlook's
- * parts) aside. Mailchimp reads its merge tags there, before any entity is
- * decoded. A browser follows a link's first href and ignores a second one.
+ * True when an element's own tag hides it: in a browser, or (`outlook`) in
+ * Outlook for Windows, which has mso-hide and doesn't know the word "hidden"
+ * (builders put it on a link of their own around Outlook's button).
  */
-function anchorLinks(html: string): string[] {
-  return readMarkup(html, true).tags.flatMap(({ element, attributes }) => {
-    const href = attributes.find(({ name }) => name === "href");
-    return element === "a" && href ? [href.value.trim()] : [];
-  });
+function hidesItself(
+  attributes: MarkupTag["attributes"],
+  outlook: boolean,
+): boolean {
+  if (!outlook && attributes.some(({ name }) => name === "hidden")) return true;
+  const style = attributes.find(({ name }) => name === "style")?.value ?? "";
+  // The last rule for a property counts, unless an !important one stands.
+  const rules = new Map<string, string>();
+  const read = withoutEscapes(withoutComments(decodeEntities(style)));
+  for (const rule of read.toLowerCase().split(";")) {
+    const [name, ...rest] = rule.split(":");
+    const value = rest.join(":").replace(/\s+/g, "");
+    const before = rules.get(name.trim()) ?? "";
+    if (!before.endsWith("!important") || value.endsWith("!important")) {
+      rules.set(name.trim(), value);
+    }
+  }
+  const is = (property: string, ...values: readonly string[]) =>
+    values.includes((rules.get(property) ?? "").replace("!important", ""));
+  return (
+    is("display", "none") ||
+    is("visibility", "hidden", "collapse") ||
+    (outlook && is("mso-hide", "all"))
+  );
+}
+
+/**
+ * The address of every link a reader can click, as it is written: an <a> with
+ * words or a picture in it, where no tag hides it or what it stands in.
+ * Comments (Outlook's parts) don't count. Mailchimp reads its merge tags in
+ * the address before any entity is decoded, and a browser follows a link's
+ * first href. With `outlook`, as Outlook for Windows shows the email
+ * (asOutlook): the buttons drawn for it (VML) are links too.
+ */
+function clickableLinks(html: string, outlook = false): string[] {
+  const { tags, ends, comments } = readMarkup(html, true);
+  const endTags = new Set(ends);
+  const links: string[] = [];
+  /** The open link, and whether there is anything in it to click. */
+  let link: { readonly href: string; shows: boolean } | null = null;
+  /** The element that hides what follows, and how many of its kind are open. */
+  let hidden: { readonly element: string; open: number } | null = null;
+  let from = 0;
+  const pieces = [
+    ...tags,
+    ...ends,
+    ...comments.map(({ index, text }) => ({
+      index,
+      end: index + text.length,
+      element: "!--",
+      attributes: [],
+    })),
+  ].sort((a, b) => a.index - b.index);
+  for (const piece of pieces) {
+    const { element, attributes } = piece;
+    if (link && !hidden && showsWords(html.slice(from, piece.index))) {
+      link.shows = true;
+    }
+    from = piece.end;
+    // Links never stand in one another: any <a> or </a> ends the one before.
+    if (element === "a") {
+      if (link?.shows) links.push(link.href);
+      link = null;
+    }
+    if (endTags.has(piece)) {
+      if (hidden?.element === element) hidden.open -= 1;
+      if (hidden?.open === 0) hidden = null;
+      continue;
+    }
+    if (hidden) {
+      if (hidden.element === element) hidden.open += 1;
+      continue;
+    }
+    if (hidesItself(attributes, outlook)) {
+      if (!EMPTY_ELEMENTS.has(element)) hidden = { element, open: 1 };
+      continue;
+    }
+    const href = attributes.find(({ name }) => name === "href")?.value.trim();
+    if (element === "a" && href !== undefined) link = { href, shows: false };
+    if (element === "img" && link) link.shows = true;
+    if (outlook && element.startsWith("v:") && href) links.push(href);
+  }
+  return links;
+}
+
+/**
+ * The email as Outlook for Windows reads it: the parts meant for it stand
+ * open, and those it leaves out (<!--[if !mso]><!--> … <!--<![endif]-->) are
+ * gone.
+ */
+function asOutlook(html: string): string {
+  let inPart = false;
+  let shown = true;
+  return html
+    .split(OUTLOOK_EDGE)
+    .map((piece, index) => {
+      if (index % 2 === 0) {
+        // At a part's end, "<!--" only starts the mark that ends it.
+        const part = inPart ? piece.replace(/<!--\s*$/, "") : piece;
+        return shown ? part : "";
+      }
+      const condition = /\[if\b([^\]]*)\]/i.exec(piece)?.[1];
+      inPart = condition !== undefined;
+      shown =
+        condition === undefined ||
+        (/\b(?:mso|vml)\b/i.test(condition) && !/!|\blte?\b/i.test(condition));
+      return "";
+    })
+    .join("");
 }
 
 /** True when a link opens the page `target` (a query such as utm_… aside). */
@@ -1333,10 +1542,11 @@ function whereWords(lines: readonly number[]): string {
 /**
  * What is wrong with an email the owner wrote, in the owner's words (empty
  * when nothing is): it must be a whole email with the unsubscribe link and the
- * one link the email exists for, both there for every reader whatever its
- * Mailchimp conditions say; hold no placeholder, broken letter or Mailchimp
- * tag or condition left open; and keep every rule emailContentProblems has
- * for links, pictures and addresses.
+ * one link the email exists for, both there to click for every reader whatever
+ * its Mailchimp conditions say, and the second in Outlook's own button too;
+ * hold no placeholder, broken letter or Mailchimp tag or condition left open;
+ * and keep every rule emailContentProblems has for links, pictures and
+ * addresses.
  * So an own email can only lead where the standard one does: to this site's
  * pages and Mailchimp's own links. Messages name hosts at most, never an
  * address taken from the email.
@@ -1388,39 +1598,64 @@ export function ownEmailProblems(
   const condition = conditionProblem(html);
   if (condition !== null) add(condition);
   const main = site[MAIN_LINK[id]];
+  const toMain = (link: string) => leadsTo(decodeEntities(link).trim(), main);
   const linksFor = (copy: string) => {
-    const links = anchorLinks(copy);
+    const links = clickableLinks(copy);
+    const inOutlook = clickableLinks(asOutlook(copy), true);
+    const found = links.filter(toMain).length;
+    const there = inOutlook.filter(toMain).length;
+    // The links only Outlook has that open another page.
+    const others = links.filter((link) => !toMain(link));
+    const astray = inOutlook.filter((link) => {
+      const same = others.indexOf(link);
+      if (same >= 0) others.splice(same, 1);
+      return same < 0 && !toMain(link);
+    });
     return {
       unsubscribe: links.some((link) => /^\*\|UNSUB\|\*$/i.test(link)),
-      main: links.some((link) => leadsTo(decodeEntities(link).trim(), main)),
+      main: found,
+      // Outlook needs the button too, and each one drawn for it must open the
+      // same page. It may have fewer: a second one that only phones show.
+      outlook: there >= found || (there > 0 && astray.length === 0),
     };
   };
   const all = linksFor(html);
+  const readers = readerCopies(html).map(linksFor);
   if (!all.unsubscribe) add(words.noUnsubscribe);
-  if (!all.main) add(fillWords(words.mainLink, { url: main }));
+  if (all.main === 0) add(fillWords(words.mainLink, { url: main }));
   if (
-    readerCopies(html)
-      .map(linksFor)
-      .some(
-        (links) =>
-          (all.unsubscribe && !links.unsubscribe) || (all.main && !links.main),
-      )
+    readers.some(
+      (links) =>
+        (all.unsubscribe && !links.unsubscribe) ||
+        (all.main > 0 && links.main === 0),
+    )
   ) {
     add(words.hiddenLink);
+  } else if (readers.some((links) => !links.outlook)) {
+    add(fillWords(words.outlookLink, { url: main }));
   }
   return problems;
 }
 
+/** A link's whole tag, quoted values included. */
+const LINK_TAG = /<(?:a|area)\b(?:"[^"]*"|'[^']*'|[^"'>])*>/gi;
+/** The name of a target attribute other than target="_blank". */
+const OTHER_TARGET =
+  /(?<=[\s/"'])target(?=[\s=/>])(?!\s*=\s*["']?_blank["'\s/>])/gi;
+
 /**
  * The copy of an email the manager's preview shows in its frame. The frame
- * lets nothing open a new tab, so with this every link without a target of
- * its own does nothing, instead of opening inside the frame.
+ * lets nothing open a new tab, so with this every link does nothing, instead
+ * of opening inside the frame: one with another target of its own (such as
+ * "_self") loses it here.
  */
 export function framedEmail(html: string): string {
-  return html.replace(
-    /<head\b[^>]*>|(?=<body[\s>])/i,
-    (tag) => `${tag}<base target="_blank">`,
-  );
+  return html
+    .replace(LINK_TAG, (tag) => tag.replace(OTHER_TARGET, "data-target"))
+    .replace(
+      /<head\b[^>]*>|(?=<body[\s>])/i,
+      (tag) => `${tag}<base target="_blank">`,
+    );
 }
 
 /**

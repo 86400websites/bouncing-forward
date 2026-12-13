@@ -212,6 +212,8 @@ export type MailchimpEmailRow = {
   readonly upToDate: boolean | null;
   /** Scheduled, but not for its planned time (scheduledElsewhere). */
   readonly elsewhere: boolean;
+  /** Scheduled to go to other people than planned (recipientsCurrent). */
+  readonly wrongPeople: boolean;
 };
 
 /** What every operation answers; `emails` is filled by status only. */
@@ -2355,6 +2357,7 @@ type DraftAction =
       readonly kind: "live";
       readonly expected: Expectation;
       readonly campaign: CampaignInfo;
+      readonly wrongPeople: boolean;
       readonly current: boolean;
     };
 
@@ -2465,13 +2468,15 @@ export async function prepare(
         );
       } else if (LIVE_STATUSES.has(copy.status)) {
         const segmentId = setup.segmentIds.get(item.segment.key) ?? null;
+        const peopleOk = recipientsCurrent(copy, segmentId, audienceId);
         actions.push({
           kind: "live",
           expected: item,
           campaign: copy,
+          wrongPeople: copy.status === "schedule" && !peopleOk,
           current:
             settingsCurrent(copy, item) &&
-            recipientsCurrent(copy, segmentId, audienceId) &&
+            peopleOk &&
             contentCurrent(contents.get(copy.id), item.html),
         });
       } else {
@@ -2561,7 +2566,9 @@ export async function prepare(
         steps.info(
           `${label(item.id)}: "${item.title}" is ${statusWords(action.campaign, definition)} in Mailchimp, so it is left untouched`,
         );
-        if (!action.current) {
+        if (action.wrongPeople) {
+          steps.problem(wrongPeopleLine(item, action.campaign, definition));
+        } else if (!action.current) {
           const advice = olderWordsAdvice(
             item.id,
             action.campaign,
@@ -2750,6 +2757,32 @@ function missed(plannedAt: Date, now: Date): boolean {
   return plannedAt.getTime() <= now.getTime() + SCHEDULE_LEAD_MS;
 }
 
+/**
+ * True when an email's planned time can't be met any more: taken back now, it
+ * would go to nobody until it has a later one. Not 05, which past its time
+ * still goes, a little later.
+ */
+export function timeGone(
+  id: CampaignEmailId,
+  plannedAt: Date | null,
+  now: Date,
+): boolean {
+  return id !== "05" && plannedAt !== null && missed(plannedAt, now);
+}
+
+/**
+ * The line for an email that Mailchimp will send to other people than planned
+ * (another segment, the whole audience, or a segment that is gone). It must
+ * never go out like that, however soon it is due: nobody getting it is better.
+ */
+function wrongPeopleLine(
+  item: Expectation,
+  copy: CampaignInfo,
+  definition: CampaignDefinition,
+): string {
+  return `${label(item.id)}: "${item.title}" is ${statusWords(copy, definition)}, but not for the people it is meant for (the segment "${item.segment.name}"): unschedule it now, even shortly before it goes, then prepare again and schedule`;
+}
+
 /** What to do about a scheduled email whose words or settings are older. */
 function olderWordsAdvice(
   id: CampaignEmailId,
@@ -2767,10 +2800,9 @@ function olderWordsAdvice(
       text: "too late to change it in time, so leave it as it is",
     };
   }
-  const later = id !== "05" && plannedAt !== null && missed(plannedAt, now);
   return {
     inTime,
-    text: `${later ? "choose a later time for it in Details and publish, then " : ""}unschedule it, prepare again, then schedule`,
+    text: `${timeGone(id, plannedAt, now) ? "choose a later time for it in Details and publish, then " : ""}unschedule it, prepare again, then schedule`,
   };
 }
 
@@ -3063,7 +3095,8 @@ function slotFindings(
  * Mailchimp with the current words, and the tags and segments pass prepare's
  * checks (each once, of the right kind, with its rule unchanged). One that
  * goes out too soon to be given the current words is only reported: the
- * others must still go out (changeInTime). 05 waits
+ * others must still go out (changeInTime). One scheduled to go to other people
+ * always refuses the run (wrongPeopleLine). 05 waits
  * for the replay link and 06 and
  * 07 for 05; an email whose time has passed (or is less than 5 minutes away)
  * is reported and left unscheduled (02, 06 and 07 with the hint to choose a
@@ -3177,9 +3210,12 @@ export async function schedule(
       }
       const copy = copies[0];
       const segmentId = segmentIds.get(item.segment.key) ?? null;
-      const settingsOk =
-        settingsCurrent(copy, item) &&
-        recipientsCurrent(copy, segmentId, audienceId);
+      const peopleOk = recipientsCurrent(copy, segmentId, audienceId);
+      const settingsOk = settingsCurrent(copy, item) && peopleOk;
+      if (copy.status === "schedule" && !peopleOk) {
+        problems.push(wrongPeopleLine(item, copy, definition));
+        continue;
+      }
       if (copy.status === "save") {
         if (!settingsOk || !contentCurrent(contents.get(copy.id), item.html)) {
           problems.push(
@@ -3677,6 +3713,7 @@ type MailchimpState = {
   readonly copies: number;
   readonly campaignId: string | null;
   readonly upToDate: boolean | null;
+  readonly wrongPeople: boolean;
 };
 
 /**
@@ -3778,14 +3815,17 @@ export async function status(
         const copy = copies[0] ?? null;
         const item = expected.get(id) ?? null;
         let upToDate: boolean | null = null;
+        let wrongPeople = false;
         if (copy && item) {
           const stored = contents.get(copy.id);
           const segmentId = setup.segmentIds.get(item.segment.key) ?? null;
+          const peopleOk = recipientsCurrent(copy, segmentId, audienceId);
+          wrongPeople = copy.status === "schedule" && !peopleOk;
           upToDate =
             stored === null || stored === undefined
               ? null
               : settingsCurrent(copy, item) &&
-                recipientsCurrent(copy, segmentId, audienceId) &&
+                peopleOk &&
                 contentCurrent(stored, item.html);
         }
         const goingOut = copy !== null && goingOutNow(copy, now);
@@ -3796,6 +3836,7 @@ export async function status(
           copies: copies.length,
           campaignId: copy ? copy.id : null,
           upToDate,
+          wrongPeople,
         });
         if (copies.length > 1) {
           steps.problem(
@@ -3819,8 +3860,10 @@ export async function status(
           );
         } else if (inPlan && !copy) {
           steps.info(`${label(id)}: not in Mailchimp yet: prepare creates it`);
-        } else if (inPlan && copy) {
-          if (upToDate === false) {
+        } else if (inPlan && item && copy) {
+          if (wrongPeople) {
+            steps.problem(wrongPeopleLine(item, copy, definition));
+          } else if (upToDate === false) {
             const plannedAt = planned.get(id) ?? null;
             steps.warn(
               copy.status === "save"
@@ -3888,6 +3931,7 @@ export async function status(
           plannedAt,
           now,
         ),
+      wrongPeople: state?.status === "schedule" && state.wrongPeople,
     };
   });
   const answer: MailchimpStatus = {

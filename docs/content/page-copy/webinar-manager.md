@@ -779,6 +779,10 @@ Mailchimp’s step-by-step lines from
 
 > Changed emails: {emails}. If they’re already scheduled in Mailchimp, unschedule them in section 5. Then prepare the emails and schedule them again.
 
+#### publish.emailsTooLate
+
+> Too late for the new send time: {emails}. If an email is already scheduled in Mailchimp for another time, leave it there for now, or nobody gets it. First choose a later time in section 2, save and publish again.
+
 #### publish.emailOneChanged
 
 > Email 01 changed. In this webinar’s own flow in Mailchimp, replace the email’s HTML and subject line with the ones in section 5, and make sure the flow is on. Don’t make a second flow.
@@ -794,6 +798,10 @@ Mailchimp’s step-by-step lines from
 #### publish.replayAdded
 
 > The replay link is in. Press “Schedule the emails” in section 5 again, or {emails} won’t go out.
+
+#### publish.replayRemoved
+
+> The replay link is gone, so the replay page has no replay to show. Emails that need it: {emails}. If they’re already scheduled in Mailchimp, unschedule them in section 5 now, or put the link back and publish.
 
 #### publish.checkMailchimp
 
@@ -992,6 +1000,14 @@ Mailchimp’s step-by-step lines from
 #### mailchimp.statusScheduledLate
 
 > Scheduled for {when} with older words: too late to change, so leave it as it is
+
+#### mailchimp.statusScheduledMissed
+
+> Scheduled with older words, and too late for its new time: see the note above before you unschedule it
+
+#### mailchimp.statusScheduledWrong
+
+> Scheduled, but not for the right people: unschedule it now (see the note above)
 
 #### mailchimp.statusSending
 

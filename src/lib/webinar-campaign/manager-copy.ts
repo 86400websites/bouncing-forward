@@ -271,6 +271,8 @@ export const MANAGER_COPY = {
       "Published here. The site will show it once the manager is switched on.",
     emailsChanged:
       "Changed emails: {emails}. If they’re already scheduled in Mailchimp, unschedule them in section 5. Then prepare the emails and schedule them again.",
+    emailsTooLate:
+      "Too late for the new send time: {emails}. If an email is already scheduled in Mailchimp for another time, leave it there for now, or nobody gets it. First choose a later time in section 2, save and publish again.",
     emailOneChanged:
       "Email 01 changed. In this webinar’s own flow in Mailchimp, replace the email’s HTML and subject line with the ones in section 5, and make sure the flow is on. Don’t make a second flow.",
     emailOneTag:
@@ -279,6 +281,8 @@ export const MANAGER_COPY = {
       "No longer part of this webinar: {emails}. If they’re scheduled in Mailchimp, unschedule them in section 5, or they’ll still go out.",
     replayAdded:
       "The replay link is in. Press “Schedule the emails” in section 5 again, or {emails} won’t go out.",
+    replayRemoved:
+      "The replay link is gone, so the replay page has no replay to show. Emails that need it: {emails}. If they’re already scheduled in Mailchimp, unschedule them in section 5 now, or put the link back and publish.",
     checkMailchimp:
       "To be sure, press “Check Mailchimp” in section 5: it names each of emails 02 to 07 that still has older words or another time, or isn’t scheduled yet. It can’t see email 01’s flow: compare that one with section 5 yourself.",
     stale:
@@ -347,6 +351,10 @@ export const MANAGER_COPY = {
       "Scheduled with older words: unschedule it, prepare, then schedule it again",
     statusScheduledLate:
       "Scheduled for {when} with older words: too late to change, so leave it as it is",
+    statusScheduledMissed:
+      "Scheduled with older words, and too late for its new time: see the note above before you unschedule it",
+    statusScheduledWrong:
+      "Scheduled, but not for the right people: unschedule it now (see the note above)",
     statusSending: "Sending",
     statusSent: "Sent",
     statusPaused: "Paused",

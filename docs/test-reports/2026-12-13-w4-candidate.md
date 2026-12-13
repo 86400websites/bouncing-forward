@@ -16,6 +16,10 @@ rehearsals and the repository's browser tests below ran after that, on the code 
 pull request. The deliberate mistakes, the random emails and the builder's reviews came
 before it.
 
+The independent review's first round then led to nine fixes. After them the static
+checks, the unit tests, the rehearsals and the browser tests all ran once more, on the
+fixed code. The numbers below are from that run.
+
 ## Where it ran
 
 On one Windows computer with Node 24, against the production build (`next start`).
@@ -33,7 +37,7 @@ day of the webinar was played through. The settings were dummies.
 | `pnpm lint`                                           | pass                           |
 | `pnpm exec prettier --check --end-of-line auto .`     | pass                           |
 | `git diff --check`                                    | pass                           |
-| `pnpm run test:unit`                                  | 477 tests, 477 pass, 0 skipped |
+| `pnpm run test:unit`                                  | 480 tests, 480 pass, 0 skipped |
 | `pnpm build`                                          | pass                           |
 | `node scripts/generate-email-templates.mjs --check`   | pass                           |
 | `node scripts/webinar-campaign.mjs copy-file --check` | pass (98 strings)              |
@@ -82,7 +86,10 @@ database than TEST.
 | `pages`, desktop                                      | 10 passed, 9 failed                                               |
 | `pages`, phone                                        | 10 passed, 8 failed (the same without PG-002, a desktop-only one) |
 
-Every failure is the same on an unchanged copy of `main` on this computer:
+The last run had one failure more: the test program itself crashed during PG-008 on the
+phone size (Windows code 3221226505). Repeated three times, PG-008 passed each time.
+
+Every failure in the table is the same on an unchanged copy of `main` on this computer:
 
 - **Only because it ran locally:** WB-001 (`next start` answers `OPTIONS` by itself;
   Vercel doesn't), PG-001 and PG-009 (`/_vercel/insights/script.js` exists only on
@@ -127,8 +134,27 @@ middle by a tag, inside a part meant for Outlook: they open nothing.
 Three rounds of read-only reviewers, each finding handed to another one to refute: the
 whole build, then the fixes, then the fixes of the fixes (39 findings in the second round,
 26 in the third, none of them blocking). What they found and what changed is in
-`docs/sprint-prompts/W4-webinar-emails-and-form.md`. The independent review is still to
-come.
+`docs/sprint-prompts/W4-webinar-emails-and-form.md`.
+
+## The independent review's first round
+
+Codex reviewed `9608460` and found seven blocking points and three smaller ones
+(`docs/code-reviews/W4-webinar-emails-and-form-review.md`). Nine are fixed, one is left for
+later. What was checked besides the runs above:
+
+- **The new tests fail on the reviewed code.** The two changed test files were run against
+  `9608460`: nine tests fail there, and between them they cover all nine fixes.
+- **The reviewer's own examples** were tried on both versions: a link with nothing to
+  click, an Outlook button that leads to another page, a Mailchimp tag as an address, a
+  picture's address written in CSS escapes, and a link that opens inside the preview. Each
+  passed before, and each is refused now (the last one opens nothing).
+- **The standard emails** were made by the code on `main` and by the fixed code, with a
+  short code, with one of 30 characters and without one: all seven are the same, byte for
+  byte.
+- **The owner's seven emails** for 20 January still pass without a change.
+- **Nothing ordinary is refused.** Seventeen buttons, footers and hidden parts, modelled on
+  what Mailchimp, Stripo, Beefree, Unlayer, MJML, Maizzle, Cerberus and Campaign Monitor
+  write, were tried on the fixed code: all pass.
 
 ## Seen once, not reproduced
 
