@@ -1,8 +1,23 @@
 # Bouncing Forward — Project Status
 
-_Last updated: 13 December 2026 (W4, the owner's own webinar emails and the simple form: pull request #63, not merged; the independent review's first round is worked in, and its second look at those fixes is open. W1, W2 and W3 are merged and live since 3 December)._
+_Last updated: 13 December 2026 (W4, the owner's own webinar emails and the simple form, is merged and live since today: #63, `63f5e01`. W5, the instruction for copying the webinar system to another website, is pull request #64, not merged. W1, W2 and W3 are merged and live since 3 December)._
 
-## W4 — own webinar emails and the simple form — PR #63, not merged (12–13 Dec)
+## W5 — copy the webinar system to another website — PR #64, not merged (13 Dec)
+
+- **What the owner asked for** (12 Dec, with W4): "a full instruction for us to
+  copy the exact webinar system end to end from the report, webinar manager,
+  email automations etc so that I can apply this to my other websites too".
+- **What it is:** the instruction (`docs/WEBINAR-SYSTEM-COPY-GUIDE.md`), the tool
+  Claude Code runs in it (`scripts/copy-webinar-system.mjs`) and the tool's unit
+  test. Nothing on this website changes.
+- **It works only from `main`:** the guide's first step is a clone of `main`.
+- **From then on** a change to the webinar system can make that unit test fail:
+  the tool no longer fits the changed code. Correct the tool in the same pull
+  request, so that the other websites can still be updated.
+- Not tried yet: a copy on real accounts. The guide's trial webinar (part E) is
+  that test, once for each website.
+
+## W4 — own webinar emails and the simple form — merged and live (13 Dec, #63)
 
 - **What the owner asked for** (in chat, 12 Dec), to run the live webinar of
   Wednesday 20 January 2027 with it:
@@ -27,7 +42,20 @@ _Last updated: 13 December 2026 (W4, the owner's own webinar emails and the simp
   - The optional last name went with the country ("remove everything else from
     the form"). The sign-up address still accepts both, for pages opened
     before the release.
-- **Waiting on the owner** (doesn't hold up the merge): the manager's new words
+- **Merged** by the owner's decision of 13 Dec as `63f5e01`, after both GitHub
+  checks passed on `98e2f3c`. The live site ran it within a minute. Looked at
+  read-only, on phone and desktop size: the 20 January page shows the new form,
+  without errors; the joining link, the calendar file, the replay page and the
+  rest of the site answer as before. Nobody was signed up.
+- **For the webinar of 20 January the owner does this in the manager** (runbook
+  22.4 and 22.12): empty the closing line, which repeats the newsletter sentence;
+  add the seven emails and their subject lines; set the code `BF-Webinar` and the
+  offer's end (26 January 2027, 01:59 SAST); save and preview; replace email 01 in
+  the webinar's one Mailchimp flow, which stays on; publish; register once with a
+  new address; prepare and schedule (unschedule first whatever is already
+  scheduled). After the webinar: the replay link, publish, prepare, and **schedule
+  again**, or 05 to 07 never go out.
+- **Still waiting on the owner:** the manager's new words
   (`docs/content/page-copy/webinar-manager.md`), the changed lines WB-003 and
   WB-004 and the new lines WB-033…WB-037
   (`docs/test-reports/2026-12-12-w4-feature-lines-proposed.md`).
@@ -38,11 +66,14 @@ _Last updated: 13 December 2026 (W4, the owner's own webinar emails and the simp
 - **After the first publish with W4, never put the earlier version back** while
   that webinar is live: its joining link would answer with an error
   (`docs/WEBINAR-CAMPAIGN.md` §15).
-- **Independent review (13 Dec):** Codex found seven blocking points and three
-  smaller ones on `9608460`, none in the public page or the sign-up. Nine are
-  fixed in `346d5a3`. One is left for later: the browser's Back and Forward can
-  leave the manager without asking about unsaved changes, so save first
-  (`docs/WEBINAR-CAMPAIGN.md` §22.9).
+- **Independent review (13 Dec), two rounds, both REQUEST CHANGES.** Round 1 found
+  seven blocking points and three smaller ones on `9608460`, none in the public
+  page or the sign-up. Nine were worked on in `346d5a3`; one is left for later: the
+  browser's Back and Forward can leave the manager without asking about unsaved
+  changes, so save first (`docs/WEBINAR-CAMPAIGN.md` §22.9). Round 2 looked at those
+  fixes only: five are closed, four leave rare cases. **The owner accepted those
+  and decided to merge.** What they are, and what to do until they are fixed, is
+  at the end of `docs/code-reviews/W4-webinar-emails-and-form-review.md`.
 - **Still unverified:** whether Mailchimp keeps an email's HTML exactly as sent.
   If it does not, the manager says so and refuses to schedule (fails closed).
 - **Found, not caused by W4:** five page checks of the browser suite expect
@@ -50,8 +81,8 @@ _Last updated: 13 December 2026 (W4, the owner's own webinar emails and the simp
   `docs/test-reports/2026-12-13-w4-candidate.md` says what each one expects).
   They are not part of a pull request's automatic checks. They need a small
   sprint of their own, or the approved lines need updating.
-- Not recorded anywhere: whether the owner's end-to-end test planned for the
-  evening of 3 December (next section) took place.
+- The owner's end-to-end test planned for the evening of 3 December (next
+  section) didn't take place then. Nothing here says that one took place later.
 
 ## W1, W2 and W3 — approved and merged (3 Dec)
 
