@@ -12,12 +12,19 @@ import {
   PrimaryCta,
   SecondaryCta,
 } from "@/components/site/begin-your-crossing";
+import { HomeWebinarBanner } from "@/components/site/home-webinar-banner";
 
 export const metadata: Metadata = {
   title: { absolute: "Bouncing Forward | Setbacks Don’t Get the Last Word" },
   description:
     "The setback wasn’t your choice. The next step is. Built from a real story, for anyone in their hardest chapter.",
 };
+
+/*
+ * Rebuilt every five minutes, so the webinar banner (after the three offers)
+ * leaves the page within minutes of the conversation's start.
+ */
+export const revalidate = 300;
 
 /* Copy source: Home_Page-3.docx — Home page rework, verbatim. */
 
@@ -361,6 +368,9 @@ export default function HomePage() {
           </FadeIn>
         </div>
       </section>
+
+      {/* ── Webinar banner — until 20 Jan 2027, 12:00 GMT ────── */}
+      <HomeWebinarBanner />
 
       {/* ── Screen 5 — The next step is yours ────────────────── */}
       <section className="bg-muted">
