@@ -65,10 +65,10 @@ export function HomeWebinarBanner() {
 
             {/* Photo: the navy column starts at the photo's middle, as on
                 the poster, and runs up to the top of the section on
-                wider screens, on to the page edge. On very wide screens the photo's
-                right edge fades into the navy instead of stopping abruptly. */}
-            <div className="-mr-5 flex items-end justify-end pt-10 sm:-mr-6 md:pt-12 lg:-mr-8 lg:pt-14">
-              <FadeIn className="relative w-full max-w-[22rem] sm:max-w-[26rem] md:max-w-none lg:max-w-[30rem]">
+                wider screens. The photo always meets the right edge of the screen, so
+                the raised fist is cut by the screen edge, as on the poster. */}
+            <div className="-mr-5 flex items-end justify-end pt-10 sm:-mr-6 md:pt-12 lg:-mr-8 lg:pt-14 xl:mr-[calc((80rem_-_100vw)/2_-_2rem)]">
+              <FadeIn className="relative w-full max-w-[22rem] sm:max-w-[26rem] md:max-w-none lg:max-w-[30rem] 2xl:max-w-[36rem]">
                 <div
                   aria-hidden="true"
                   className="bg-primary absolute top-0 right-0 bottom-0 left-1/2 md:-top-[100vh] md:-right-[100vw]"
@@ -78,8 +78,9 @@ export function HomeWebinarBanner() {
                   alt="Maher Kaddoura, smiling, with one fist raised"
                   width={628}
                   height={817}
-                  sizes="(min-width: 1024px) 30rem, (min-width: 768px) 40vw, (min-width: 640px) 26rem, 22rem"
-                  className="relative block h-auto w-full xl:[mask-image:linear-gradient(to_right,black_90%,transparent)]"
+                  quality={90}
+                  sizes="(min-width: 1536px) 36rem, (min-width: 1024px) 30rem, (min-width: 768px) 40vw, (min-width: 640px) 26rem, 22rem"
+                  className="relative block h-auto w-full"
                 />
               </FadeIn>
             </div>
